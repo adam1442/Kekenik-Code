@@ -75,15 +75,15 @@ public sealed partial class HeapView
         if (parent < DominatorTree.SuperRoot || parent >= Objects) throw new ProtocolException("E_BAD_REQUEST", "Unknown `parent` object.");
         var total = ReachableBytes(tree, _sizes);
         var children = new List<int>();
-        var hasChildren = new HashSet<int>();
+        var hasChildren = new bool[Objects];
         for (var i = 0; i < Objects; i++)
         {
             if (tree.Idom[i] == parent) children.Add(i);
-            if (tree.Idom[i] >= 0) hasChildren.Add(tree.Idom[i]);
+            if (tree.Idom[i] >= 0) hasChildren[tree.Idom[i]] = true;
         }
 
         HeapDominatorRow Object(int i) => new("object", i, Hex(Addresses[i]), TypeOf(i), TypeName(TypeOf(i)), 1, _sizes[i], (long)tree.Retained[i],
-            Percent((long)tree.Retained[i], total), hasChildren.Contains(i), Freed(1, (long)tree.Retained[i]));
+            Percent((long)tree.Retained[i], total), hasChildren[i], Freed(1, (long)tree.Retained[i]));
 
         List<HeapDominatorRow> rows;
         if (p.TypeId is { } type)
@@ -133,12 +133,14 @@ public sealed partial class HeapView
             top.Enqueue(i, tree.Retained[i]);
             if (top.Count > keep) top.Dequeue();
         }
-        var parents = tree.Idom.Where(d => d >= 0).ToHashSet();
+        var parents = new bool[Objects];
+        foreach (var d in tree.Idom)
+            if (d >= 0) parents[d] = true;
         var best = new List<int>();
         while (top.TryDequeue(out var i, out _)) best.Add(i);
         best.Reverse();
         var rows = best.Skip(Math.Max(0, p.Offset)).Select(i => new HeapDominatorRow("object", i, Hex(Addresses[i]), TypeOf(i), TypeName(TypeOf(i)), 1,
-            _sizes[i], (long)tree.Retained[i], Percent((long)tree.Retained[i], total), parents.Contains(i), Freed(1, (long)tree.Retained[i]))).ToList();
+            _sizes[i], (long)tree.Retained[i], Percent((long)tree.Retained[i], total), parents[i], Freed(1, (long)tree.Retained[i]))).ToList();
         return new(count, rows, total, Partial, Partial ? "The snapshot is partial: some references are missing." : null);
     }
 }

@@ -315,6 +315,41 @@ public sealed class HeapSnapshotTests(Measurements measured) : IDisposable, ICla
         Assert.Equal(1, service.LoadedViews);
     }
 
+    [Fact]
+    public void Value_heads_read_in_blocks_match_single_reads()
+    {
+        var path = Path.Combine(_dir, "values.kheap");
+        const int count = 3000;
+        var offsets = new uint[count + 1];
+        using (var writer = new KHeapWriter(path))
+        {
+            writer.Begin(KSection.Values);
+            uint at = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var record = new byte[ValueRecord.HeaderBytes + i % 90]; // some shorter than a hash, 140 KB in all
+                BitConverter.TryWriteBytes(record.AsSpan(0), (uint)i);
+                BitConverter.TryWriteBytes(record.AsSpan(4), (ushort)(i % 90));
+                if (i % 90 >= 8) BitConverter.TryWriteBytes(record.AsSpan(ValueRecord.HeaderBytes), (ulong)i * 31);
+                writer.Append(record);
+                offsets[i] = at;
+                at += (uint)record.Length;
+            }
+            writer.End();
+            writer.Complete(KFileFlags.None, 0, 0, 0, 0);
+        }
+        offsets[count] = KHeapFormat.NoValue;
+        using var reader = KHeapReader.Open(path);
+        var cursor = reader.ValueHeads();
+
+        foreach (var offset in offsets.Concat(offsets.Reverse()))
+        {
+            var single = reader.Value(offset);
+            Assert.Equal(single is not null, cursor.TryRead(offset, out var length, out var hash));
+            Assert.Equal((single?.Length ?? 0, single?.Hash ?? 0), (length, hash));
+        }
+    }
+
     private sealed class Broken(Func<CancellationToken, Task> act) : IHeapSource
     {
         public string Kind => "dump";
