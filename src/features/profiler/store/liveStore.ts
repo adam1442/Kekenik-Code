@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { SeriesRing } from '@/features/performance/ring';
 import type { ProfilerHostClient } from '../host/client';
 import type { LiveSample } from '../host/protocol';
+import { STRINGS } from '../strings';
+import { useProfilerHost } from './hostStore';
 
 /** Series order in the ring. */
 export const LIVE_SERIES = ['cpu', 'workingSet', 'gcHeap', 'alloc', 'gen0', 'gen1', 'gen2', 'exceptions', 'threads', 'queue', 'locks', 'gcTime'] as const;
@@ -63,6 +65,13 @@ export class LiveFeed {
       client.on('live.ended', (d) => {
         const e = d as { subscriptionId: string; reason: { message: string } | null };
         if (e.subscriptionId === this.subscriptionId) { this.subscriptionId = null; useLive.setState({ status: 'ended', message: e.reason?.message ?? null }); }
+      }),
+      // A host that fails or stops sends no `live.ended`. While subscribing, the rejected request reports it instead.
+      useProfilerHost.subscribe((h) => {
+        if (this.subscriptionId === null || h.status === 'ready') return;
+        this.flush();
+        this.teardown();
+        useLive.setState({ status: 'ended', message: h.message ?? STRINGS.host.stopped });
       }),
     );
     try {
