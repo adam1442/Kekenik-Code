@@ -353,13 +353,13 @@ describe('preview host with a real build', () => {
         return { height: r.elements?.find((e) => e.type === 'Border')?.h, files: (r.dependencyFiles ?? []).map((f) => path.basename(f)).sort() };
       };
       expect(await draw()).toEqual({ height: 20, files: ['App.xaml', 'Colors.xaml', 'Styles.xaml'] });
-      writeFileSync(`${tmp}/Themes/Colors.xaml`, colors(333));
-      expect((await draw()).height).toBe(333);
+      writeFileSync(`${tmp}/Themes/Colors.xaml`, colors(133));
+      expect((await draw()).height).toBe(133);
       expect((await draw([{ path: `${tmp}/Themes/Colors.xaml`, text: colors(44) }])).height).toBe(44);
-      expect((await draw()).height).toBe(333);
+      expect((await draw()).height).toBe(133);
       const unsavedApp = await draw([{ path: `${tmp}/App.xaml`, text: app('<ResourceDictionary Source="Themes/Extra.xaml"/>') }]);
       expect(unsavedApp).toEqual({ height: 77, files: ['App.xaml', 'Colors.xaml', 'Extra.xaml', 'Styles.xaml'] });
-      expect((await draw()).height).toBe(333);
+      expect((await draw()).height).toBe(133);
     } finally {
       h.close();
       try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the host is still exiting */ }
@@ -575,5 +575,16 @@ describe('preview host rendering fidelity', () => {
     const item = (name: string): string => `<Border x:Name="${name}" Height="40"/>`;
     const r = await shot(`<StackPanel ${ns} Width="100" Height="200"><ScrollViewer x:Name="sv" Height="50" VerticalScrollBarVisibility="Hidden"><StackPanel>${item('a')}${item('b')}${item('c')}</StackPanel></ScrollViewer><Canvas Width="30" Height="30" ClipToBounds="True" HorizontalAlignment="Left"><Border x:Name="wide" Width="80" Height="10"/></Canvas></StackPanel>`);
     expect([named(r, 'a')?.h, named(r, 'b')?.h, named(r, 'c'), named(r, 'wide')?.w]).toEqual([40, 10, undefined, 30]);
+  });
+
+  it('applies a Window template of App.xaml and styles that are BasedOn the Fluent window style', async () => {
+    const template = '<Style TargetType="{x:Type Window}"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type Window}"><Grid Background="#FF00FF"><ContentPresenter/></Grid></ControlTemplate></Setter.Value></Setter></Style>';
+    const t = await shot(`<Window ${ns} x:Class="T.View" Width="100" Height="60"/>`, template);
+    expect(pixel(t.pngBase64!, 50, 30)).toBe('ff00ff');
+    const based = '<Style TargetType="Window" BasedOn="{StaticResource {x:Type Window}}"><Setter Property="Tag" Value="25"/></Style>';
+    const f = await shot(`<Window ${ns} x:Class="T.View" ThemeMode="Dark" Width="100" Height="60"><Border x:Name="a" Height="10" HorizontalAlignment="Left" Width="{Binding Tag, RelativeSource={RelativeSource AncestorType=Window}}"/></Window>`, based);
+    expect(named(f, 'a')?.w).toBe(25);
+    expect((f.warnings ?? []).join('\n')).not.toMatch(/ignored|not found/);
+    expect(pixel(f.pngBase64!, 50, 40)).toMatch(/^[0-4]/); // the dark window brush of the theme
   });
 });

@@ -56,7 +56,9 @@ internal static class RootHost
                 host.Window = pw;
                 host.RootType = "Window";
                 outer.SetBinding(Border.BackgroundProperty, new Binding { Source = pw, Path = new PropertyPath(Control.BackgroundProperty), TargetNullValue = SystemColors.WindowBrush });
-                outer.SetBinding(Border.PaddingProperty, new Binding { Source = pw, Path = new PropertyPath(Control.PaddingProperty) });
+                // A template of the project lays out Padding itself (or ignores it, like Window's own).
+                if (DependencyPropertyHelper.GetValueSource(pw, Control.TemplateProperty).BaseValueSource is BaseValueSource.Default or BaseValueSource.DefaultStyle)
+                    outer.SetBinding(Border.PaddingProperty, new Binding { Source = pw, Path = new PropertyPath(Control.PaddingProperty) });
                 bool autoW = pw.SizeToContent is SizeToContent.Width or SizeToContent.WidthAndHeight;
                 bool autoH = pw.SizeToContent is SizeToContent.Height or SizeToContent.WidthAndHeight;
                 host.W = autoW ? null : Dim(pw.Width) ?? pre.DesignWidth ?? DefaultWindowWidth;
@@ -100,8 +102,8 @@ internal static class RootHost
                 CopyInherited(outer, p);
                 CarryReferences(p, outer, Page.BackgroundProperty, Page.ForegroundProperty);
                 KeepNameScope(p, (ContentPresenter)outer.Child);
-                host.W = Dim(p.WindowWidth) ?? Dim(p.Width) ?? pre.DesignWidth;
-                host.H = Dim(p.WindowHeight) ?? Dim(p.Height) ?? pre.DesignHeight;
+                host.W = Dim(OfWindow(() => p.WindowWidth)) ?? Dim(p.Width) ?? pre.DesignWidth;
+                host.H = Dim(OfWindow(() => p.WindowHeight)) ?? Dim(p.Height) ?? pre.DesignHeight;
                 break;
             }
             case ResourceDictionary rd:
@@ -131,6 +133,13 @@ internal static class RootHost
                     "Supported roots: Window, Page, UserControl, any control/panel, ResourceDictionary, DataTemplate, Application (its resources).");
         }
         return host;
+    }
+
+    /// <summary>Page.WindowWidth/Height throw unless the page is inside a window.</summary>
+    private static double OfWindow(Func<double> read)
+    {
+        try { return read(); }
+        catch (InvalidOperationException) { return double.NaN; }
     }
 
     private static double? Dim(double v) => double.IsNaN(v) || double.IsInfinity(v) || v <= 0 ? null : v;

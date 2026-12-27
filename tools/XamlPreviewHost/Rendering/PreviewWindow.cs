@@ -58,8 +58,9 @@ public sealed class PreviewWindow : ContentControl
     public TaskbarItemInfo? TaskbarItemInfo { get => (TaskbarItemInfo?)GetValue(TaskbarItemInfoProperty); set => SetValue(TaskbarItemInfoProperty, value); }
 
     /// <summary>
-    /// A Window style from a compiled dictionary (Fluent) cannot be rewritten as text: copy its property setters into a
-    /// lowest-precedence style for the stand-in. Templates cannot be moved to another type.
+    /// A Window style from a compiled dictionary (Fluent) cannot be rewritten as text: copy its appearance setters into a
+    /// lowest-precedence style for the stand-in. Its template cannot be moved to another type, so nothing that relies on
+    /// it (OverridesDefaultStyle!) may be copied.
     /// </summary>
     internal static void BridgeCompiledStyle(ResourceDictionary priv)
     {
@@ -68,10 +69,20 @@ public sealed class PreviewWindow : ContentControl
         var seen = new HashSet<DependencyProperty>();
         for (Style? s = source; s != null; s = s.BasedOn)
             foreach (var setter in s.Setters.OfType<Setter>())
-                if (setter.Property != null && setter.Property.OwnerType != typeof(Window) && setter.Property != TemplateProperty && seen.Add(setter.Property))
-                    copy.Setters.Add(setter);
+            {
+                if (setter.Property == null || !Appearance.Contains(setter.Property) || !seen.Add(setter.Property)) continue;
+                // Fluent leaves the window transparent for the Windows backdrop; without it the theme's own window brush is meant.
+                bool backdrop = setter.Property == BackgroundProperty && setter.Value is SolidColorBrush { Color.A: 0 } && priv.Contains("WindowBackground");
+                copy.Setters.Add(backdrop ? new Setter(BackgroundProperty, new DynamicResourceExtension("WindowBackground")) : setter);
+            }
         priv.MergedDictionaries.Insert(0, new ResourceDictionary { { typeof(PreviewWindow), copy } });
     }
+
+    private static HashSet<DependencyProperty> Appearance => new()
+    {
+        BackgroundProperty, ForegroundProperty, FontFamilyProperty, FontSizeProperty, FontWeightProperty,
+        SnapsToDevicePixelsProperty, UseLayoutRoundingProperty,
+    };
 
     /// <summary>A DynamicResource of an element that stays outside the tree, repeated on the element that is inside.</summary>
     internal static void CarryResourceReference(FrameworkElement from, DependencyProperty source, FrameworkElement to, DependencyProperty target)

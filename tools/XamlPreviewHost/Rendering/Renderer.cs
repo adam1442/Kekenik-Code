@@ -316,6 +316,7 @@ internal sealed class Renderer : IDisposable
             session.SourceFiles = sources?.Files;
             resp.DependencyFileSet = session.Loaded;
             session.Theme = ApplyTheme(req, text, priv, warnings, wpfMajor, catalog);
+            PreviewWindow.BridgeCompiledStyle(priv); // before App.xaml: its styles may be BasedOn the Window style
             session.AddAppAndListed(req, xamlPath);
             PreviewWindow.BridgeCompiledStyle(priv);
             ThrowIfStale(isStale);
