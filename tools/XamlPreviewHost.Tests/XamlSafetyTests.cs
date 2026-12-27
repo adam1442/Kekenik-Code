@@ -120,6 +120,13 @@ public class XamlSafetyTests
         Assert.Equal(new[] { "Setter.Value" }, Removed(p));
     }
 
+    [Theory]
+    [InlineData("<Style TargetType=\"{x:Type TypeName=evil:A}\"/>", "Style")]
+    [InlineData("<DataTemplate DataType=\"{x:Type local:Vm}\"/>", "DataTemplate")]
+    [InlineData("<Style><Style.TargetType>evil:A</Style.TargetType></Style>", "Style")]
+    [InlineData("<x:Type x:Key=\"k\">evil:A</x:Type>", "x:Type")]
+    public void Other_spellings_of_a_type_reference_are_caught(string xaml, string removed) => Assert.Equal(new[] { removed }, Removed(Plan(xaml)));
+
     [Fact]
     public void Compatibility_switches_cannot_smuggle_content()
     {

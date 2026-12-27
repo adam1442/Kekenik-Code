@@ -128,9 +128,19 @@ internal static class XamlSafety
         if (local == "XmlDataProvider" && uri == Presentation && IsInlineXml(n, ns, src)) plan.Allowed.Add(n);
 
         bool isXElement = uri == X;
-        if (isXElement && local is "Static" or "StaticExtension" && (n.Attr("Member") == null || n.Children.Count > 0))
+        // The reference must be where it can be checked: in the attribute, not in the content or a property element.
+        string? required = !isXElement ? null : local is "Static" or "StaticExtension" ? "Member" : local is "Type" or "TypeExtension" ? "TypeName" : null;
+        if (required != null && ((n.Attr(required) ?? n.Attr("Type")) == null || n.Children.Count > 0))
         {
-            Drop(n, plan, "<" + n.Name + "> removed: only the Member=\"…\" form is allowed in an untrusted workspace.");
+            Drop(n, plan, "<" + n.Name + "> removed: only the " + required + "=\"…\" form is allowed in an untrusted workspace.");
+            return;
+        }
+        // <Style.TargetType>p:T</Style.TargetType>, <Setter.Property>p:T.Name</Setter.Property>
+        int dot = local.LastIndexOf('.');
+        if (dot > 0 && n.Parent != null && n.Children.Count == 0 && n.EndTagStart >= 0 && local.Substring(dot + 1) is var prop && (TypeValued.Contains(prop) || prop is "TargetType" or "DataType")
+            && RefersToUnsafe(prop, XmlText.Decode(src.Substring(n.TagEnd, n.EndTagStart - n.TagEnd)).Trim(), ns))
+        {
+            Drop(n.Parent, plan, "<" + n.Parent.Name + "> removed: it targets a type from an unresolved namespace.");
             return;
         }
 
@@ -156,22 +166,22 @@ internal static class XamlSafety
                 continue;
             }
             if (!RefersToUnsafe(al, XmlText.Decode(a.Value), ns)) continue;
-            if (isXElement || al == "TypeArguments")
+            // Half a style or template is worse than none.
+            if (isXElement || al is "TypeArguments" or "TargetType" or "DataType")
             {
                 if (n.Parent != null)
                 {
-                    Drop(n, plan, "<" + n.Name + "> removed: '" + XmlText.Decode(a.Value) + "' is not a safe framework type and the workspace is not trusted.");
+                    Drop(n, plan, al is "TargetType" or "DataType"
+                        ? "<" + n.Name + "> removed: it targets a type from an unresolved namespace."
+                        : "<" + n.Name + "> removed: '" + XmlText.Decode(a.Value) + "' is not a safe framework type and the workspace is not trusted.");
                     return;
                 }
             }
-            // TargetType / DataType remove the whole style or template in the preprocessor.
-            else if (al is "TargetType" or "DataType") continue;
             plan.Attrs.Add(a);
             plan.Warnings.Add("Attribute '" + a.Name + "' removed: it refers to something that is not a safe framework type, and the workspace is not trusted.");
         }
 
-        var inner = n.Children;
-        foreach (var c in inner) Visit(c, new Ns(ns, c), src, plan);
+        foreach (var c in n.Children) Visit(c, new Ns(ns, c), src, plan);
     }
 
     private static bool RefersToUnsafe(string attr, string value, Ns ns)
