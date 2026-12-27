@@ -55,7 +55,7 @@ record HelloParams(int ProtocolMin, int ProtocolMax, ClientInfo Client);
 record HelloResult(string HostVersion, int ProtocolVersion, string RuntimeVersion, string Arch, string Os, int Pid, string[] Capabilities);
 ```
 Current capabilities: `cancel`, `env.check`, `listProcesses`, `host.log`, `session.start`, `session.stop`,
-`session.list`, `session.open`, `session.delete`, `live.subscribe`, `live.unsubscribe`, `analyze.start`, `analyze.cancel`, `query`, `symbols.resolve`.
+`session.list`, `session.open`, `session.delete`, `session.pin`, `live.subscribe`, `live.unsubscribe`, `analyze.start`, `analyze.cancel`, `query`, `symbols.resolve`.
 
 ### env.check  [built]
 ```ts
@@ -94,7 +94,8 @@ type RecordingSettings = { durationSeconds: number; maxDurationSeconds: number; 
   goals: ('cpu'|'memory'|'freeze'|'exceptions'|'startup')[]; profile: 'quick'|'cpu'|'memory'|'startup'|'full'|null;
   counterIntervalSeconds: number; networkEvents: boolean; gcSurvival: boolean };    // 0 / null = default; the two booleans are accepted and ignored
 'session.stop':   { params: { sessionId; sessionsDir: null; workspaceKey: null }; result: { session: Session } };
-'session.list':   { params: { sessionsDir; workspaceKey; offset; limit /* ≤ 200 */ }; result: { total: number; sessions: Session[] } };
+'session.list':   { params: { sessionsDir; workspaceKey; offset; limit /* ≤ 200 */ }; result: { total: number; sessions: Session[]; usedBytes?: number } };
+'session.pin':    { params: { sessionsDir; workspaceKey; sessionId; pinned: boolean }; result: { session: Session } };
 'session.open':   { params: { sessionsDir; workspaceKey; sessionId }; result: { session: Session } };
 'session.delete': { params: { sessionsDir; workspaceKey; sessionId }; result: {} };
 ```
@@ -106,6 +107,12 @@ Events:
   lostEvents: number|null, reason: ErrorInfo|null }`. `lostEvents` is `null` until the trace was read after the stop.
   A safety limit reports `E_LIMIT_REACHED` in `reason`, an app that exits `E_TARGET_EXITED`; the data is kept.
 * `session.progress { sessionId, elapsedMs, fileBytes, lostEvents: null }`, once per second while recording.
+* `sessions.evicted { sessions: { id, kind: 'session'|'snapshot', title, workspaceKey, createdUtc, bytes }[] }`: what the
+  disk quota just deleted (at `session.start`, after a recording, after `snapshot.take`). Not sent when nothing was.
+
+Quota: oldest first over all workspaces. Never deleted: pinned (`Session.pinned`, a `.pinned` marker file), locked by a
+recording or analysis, or read by any host in the last 30 minutes (`.used` mark). `usedBytes` is the disk use of all
+workspaces, so it can be above the quota.
 
 Deviations from the version 1 plan (Agent 02; no client had used them): final state is `saved` (was `recorded`);
 `session.start` has one flat shape; `lostEvents` is nullable; the settings gained four optional fields.

@@ -56,7 +56,8 @@
       "goals": [
         "cpu"
       ],
-      "snapshotIds": []
+      "snapshotIds": [],
+      "pinned": true
     }
   },
   "error": null

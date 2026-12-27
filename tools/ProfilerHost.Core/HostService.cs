@@ -69,6 +69,11 @@ public static class HostService
             engine.Delete(Read<SessionRefParams>(p));
             return Task.FromResult<object>(new EmptyResult());
         });
+        server.Register("session.pin", (p, _) =>
+        {
+            var q = Read<SessionPinParams>(p);
+            return Task.FromResult<object>(new SessionResult(SessionStore.Pin(q.SessionsDir, q.WorkspaceKey, q.SessionId, q.Pinned)));
+        });
         server.Register("live.subscribe", async (p, ct) => new LiveSubscribeResult(await engine.SubscribeAsync(Read<LiveSubscribeParams>(p), ct).ConfigureAwait(false)));
         server.Register("live.unsubscribe", async (p, _) =>
         {

@@ -83,6 +83,7 @@ public sealed class HeavyWorkGate
 public sealed record SessionStartResult(string SessionId, int Pid);
 public sealed record SessionRefParams(string SessionId, string? SessionsDir = null, string? WorkspaceKey = null);
 public sealed record SessionListParams(string SessionsDir, string WorkspaceKey, int Offset, int Limit);
+public sealed record SessionPinParams(string SessionsDir, string WorkspaceKey, string SessionId, bool Pinned);
 public sealed record SessionResult(SessionInfo Session);
 public sealed record LiveSubscribeParams(int Pid, int IntervalMs);
 public sealed record LiveSubscribeResult(string SubscriptionId);
@@ -134,7 +135,8 @@ public sealed class CaptureEngine(Func<string, object, Task> emit, HostLog log, 
                     _ended = done.SessionId;
                     _active = null;
                 }
-                try { SessionStore.EnforceQuota(p.SessionsDir, done.Settings.QuotaMB * 1024L * 1024, new HashSet<string> { done.SessionId }); }
+                try { SessionStore.EnforceQuota(p.SessionsDir, done.Settings.QuotaMB * 1024L * 1024, new HashSet<string> { done.SessionId },
+                    data => _ = emit("sessions.evicted", data)); }
                 catch (Exception e) { log.Warn("quota: " + e.Message); }
                 slot.Dispose();
             }, ct, gateSlot).ConfigureAwait(false);

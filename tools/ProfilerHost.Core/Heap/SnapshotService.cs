@@ -331,7 +331,7 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
                 // Not `session`: it was read before the capture, and the recording may have ended since.
                 SessionStore.Update(sessionDir, s => s with { SnapshotIds = [.. s.SnapshotIds, id] });
             }
-            ApplyQuota(p, new HashSet<string> { id, session?.SessionId ?? id });
+            ApplyQuota(p, new HashSet<string> { id, session?.SessionId ?? id }, data => _ = emit("sessions.evicted", data));
             await emit("snapshot.saved", new SnapshotResult(info)).ConfigureAwait(false);
             return new(info);
         }
@@ -355,9 +355,9 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
     }
 
     /// <summary>Only with the user's quota: deleting old sessions against a guessed limit would lose data.</summary>
-    public static void ApplyQuota(SnapshotTakeParams p, IReadOnlySet<string> keep)
+    public static void ApplyQuota(SnapshotTakeParams p, IReadOnlySet<string> keep, Action<SessionsEvictedData>? evicted = null)
     {
-        if (p.QuotaMB is > 0 and var quota) SessionStore.EnforceQuota(p.SessionsDir, quota * Mb, keep);
+        if (p.QuotaMB is > 0 and var quota) SessionStore.EnforceQuota(p.SessionsDir, quota * Mb, keep, evicted);
     }
 
     private static string Clip(string name) => name.Length > 120 ? name[..120] : name;

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using ProfilerHost.Core.Capture;
+using ProfilerHost.Core.Heap;
 using ProfilerHost.Core.Protocol;
 using ProfilerHost.Core.Store;
 using Xunit;
@@ -63,6 +64,86 @@ public sealed class StoreTests : IDisposable
         File.WriteAllText(Path.Combine(broken, SessionStore.SessionFile), "{ not json");
         Assert.Equal("E_SESSION_CORRUPT", Assert.Throws<ProtocolException>(() => SessionStore.Open(_root, "ws", "broken")).Code);
         Assert.Single(SessionStore.List(_root, "ws", 0, 50).Sessions);
+    }
+
+    private string QuickSnapshot(string id, int day, int bytes)
+    {
+        var dir = Path.Combine(SessionStore.WorkspaceDir(_root, "ws"), SnapshotStore.Folder, id);
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, SnapshotStore.HeapFile), new byte[bytes]);
+        SnapshotStore.Write(dir, new SnapshotInfo { SnapshotId = id, Name = "quick one", TakenUtc = $"2026-01-{day:00}T00:00:00Z" });
+        return dir;
+    }
+
+    [Fact]
+    public void Quota_goes_by_age_across_workspaces_and_snapshots_and_reports_it_once()
+    {
+        Add("third", 3, 5000);
+        Add("first", 1, 5000, workspace: "other");
+        QuickSnapshot("snap-second", 2, 5000);
+        Add("newest", 4, 5000);
+
+        var events = new List<SessionsEvictedData>();
+        var deleted = SessionStore.EnforceQuota(_root, 7_000, evicted: events.Add);
+
+        Assert.Equal(["first", "snap-second", "third"], deleted);
+        var report = Assert.Single(events).Sessions;
+        Assert.Equal(deleted, report.Select(r => r.Id));
+        Assert.Equal(("session", "other"), (report[0].Kind, report[0].WorkspaceKey));
+        Assert.Equal(("snapshot", "ws", "quick one"), (report[1].Kind, report[1].WorkspaceKey, report[1].Title));
+        Assert.All(report, r => Assert.True(r.Bytes >= 5000));
+
+        SessionStore.EnforceQuota(_root, long.MaxValue, evicted: events.Add);
+        Assert.Single(events); // nothing deleted, nothing said
+    }
+
+    [Fact]
+    public void Pinned_sessions_are_never_evicted_and_the_pin_survives_a_rewrite()
+    {
+        var dir = Add("baseline", 1, 5000);
+        Add("later", 2, 5000);
+        Assert.True(SessionStore.Pin(_root, "ws", "baseline", true).Pinned);
+        // A recording or analysis writes its own copy, which knows nothing of the pin.
+        SessionStore.Write(dir, new SessionInfo { SessionId = "baseline", CreatedUtc = "2026-01-01T00:00:00Z", State = "analyzed" });
+        Assert.True(SessionStore.List(_root, "ws", 0, 50).Sessions.Single(s => s.SessionId == "baseline").Pinned);
+
+        Assert.Equal(["later"], SessionStore.EnforceQuota(_root, 0));
+
+        Assert.False(SessionStore.Pin(_root, "ws", "baseline", false).Pinned);
+        Assert.Equal(["baseline"], SessionStore.EnforceQuota(_root, 0));
+        Assert.Equal("E_SESSION_NOT_FOUND", Assert.Throws<ProtocolException>(() => SessionStore.Pin(_root, "ws", "gone", true)).Code);
+    }
+
+    [Fact]
+    public void An_unreadable_session_json_is_dated_by_its_folder()
+    {
+        Add("old", 1, 5000); // January 2026, older than the folder below
+        var broken = Add("broken", 2, 5000);
+        File.WriteAllText(Path.Combine(broken, SessionStore.SessionFile), "{ not json");
+
+        Assert.Equal(["old"], SessionStore.EnforceQuota(_root, 7_000)); // an empty date would have made `broken` go first
+        Assert.Equal(["broken"], SessionStore.EnforceQuota(_root, 0));
+    }
+
+    [Fact]
+    public void A_session_json_of_something_else_is_left_alone()
+    {
+        var dir = Path.Combine(_root, "project", "config");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, SessionStore.SessionFile), "{ \"user\": 1 }");
+
+        Assert.Empty(SessionStore.EnforceQuota(_root, 0));
+        Assert.True(File.Exists(Path.Combine(dir, SessionStore.SessionFile)));
+    }
+
+    [Fact]
+    public void The_list_says_how_much_disk_all_workspaces_use()
+    {
+        Add("a", 1, 5000);
+        Add("b", 2, 5000, workspace: "other");
+        QuickSnapshot("snap-c", 3, 5000);
+        Assert.True(SessionStore.List(_root, "ws", 0, 1).UsedBytes >= 15_000);
+        Assert.True(SessionStore.List(_root, "empty", 0, 1).UsedBytes >= 15_000);
     }
 
     [Theory]

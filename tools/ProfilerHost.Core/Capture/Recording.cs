@@ -90,7 +90,8 @@ public sealed class Recording
         Heap.SnapshotStore.RemoveLeftovers(p.SessionsDir, p.WorkspaceKey, TimeSpan.FromMinutes(15));
         var (warnings, fileCapBytes) = CheckResources(p.SessionsDir, settings);
         const long Mb = 1024 * 1024;
-        SessionStore.EnforceQuota(p.SessionsDir, settings.QuotaMB * Mb - Math.Min(fileCapBytes, Math.Min(256, settings.QuotaMB / 2) * Mb));
+        SessionStore.EnforceQuota(p.SessionsDir, settings.QuotaMB * Mb - Math.Min(fileCapBytes, Math.Min(256, settings.QuotaMB / 2) * Mb),
+            evicted: data => _ = emit("sessions.evicted", data));
 
         var id = SessionStore.NewSessionId();
         var dir = Path.Combine(root, id);
