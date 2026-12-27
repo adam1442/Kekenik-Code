@@ -40,7 +40,7 @@ public static partial class InsightInputBuilder
         var freezes = Runtime("ui.freezes", 200, q => q with { ThresholdMs = FreezeDetector.JankyMs });
         var alloc = Runtime("alloc.types", 10);
         var exceptions = Runtime("exceptions.group", 20);
-        var locks = Runtime("locks.list", 10);
+        var locks = Runtime("locks.list", 500);
         var startup = Runtime("startup.summary", 1);
         var hasUi = Rows<ThreadListRow>(threads).Any(t => t.IsUi);
         var sampled = session.Profile != "memory" && all.TotalSamples > 0;
@@ -71,7 +71,8 @@ public static partial class InsightInputBuilder
             Exceptions = exceptions.Info as ExceptionInfo,
             ExceptionGroups = Rows<ExceptionGroupRow>(exceptions),
             Locks = locks.Info as LockInfo,
-            LockRows = Rows<LockRow>(locks),
+            // The lock rules state measured facts: sampled estimates stay on the Lock waits page.
+            LockRows = Rows<LockRow>(locks).Where(r => !r.Estimated).ToList(),
             Threads = Rows<ThreadListRow>(threads),
             Starvation = (threads.Info as PoolInfo)?.Starvation,
             Startup = startup.Info as StartupInfo,

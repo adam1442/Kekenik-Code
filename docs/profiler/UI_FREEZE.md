@@ -61,5 +61,6 @@ actually on top. `stack` = the most frequent stack (leaf first, ≤ 20).
 
 - Message boxes, file dialogs, drag-and-drop and `Window.DragMove` run their own message loop and are not reported.
 - A gap of more than 1 s between samples that a GC pause does not explain ends the stretch: missing data is not a freeze.
-- Waits that raise no contention event appear in **Lock waits** as *Estimated* rows.
+- Waits that raise no contention event appear in **Lock waits** as *Estimated* rows. They come from the samples of
+  every thread (not only the UI thread), skip parked runtime threads, and need 10 ms or more at one site.
 - Limit: dragging a window by its title bar stays in native code and can still be reported as `unknown`.

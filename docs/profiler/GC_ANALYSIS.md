@@ -79,7 +79,9 @@ the two are measured at slightly different points.
 **Short version:** A thread wanted a `lock` that another thread was holding, and had to wait.
 
 * A wait is recorded only when the runtime had to block the thread (a short spin that succeeds is not reported).
-* Only `Monitor` / `lock` (and `System.Threading.Lock`); `SemaphoreSlim`, `Mutex` and others emit no contention events.
+* Only `Monitor` / `lock` (and `System.Threading.Lock`); `SemaphoreSlim`, `Mutex` and others emit no contention events; those are estimated from
+  samples of all threads (rows marked *Estimated*, not part of `totalWaitMs`). A dedicated thread that waits for work
+  with such a primitive is listed too.
 * `totalWaitMs` adds the waits of all threads, so it can exceed the length of the recording.
 * **Who held the lock is usually not certain.** `ownerThreadId` is what the runtime reports at the start of the wait
   (`null` when it does not). We do not know what the owner was doing.

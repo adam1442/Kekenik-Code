@@ -116,6 +116,39 @@ public sealed class RuntimeViewTests : IDisposable
         Assert.True(JsonNode.DeepEquals(node, JsonSerializer.SerializeToNode(node.Deserialize(type, Json.Options), type, Json.Options)), type.Name);
 
     [Fact]
+    public void Sampled_lock_waits_of_any_thread_are_listed_filtered_and_sorted_with_measured_ones()
+    {
+        var cpu = new CpuCacheBuilder();
+        StackRef Stack(params string[] leafFirst) => cpu.Stack(leafFirst.Select(n => cpu.Method(new(n, n.StartsWith("App.", StringComparison.Ordinal) ? "App" : "System.Private.CoreLib"))).ToList());
+        var semaphore = Stack("System.Threading.SemaphoreSlim.Wait()", "App.Queue.Take()");
+        var mutex = Stack("System.Threading.WaitHandle.WaitOne()", "System.Threading.Mutex.WaitOne()", "App.Files.Save()");
+        var parked = Stack("System.Threading.LowLevelLifoSemaphore.WaitForSignal()", "System.Threading.PortableThreadPool+WorkerThread.WorkerThreadStart()");
+        var monitor = Stack("System.Threading.Monitor.Enter(class System.Object)", "App.Cache.Get()");
+        for (var t = 0; t < 1000; t += 10)
+        {
+            if (t < 500) cpu.Add(5, t, true, semaphore); // no window thread: a console app or a server
+            if (t < 200) cpu.Add(6, t, true, mutex);
+            cpu.Add(7, t, true, parked);
+            if (t < 300) cpu.Add(8, t, true, monitor);
+        }
+        var events = new EventsBuilder();
+        events.Runtime(ClrEventIds.ContentionStart, 0, 8, _ => null, new EventStack(monitor.Node, -1));
+        events.Runtime(ClrEventIds.ContentionStop, 300, 8, n => n == "DurationNs" ? 300_000_000.0 : null, EventStack.None);
+        var path = Path.Combine(_dir, "cpu.kca");
+        cpu.Write(path, 1000, 0, 1, 1);
+        var eventPath = Path.Combine(_dir, "events.kev");
+        events.Build(1).Write(eventPath);
+        var views = new RuntimeViews(new CpuViews(CpuData.TryLoad(path)!, _symbols), EventCache.TryLoad(eventPath)!, _symbols, _dir);
+        LockRow[] Rows(string? filter) => views.Query(new() { View = "locks.list", Filter = filter }, default).Rows.Cast<LockRow>().ToArray();
+
+        var rows = Rows(null);
+        Assert.Equal([("Queue.Take", true), ("Cache.Get", false), ("Files.Save", true)], rows.Select(r => (r.Method!.Name, r.Estimated)));
+        Assert.Equal((500.0, 300.0, 200.0), (rows[0].TotalWaitMs, rows[1].TotalWaitMs, rows[2].TotalWaitMs));
+        Assert.Equal([1, 2, 3], rows.Select(r => r.Id));
+        Assert.Equal("Files.Save", Assert.Single(Rows("files")).Method!.Name);
+    }
+
+    [Fact]
     public void Views_give_exact_answers_for_the_hand_made_recording()
     {
         var views = Build();

@@ -179,7 +179,7 @@ Wrappers: `host/runtimeQueries.ts`. Meaning of the numbers: GC_ANALYSIS.md, UI_F
 | `alloc.callsites` | `AllocSiteRow` (with stack) / `AllocInfo` | `alloc.rate` | `range`, `threads` |
 | `alloc.large` | `LargeAllocRow` / `AllocInfo` | `alloc.rate` | `range`, `threads` |
 | `exceptions.group` / `.list` | `ExceptionGroupRow` / `ExceptionRow`; `ExceptionInfo` | `exceptions` | `range`, `threads`, `filter` (type) |
-| `locks.list` | `LockRow` (by call site) / `LockInfo` (per thread) | | `range`, `threads` |
+| `locks.list` | `LockRow` (by call site, measured and `estimated` rows sorted together) / `LockInfo` (per thread, measured only) | | `range`, `threads`, `filter` (method or file, rows only) |
 | `threads.list` | `ThreadListRow` / `PoolInfo` (starvation) | `pool.threads`, `pool.active`, `pool.queue` | `range`, `threads` |
 | `startup.summary` | `JitRow` (≤ 50 slowest) / `StartupInfo` | | |
 | `counters.list` | `CounterRow` | | `range` |
