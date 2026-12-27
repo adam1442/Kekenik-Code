@@ -92,6 +92,32 @@ public static partial class SessionStore
     public const string TraceFile = "trace.nettrace";
     private const string LockFile = ".lock";
     private const string PinFile = ".pinned";
+    private const string UseFile = ".used";
+
+    /// <summary>
+    /// How long the quota leaves a session or snapshot alone after a host last read it, so another IDE window does not
+    /// lose what it shows. A time mark and not a held handle: it needs no cleanup after a crash.
+    /// </summary>
+    public static readonly TimeSpan InUseFor = TimeSpan.FromMinutes(30);
+
+    /// <summary>Marks the folder as read just now. Best effort.</summary>
+    public static void Touch(string dir)
+    {
+        var path = Path.Combine(dir, UseFile);
+        try
+        {
+            if (!File.Exists(path)) File.Create(path).Dispose();
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* another host marks it right now */ }
+    }
+
+    private static bool InUse(string dir)
+    {
+        var mark = new FileInfo(Path.Combine(dir, UseFile));
+        // A mark from the future (the clock was set back) must not protect forever.
+        return mark.Exists && (DateTime.UtcNow - mark.LastWriteTimeUtc).Duration() < InUseFor;
+    }
 
     public static bool IsPinned(string dir) => File.Exists(Path.Combine(dir, PinFile));
 
@@ -200,6 +226,7 @@ public static partial class SessionStore
         var dir = SessionDir(sessionsDir, workspaceKey, sessionId);
         if (!Directory.Exists(dir)) throw new ProtocolException("E_SESSION_NOT_FOUND", $"Session {sessionId} does not exist.");
         var session = TryRead(dir) ?? throw new ProtocolException("E_SESSION_CORRUPT", $"Session {sessionId} has no readable {SessionFile}.");
+        Touch(dir);
         return Recover(dir, session);
     }
 
@@ -323,7 +350,7 @@ public static partial class SessionStore
 
     /// <summary>
     /// Deletes the oldest sessions of all workspaces until the total is at most `maxBytes`. Never: pinned, being
-    /// recorded or analysed, or in `keep`. Returns the deleted ids and reports
+    /// recorded or analysed, read within <see cref="InUseFor"/>, or in `keep`. Returns the deleted ids and reports
     /// them once to `evicted`.
     /// </summary>
     public static IReadOnlyList<string> EnforceQuota(string sessionsDir, long maxBytes, IReadOnlySet<string>? keep = null,
@@ -335,7 +362,7 @@ public static partial class SessionStore
         foreach (var (dir, bytes, info) in entries.Where(e => e.Info is not null).OrderBy(e => e.Info!.CreatedUtc, StringComparer.Ordinal))
         {
             if (total <= maxBytes) break;
-            if (keep?.Contains(info!.Id) == true || IsPinned(dir) || IsLocked(dir)) continue;
+            if (keep?.Contains(info!.Id) == true || IsPinned(dir) || InUse(dir) || IsLocked(dir)) continue;
             try
             {
                 Directory.Delete(dir, recursive: true);

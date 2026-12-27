@@ -103,6 +103,7 @@ public sealed class StoreTests : IDisposable
         var dir = Add("baseline", 1, 5000);
         Add("later", 2, 5000);
         Assert.True(SessionStore.Pin(_root, "ws", "baseline", true).Pinned);
+        Expire(dir);
         // A recording or analysis writes its own copy, which knows nothing of the pin.
         SessionStore.Write(dir, new SessionInfo { SessionId = "baseline", CreatedUtc = "2026-01-01T00:00:00Z", State = "analyzed" });
         Assert.True(SessionStore.List(_root, "ws", 0, 50).Sessions.Single(s => s.SessionId == "baseline").Pinned);
@@ -110,8 +111,45 @@ public sealed class StoreTests : IDisposable
         Assert.Equal(["later"], SessionStore.EnforceQuota(_root, 0));
 
         Assert.False(SessionStore.Pin(_root, "ws", "baseline", false).Pinned);
+        Expire(dir);
         Assert.Equal(["baseline"], SessionStore.EnforceQuota(_root, 0));
         Assert.Equal("E_SESSION_NOT_FOUND", Assert.Throws<ProtocolException>(() => SessionStore.Pin(_root, "ws", "gone", true)).Code);
+    }
+
+    /// <summary>Makes the last read older than the protection time.</summary>
+    private static void Expire(string dir, TimeSpan? age = null) =>
+        File.SetLastWriteTimeUtc(Path.Combine(dir, ".used"), DateTime.UtcNow - (age ?? SessionStore.InUseFor + TimeSpan.FromMinutes(1)));
+
+    [Fact]
+    public void A_session_read_lately_by_any_window_is_not_evicted_until_the_mark_expires()
+    {
+        var shown = Add("shown", 1, 5000);
+        Add("idle", 2, 5000);
+        _ = SessionStore.Open(_root, "ws", "shown"); // what session.open, queries and analysis go through
+
+        Assert.Equal(["idle"], SessionStore.EnforceQuota(_root, 0));
+
+        // No process holds anything: after a crash the mark just runs out.
+        Expire(shown);
+        Assert.Equal(["shown"], SessionStore.EnforceQuota(_root, 0));
+    }
+
+    [Fact]
+    public void Reading_a_snapshot_protects_it_or_the_session_that_owns_it()
+    {
+        var quick = QuickSnapshot("snap-quick", 1, 5000);
+        var owner = Add("owner", 2, 5000);
+        var owned = Path.Combine(owner, SnapshotStore.Folder, "snap-owned");
+        Directory.CreateDirectory(owned);
+        SnapshotStore.Write(owned, new SnapshotInfo { SnapshotId = "snap-owned", SessionId = "owner", TakenUtc = "2026-01-02T00:00:00Z" });
+        _ = SnapshotStore.Find(_root, "ws", null, "snap-quick");
+        _ = SnapshotStore.Find(_root, "ws", "owner", "snap-owned");
+
+        Assert.Empty(SessionStore.EnforceQuota(_root, 0));
+
+        Expire(quick);
+        Expire(owner);
+        Assert.Equal(["snap-quick", "owner"], SessionStore.EnforceQuota(_root, 0));
     }
 
     [Fact]

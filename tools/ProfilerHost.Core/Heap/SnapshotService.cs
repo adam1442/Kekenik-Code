@@ -96,6 +96,9 @@ public static class SnapshotStore
             var dir = Path.Combine(parent, snapshotId);
             if (!Directory.Exists(dir)) continue;
             var info = TryRead(dir) ?? throw new ProtocolException("E_SNAPSHOT_CORRUPT", $"Snapshot {snapshotId} has no readable {InfoFile}.");
+            // In use: the quick snapshot itself, or the session that owns it.
+            var owner = Path.GetDirectoryName(parent)!;
+            SessionStore.Touch(File.Exists(Path.Combine(owner, SessionStore.SessionFile)) ? owner : dir);
             return (dir, info);
         }
         throw new ProtocolException("E_SNAPSHOT_NOT_FOUND", $"Snapshot {snapshotId} does not exist.");
