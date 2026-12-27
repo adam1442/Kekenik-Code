@@ -35,7 +35,7 @@ describe('CPU query golden files', () => {
     sameKeys(golden('cpu-view.flame.json').rows[0], PROTOCOL_KEYS.flameRow);
     sameKeys(golden('cpu-view.threads.json').rows[0], PROTOCOL_KEYS.threadRow);
     sameKeys(golden('cpu-view.lines.json').rows[0], PROTOCOL_KEYS.lineRow);
-    sameKeys(golden('cpu-view.timeline.json').series[0], PROTOCOL_KEYS.series);
+    sameKeys(golden('runtime-view.timeline.series.json').series[0], PROTOCOL_KEYS.series);
     sameKeys(golden('analyze.progress.event.json').data, PROTOCOL_KEYS.analyzeProgress);
     sameKeys(golden('symbols.resolve.request.json').params, PROTOCOL_KEYS.symbolsParams);
   });

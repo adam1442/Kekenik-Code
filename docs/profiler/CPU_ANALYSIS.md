@@ -21,7 +21,7 @@ Every time value is **wall-clock sample time**, never measured CPU time. Each sa
 | Kind | Rule | Meaning |
 |---|---|---|
 | Running | the runtime says the thread is in managed code | executing |
-| Waiting | outside managed code, and one of the top 4 frames is a known blocking method (`WaitClassifier.cs`) | sleep, lock, `.Wait()`, I/O |
+| Waiting | outside managed code, and one of the top 4 frames is a known blocking method (`WaitClassifier.cs`; the freeze and lock views use the same table) | sleep, lock, `.Wait()`, I/O |
 | Native | outside managed code, not in the table | **cannot tell**: native work (P/Invoke) or a wait |
 
 * `samples: "all"` = every kind. `samples: "running"` = Running only. It is a **CPU-like estimate**, not CPU usage: it

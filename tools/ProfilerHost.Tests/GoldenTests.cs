@@ -93,7 +93,6 @@ public class GoldenTests
     [InlineData("flame", typeof(FlameRow))]
     [InlineData("threads", typeof(ThreadRow))]
     [InlineData("lines", typeof(LineRow))]
-    [InlineData("timeline", null)]
     public void View_rows_match_the_DTOs(string name, Type? row)
     {
         var result = Load($"cpu-view.{name}.json");

@@ -65,31 +65,6 @@ public static class FreezeDetector
         return false;
     }
 
-    // Names without type arguments. They are also on the stack of work that merely runs on behalf of a task, so they
-    // only mean "blocked on a task" when the thread is not running.
-    private static readonly string[] BlockedOnly =
-    [
-        "System.Threading.Tasks.Task.get_Result", "System.Threading.Tasks.Task.GetResultCore",
-        "System.Runtime.CompilerServices.TaskAwaiter.GetResult", "System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccess",
-        "System.Runtime.CompilerServices.TaskAwaiter.ValidateEnd",
-    ];
-
-    private static readonly (string Kind, string[] Patterns)[] Rules =
-    [
-        ("sleep", ["System.Threading.Thread.Sleep"]),
-        ("syncOverAsync", ["System.Threading.Tasks.Task.Wait", "System.Threading.Tasks.Task.InternalWait", "System.Threading.Tasks.Task.SpinThenBlockingWait",
-            .. BlockedOnly]),
-        ("lock", ["System.Threading.Monitor.Enter", "System.Threading.Monitor.ReliableEnter", "System.Threading.Monitor.TryEnter",
-            "System.Threading.Lock.Enter", "System.Threading.Lock.TryEnter", "System.Threading.SemaphoreSlim.Wait",
-            "System.Threading.ReaderWriterLockSlim.", "System.Threading.Mutex.", "System.Threading.Monitor.Wait",
-            "System.Threading.Monitor.ObjWait", "System.Threading.WaitHandle.Wait", "System.Threading.ManualResetEventSlim.Wait",
-            "System.Threading.CountdownEvent.Wait", "System.Threading.Barrier.SignalAndWait", "System.Threading.Thread.Join"]),
-        ("syncIo", ["System.IO.RandomAccess.", "System.IO.File.Read", "System.IO.File.Write", "System.IO.File.Open", "System.IO.File.Append",
-            "System.IO.File.Copy", "System.IO.FileStream.", "System.IO.Strategies.", "System.IO.StreamReader.Read", "System.IO.StreamWriter.",
-            "System.IO.Directory.", "System.Diagnostics.Process.WaitForExit", "System.Net.Sockets.Socket.Receive", "System.Net.Sockets.Socket.Send", "System.Net.Sockets.Socket.Connect",
-            "System.Net.Sockets.NetworkStream.Read", "System.Net.Http.HttpClient.Send", "System.Net.Dns.GetHost", "Microsoft.Data.SqlClient.", "System.Data.SqlClient."]),
-    ];
-
     /// <summary>Why one sample was busy. A `Result` getter or awaiter only counts when the thread is not running.</summary>
     public static string Classify(IReadOnlyList<Frame> leafFirst, bool running)
     {
@@ -97,10 +72,8 @@ public static class FreezeDetector
         for (var i = leafFirst.Count - 1; i >= 0; i--)
         {
             if (leafFirst[i].IsUser) continue;
-            var key = MethodNames.WithoutTypeArguments(leafFirst[i].Key);
-            foreach (var (kind, patterns) in Rules)
-                foreach (var p in patterns)
-                    if (key.StartsWith(p, StringComparison.Ordinal) && !(running && BlockedOnly.Contains(p))) return kind;
+            var (_, kind, onlyBlocked) = WaitClassifier.Lookup(leafFirst[i].Key);
+            if (kind is not null && !(running && onlyBlocked)) return kind;
         }
         return running ? "busy" : "unknown";
     }
