@@ -13,6 +13,7 @@ import { Badge, EmptyState, InlineAlert, SectionCard, Skeleton, Delayed } from '
 export default function SessionsView() {
   const list = useSessions((s) => s.list);
   const loading = useSessions((s) => s.loading);
+  const total = useSessions((s) => s.total);
   const error = useSessions((s) => s.error);
   const selectedId = useSessions((s) => s.selected?.sessionId);
   const quotaMB = useSetting<number>('profiler.sessionQuotaMB');
@@ -54,6 +55,7 @@ export default function SessionsView() {
               </li>
             ))}
           </ul>
+          {list.length < total && <Button size="sm" variant="ghost" loading={loading} onClick={() => void sessionsApi.more(profilerHost, getPaths)}>{UI.sessions.loadMore} ({list.length} / {total})</Button>}
         </SectionCard>
       )}
     </div>
