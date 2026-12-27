@@ -32,6 +32,7 @@ public static class ErrorCatalog
         ["E_SNAPSHOT_FAILED"] = "The memory snapshot could not be taken. Try again; see the profiler log for details.",
         ["E_SNAPSHOT_NOT_FOUND"] = "This snapshot was deleted. Take a new one.",
         ["E_SNAPSHOT_CORRUPT"] = "This snapshot file is damaged. Take a new one.",
+        ["E_NOT_ANALYZED"] = "Open one of the pages of this recording to analyse it.",
         ["E_PARTIAL"] = "Only part of the data could be read, so some numbers are incomplete.",
     };
 

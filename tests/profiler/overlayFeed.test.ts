@@ -45,6 +45,22 @@ describe('the overlay does not start analyses by itself (N-08)', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('never lets the host build: a stale analysis is skipped and loaded after the user opened it', async () => {
+    const request = vi.spyOn(profilerHost, 'request').mockRejectedValue(new ProfilerError('E_NOT_ANALYZED', 'old cache'));
+    const { useSessions } = await import('@/features/profiler/store/sessionsStore');
+    ensureOverlayFeed();
+    useSessions.getState().select(session('analyzed'));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]![1]).toMatchObject({ cachedOnly: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request).toHaveBeenCalledTimes(1); // no retry: only a user request can change the answer
+    (profilerHost as unknown as { dispatch(e: string, d: unknown): void }).dispatch('client.analyzed', 's-analyzed');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(request).toHaveBeenCalledTimes(2);
+    useSessions.getState().select(null);
+  });
+
   it('asks in the background for an analysed one and tries again after giving way', async () => {
     const request = vi.spyOn(profilerHost, 'request').mockRejectedValue(new ProfilerError('E_CANCELLED', 'busy'));
     await loadOverlay(session('analyzed'));

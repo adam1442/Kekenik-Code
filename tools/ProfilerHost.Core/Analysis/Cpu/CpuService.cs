@@ -70,7 +70,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         try
         {
             if (q.View == "cpu.diff") return await DiffAsync(q, requestId, ct).ConfigureAwait(false);
-            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct).ConfigureAwait(false);
+            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct, q.CachedOnly).ConfigureAwait(false);
             var result = RuntimeViews.Handles(q.View) ? PageBudget.Apply(_loaded!.Value.Runtime.Query(q, ct)) : views.Query(q, ct);
             // A recording that was cut off is incomplete even when nothing was counted as lost.
             return SessionStore.Open(q.SessionsDir, q.WorkspaceKey, q.SessionId).Partial ? result with { Partial = true } : result;
@@ -91,7 +91,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         var offset = Math.Max(0, q.Offset);
 
         var baseline = await ReduceAsync(q, q.CompareSessionId, requestId, ct).ConfigureAwait(false);
-        var nowViews = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct).ConfigureAwait(false);
+        var nowViews = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct, q.CachedOnly).ConfigureAwait(false);
         var (now, nowUs, nowSamples) = nowViews.Shares(q, ct);
         var all = CpuDiff.Compute(baseline.Shares, baseline.TotalUs, now, nowUs);
         if (q.Filter is { Length: > 0 }) all = all.Where(r => r.Key.Contains(q.Filter, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -131,7 +131,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         }
         else
         {
-            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, sessionId, requestId, ct).ConfigureAwait(false);
+            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, sessionId, requestId, ct, q.CachedOnly).ConfigureAwait(false);
             var (shares, us, samples) = views.Shares(q, ct);
             value = new(shares, us, samples, views.Data.Meta.LostEvents, views.Data.Meta.Capped);
             if (_baselines.Count >= MaxBaselines) _baselines.RemoveAt(0);
@@ -146,7 +146,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await LoadAsync(p.SessionsDir, p.WorkspaceKey, p.SessionId, requestId, ct).ConfigureAwait(false);
+            await LoadAsync(p.SessionsDir, p.WorkspaceKey, p.SessionId, requestId, ct, p.CachedOnly).ConfigureAwait(false);
             var session = SessionStore.Open(p.SessionsDir, p.WorkspaceKey, p.SessionId);
             return Insights.InsightInputBuilder.Build(_loaded!.Value.Runtime, session, p, ct);
         }
@@ -166,7 +166,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         finally { _lock.Release(); }
     }
 
-    private async Task<CpuViews> LoadAsync(string sessionsDir, string workspaceKey, string sessionId, long requestId, CancellationToken ct)
+    private async Task<CpuViews> LoadAsync(string sessionsDir, string workspaceKey, string sessionId, long requestId, CancellationToken ct, bool cachedOnly = false)
     {
         var session = SessionStore.Open(sessionsDir, workspaceKey, sessionId);
         var dir = SessionStore.SessionDir(sessionsDir, workspaceKey, sessionId);
@@ -180,6 +180,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         var events = data is null ? null : EventCache.TryLoad(eventCache);
         if (data is null || events is null)
         {
+            if (cachedOnly) throw new ProtocolException("E_NOT_ANALYZED", "This recording has no up-to-date analysis yet.");
             await BuildOnceAsync(session, dir, trace, cache, eventCache, requestId, ct).ConfigureAwait(false);
             data = CpuData.TryLoad(cache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The analysis cache could not be read back.");
             events = EventCache.TryLoad(eventCache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The event cache could not be read back.");

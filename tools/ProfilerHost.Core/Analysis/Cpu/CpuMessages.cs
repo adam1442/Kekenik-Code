@@ -26,6 +26,9 @@ public sealed record QueryParams
     public bool IncludeIdle { get; init; }
     public bool MyCodeOnly { get; init; }
     public bool CollapseExternal { get; init; }
+    /// <summary>Answer from an existing analysis cache only (`E_NOT_ANALYZED` otherwise): never starts a build.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CachedOnly { get; init; }
     /// <summary>Assembly names of the user's projects; without them everything outside the .NET framework counts.</summary>
     public string[]? UserModules { get; init; }
     public string[]? OutputDirs { get; init; }

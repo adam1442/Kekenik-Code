@@ -105,6 +105,8 @@ export interface QueryParams {
   thresholdMs: number | null;
   /** `cpu.diff` only: the recording to compare with (the "before"); `sessionId` is the open one ("now"). */
   compareSessionId: string | null;
+  /** Never build an analysis cache for this request (`E_NOT_ANALYZED` when there is none). */
+  cachedOnly?: boolean;
 }
 export interface Method { methodId: number; name: string; typeName: string; namespace: string; module: string; token: number | null; isUserCode: boolean; file: string | null; line: number | null; rawName: string; isGenerated: boolean; sourceHint: string | null }
 export interface HotSpotRow { id: number; methodId: number; method: Method; inclusiveSamples: number; exclusiveSamples: number; inclusiveMs: number; exclusiveMs: number; timeKind: TimeKind; waitSamples: number; nativeSamples: number; percentOfTotal: number; percentSelf: number }
@@ -301,7 +303,7 @@ export const PROTOCOL_KEYS = {
   sessionProgress: keys<SessionProgressEvent>()({ sessionId: 1, elapsedMs: 1, fileBytes: 1, lostEvents: 1 }),
   liveSample: keys<LiveSample>()({ subscriptionId: 1, tMs: 1, droppedSamples: 1, cpuPercent: 1, workingSetBytes: 1, gcHeapBytes: 1, allocBytesPerSec: 1, gen0: 1, gen1: 1, gen2: 1, exceptionsPerSec: 1, threadCount: 1, threadPoolQueue: 1, lockContentionsPerSec: 1, timeInGcPercent: 1 }),
   liveEnded: keys<LiveEndedEvent>()({ subscriptionId: 1, reason: 1 }),
-  queryParams: keys<QueryParams>()({ view: 1, sessionId: 1, sessionsDir: 1, workspaceKey: 1, range: 1, threads: 1, mode: 1, sort: 1, offset: 1, limit: 1, filter: 1, parentId: 1, samples: 1, includeIdle: 1, myCodeOnly: 1, collapseExternal: 1, userModules: 1, outputDirs: 1, module: 1, namespacePrefix: 1, points: 1, thresholdMs: 1, compareSessionId: 1 }),
+  queryParams: keys<Omit<QueryParams, 'cachedOnly'>>()({ view: 1, sessionId: 1, sessionsDir: 1, workspaceKey: 1, range: 1, threads: 1, mode: 1, sort: 1, offset: 1, limit: 1, filter: 1, parentId: 1, samples: 1, includeIdle: 1, myCodeOnly: 1, collapseExternal: 1, userModules: 1, outputDirs: 1, module: 1, namespacePrefix: 1, points: 1, thresholdMs: 1, compareSessionId: 1 }),
   gcEvent: keys<GcEvent>()({ index: 1, generation: 1, reason: 1, type: 1, startMs: 1, durationMs: 1, pauseMs: 1, compacting: 1, promotedBytes: 1, heapBeforeBytes: 1, heapAfterBytes: 1, sizeBefore: 1, sizeAfter: 1, fragmentation: 1 }),
   gcInfo: keys<Omit<GcInfo, 'cutOffMs'>>()({ count: 1, gen0: 1, gen1: 1, gen2: 1, induced: 1, totalPauseMs: 1, p50PauseMs: 1, p95PauseMs: 1, maxPauseMs: 1, timeInGcPercent: 1, maxHeapBytes: 1, committedBytes: 1, pauseHistogram: 1 }),
   allocTypeRow: keys<AllocTypeRow>()({ id: 1, typeName: 1, estimatedBytes: 1, estimatedCount: 1, samples: 1, percent: 1, estimate: 1, topMethod: 1 }),
@@ -385,6 +387,7 @@ export const ERROR_HINTS: Record<string, string> = {
   E_SNAPSHOT_FAILED: 'The memory snapshot could not be taken. Try again; see the profiler log for details.',
   E_SNAPSHOT_NOT_FOUND: 'This snapshot was deleted. Take a new one.',
   E_SNAPSHOT_CORRUPT: 'This snapshot file is damaged. Take a new one.',
+  E_NOT_ANALYZED: 'Open one of the pages of this recording to analyse it.',
   E_PARTIAL: 'Only part of the data could be read, so some numbers are incomplete.',
 };
 

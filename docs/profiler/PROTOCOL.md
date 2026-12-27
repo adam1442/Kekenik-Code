@@ -250,6 +250,9 @@ Event: `heap.progress { requestId, phase: dominators\|rules, percent }`. These q
 (`E_BUSY` during a recording, snapshot or CPU analysis) and can be cancelled. There is no `E_PARTIAL` error: a result
 that had to be cut says `partial` + `partialReason`. A type-only snapshot answers `E_BAD_REQUEST`.
 
+`query` and `insights.list` take an optional `cachedOnly: true`: the answer comes from an existing analysis cache of
+the current version, or is `E_NOT_ANALYZED`; no build is started. The editor overlay uses it.
+
 ## Errors
 Codes and hints: `golden/errors.json` (= `Errors.cs` = `ERROR_HINTS`; tests keep them equal).
 
@@ -260,7 +263,7 @@ Codes and hints: `golden/errors.json` (= `Errors.cs` = `ERROR_HINTS`; tests keep
 | `E_DISABLED` `E_NOT_TRUSTED` `E_HOST_MISSING` `E_HOST_EXITED` | raised by the client |
 | `E_TARGET_NOT_FOUND` `E_TARGET_EXITED` `E_NOT_DOTNET` `E_ACCESS_DENIED` `E_ARCH_MISMATCH` `E_UNSUPPORTED_RUNTIME` | target |
 | `E_LOW_MEMORY` `E_LOW_DISK` `E_LIMIT_REACHED` | resources |
-| `E_SESSION_NOT_FOUND` `E_SESSION_CORRUPT` `E_PARTIAL` | data |
+| `E_SESSION_NOT_FOUND` `E_SESSION_CORRUPT` `E_NOT_ANALYZED` `E_PARTIAL` | data |
 
 `E_PARTIAL` is for a request that cannot return anything useful. A usable but incomplete result is `ok: true` with
 `partial: true`.

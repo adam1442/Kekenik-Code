@@ -84,4 +84,6 @@ public sealed record InsightsParams
     public string[]? OutputDirs { get; init; }
     /// <summary>Rule ids and finding ids the user chose to ignore; they are removed from the answer and the health score.</summary>
     public string[]? Suppressed { get; init; }
+    /// <summary>As in `query`: never build an analysis cache for this request.</summary>
+    public bool CachedOnly { get; init; }
 }

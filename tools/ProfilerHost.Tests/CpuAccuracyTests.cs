@@ -202,6 +202,24 @@ public sealed class CpuAccuracyTests(ITestOutputHelper output, Measurements meas
     }
 
     [Fact]
+    public async Task A_cached_only_query_never_builds_a_cache()
+    {
+        var session = await Record("CpuRatio", "net10.0", "--seconds", "1");
+        var builds = 0;
+        using var cpu = new CpuService(new HeavyWorkGate(), (_, data) =>
+        {
+            if (data is AnalyzeProgressData { Phase: "converting" }) builds++;
+            return Task.CompletedTask;
+        }, new HostLog());
+        var query = new QueryParams { View = "cpu.hotspots", SessionId = session.SessionId, SessionsDir = _bench.Dir, WorkspaceKey = "ws", CachedOnly = true };
+        Assert.Equal("E_NOT_ANALYZED", (await Assert.ThrowsAsync<ProtocolException>(() => cpu.QueryAsync(query, 1, default))).Code);
+        Assert.Equal((0, false), (builds, cpu.Building));
+        await cpu.AnalyzeAsync(new SessionRefParams(session.SessionId, _bench.Dir, "ws"), 2, default);
+        Assert.NotNull(await cpu.QueryAsync(query, 3, default));
+        Assert.Equal(1, builds);
+    }
+
+    [Fact]
     public async Task A_cut_off_trace_is_reported_not_a_crash()
     {
         var session = await Record("CpuRatio", "net10.0", "--seconds", "2");
