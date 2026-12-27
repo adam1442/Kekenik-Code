@@ -238,6 +238,10 @@ public sealed class RuntimeViewTests : IDisposable
         Assert.Equal((1, 8.0, 1400L), (gc.Gen2, gc.MaxPauseMs, gc.MaxHeapBytes!.Value));
         var group = (ExceptionGroupRow)Assert.Single(Q("exceptions.group").Rows);
         Assert.Equal(("Parser.Parse", 1L), (group.TopMethod!.Name, group.Count));
+        // "My code only" is decided by the host, so `total` and the pages count only those groups.
+        Assert.Equal(1, Q("exceptions.group", new() { MyCodeOnly = true }).Total);
+        Assert.Equal(0, Q("exceptions.group", new() { MyCodeOnly = true, UserModules = ["Other"] }).Total);
+        Assert.Equal(1, Q("exceptions.group", new() { UserModules = ["Other"] }).Total);
         Assert.True(((PoolInfo)Q("threads.list").Info!).Starvation.Suspected);
         var startup = (StartupInfo)Q("startup.summary").Info!;
         Assert.Equal((9.0, 4.0, 2.0), (startup.TimeToMainMs!.Value, startup.JitTotalMs!.Value, startup.AssemblyLoadTotalMs!.Value));

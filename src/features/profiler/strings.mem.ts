@@ -163,6 +163,7 @@ export const EVT = {
   title: 'Events',
   tabs: { exceptions: 'Exceptions', locks: 'Lock waits', pool: 'Thread pool', startup: 'Startup', log: 'Event log' },
   noSession: 'Open a recording first', noSessionText: 'Events come from a recording.',
+  more: { shown: (n: string, total: string) => `Only ${n} of ${total} rows are shown.`, load: 'Load more' },
   exc: {
     aria: 'Exception groups', type: 'Exception', count: 'Times', last: 'Last', where: 'Thrown at', myCode: 'Show only exceptions thrown in my code',
     rate: 'Exceptions per second', rateSummary: 'Chart: how many exceptions were thrown per second.', none: 'No exceptions were recorded', noneText: 'Nothing was thrown during this recording. 🎉',

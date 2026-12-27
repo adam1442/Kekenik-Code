@@ -98,4 +98,14 @@ describe('RuntimeQueries', () => {
     calls[1]!.resolve({ total: 9, rows: [2] });
     await expect(list).rejects.toMatchObject({ code: 'E_CANCELLED' });
   });
+
+  it('loads more exception groups than one host page, filtered by the host (P-20)', async () => {
+    const { calls, queries } = fakeClient();
+    const list = queries.exceptionGroups({ limit: 600, myCodeOnly: true });
+    calls[0]!.resolve({ total: 700, rows: Array.from({ length: 500 }, (_, i) => i) });
+    await new Promise((r) => setTimeout(r));
+    calls[1]!.resolve({ total: 700, rows: Array.from({ length: 100 }, (_, i) => 500 + i) });
+    await expect(list).resolves.toMatchObject({ total: 700, rows: expect.objectContaining({ length: 600 }) });
+    expect(calls.map((c) => [c.params.offset, c.params.limit, c.params.myCodeOnly])).toEqual([[0, 600, true], [500, 100, true]]);
+  });
 });

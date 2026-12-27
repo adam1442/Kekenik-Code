@@ -96,7 +96,8 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                 var groups = all.GroupBy(e => (e.Type, Site: Site(q, e.Node))).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Type).ToList();
                 info = new ExceptionInfo(q.Range is null && q.Threads is null && q.Filter is null ? H.ExceptionTotal : all.Count, all.Count, groups.Count, true, H.ExceptionsCutMs is not null, H.ExceptionsCutMs);
                 if (q.View == "exceptions.group")
-                    rows = Page(groups, (g, i) =>
+                    // "My code only" is applied before paging: a client cannot filter pages it has not read.
+                    rows = Page(q.MyCodeOnly ? groups.Where(g => IsUser(g.Key.Site, q)).ToList() : groups, (g, i) =>
                     {
                         var first = g.First();
                         var method = Method(q, g.Key.Site);

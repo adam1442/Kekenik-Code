@@ -20,7 +20,7 @@ export interface RuntimeFilter {
 export const DEFAULT_RUNTIME_FILTER: RuntimeFilter = { range: null, threads: null, userModules: null, outputDirs: null };
 
 export interface PageOptions { offset?: number; limit?: number; filter?: string }
-type Options = PageOptions & Partial<Pick<QueryParams, 'sort' | 'points' | 'thresholdMs'>>;
+type Options = PageOptions & Partial<Pick<QueryParams, 'sort' | 'points' | 'thresholdMs' | 'myCodeOnly'>>;
 
 /**
  * Typed `query` wrappers for the runtime-event views of one session. Same rules as `CpuQueries`: identical requests in
@@ -75,8 +75,8 @@ export class RuntimeQueries {
   }
 
   /**
-   * Rows with stacks: the host cuts a page that would not fit in one protocol line, so ask for the rest until the
-   * requested number of rows (host default 100, at most 500) or the end is reached.
+   * Asks for further pages until the requested number of rows (default 100) or the end is reached: the host sends at
+   * most 500 rows at once, and cuts a page of rows with stacks that would not fit in one protocol line.
    */
   private allRows<Row, Info>(view: RuntimeView, options: Options): Promise<RuntimeResult<Row, Info>> {
     const signal = this.abort.signal;
@@ -92,7 +92,7 @@ export class RuntimeQueries {
   ): Promise<RuntimeResult<Row, Info>> {
     const first = await firstPage;
     const offset = options.offset ?? 0;
-    const want = options.limit ? Math.min(options.limit, 500) : 100;
+    const want = options.limit || 100;
     let rows = first.rows;
     while (rows.length < want && offset + rows.length < first.total) {
       // A new filter between two pages must not mix old and new rows.
@@ -111,9 +111,9 @@ export class RuntimeQueries {
   allocationTypes(page: PageOptions = {}) { return this.query<AllocTypeRow, AllocInfo>('alloc.types', page); }
   allocationSites(page: PageOptions = {}) { return this.allRows<AllocSiteRow, AllocInfo>('alloc.callsites', page); }
   largeAllocations(page: PageOptions = {}) { return this.query<LargeAllocRow, AllocInfo>('alloc.large', page); }
-  exceptionGroups(page: PageOptions = {}) { return this.query<ExceptionGroupRow, ExceptionInfo>('exceptions.group', page); }
+  exceptionGroups(page: PageOptions & { myCodeOnly?: boolean } = {}) { return this.allRows<ExceptionGroupRow, ExceptionInfo>('exceptions.group', page); }
   exceptions(page: PageOptions = {}) { return this.query<ExceptionRow, ExceptionInfo>('exceptions.list', page); }
-  locks(page: PageOptions = {}) { return this.query<LockRow, LockInfo>('locks.list', page); }
+  locks(page: PageOptions = {}) { return this.allRows<LockRow, LockInfo>('locks.list', page); }
   threads(page: PageOptions = {}) { return this.query<ThreadListRow, PoolInfo>('threads.list', page); }
   startup(page: PageOptions = {}) { return this.query<JitRow, StartupInfo>('startup.summary', page); }
   counters(page: PageOptions = {}) { return this.query<CounterRow>('counters.list', page); }

@@ -183,7 +183,7 @@ Wrappers: `host/runtimeQueries.ts`. Meaning of the numbers: GC_ANALYSIS.md, UI_F
 | `alloc.types` | `AllocTypeRow` / `AllocInfo` | `alloc.rate` | `range`, `threads`, `filter` (type) |
 | `alloc.callsites` | `AllocSiteRow` (with stack) / `AllocInfo` | `alloc.rate` | `range`, `threads` |
 | `alloc.large` | `LargeAllocRow` / `AllocInfo` | `alloc.rate` | `range`, `threads` |
-| `exceptions.group` / `.list` | `ExceptionGroupRow` / `ExceptionRow`; `ExceptionInfo` | `exceptions` | `range`, `threads`, `filter` (type) |
+| `exceptions.group` / `.list` | `ExceptionGroupRow` / `ExceptionRow`; `ExceptionInfo` | `exceptions` | `range`, `threads`, `filter` (type); `exceptions.group` also `myCodeOnly` (throw site in user code; applied before paging, `total` counts the matching groups, `info` stays unfiltered) |
 | `locks.list` | `LockRow` (by call site, measured and `estimated` rows sorted together) / `LockInfo` (per thread, measured only) | | `range`, `threads`, `filter` (method or file, rows only) |
 | `threads.list` | `ThreadListRow` / `PoolInfo` (starvation; `measured: false` = thread-pool events were not recorded) | `pool.threads`, `pool.active`, `pool.queue` | `range`, `threads` |
 | `startup.summary` | `JitRow` (≤ 50 slowest) / `StartupInfo` | | |
