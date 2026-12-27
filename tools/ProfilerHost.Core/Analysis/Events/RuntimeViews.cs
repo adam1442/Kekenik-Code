@@ -444,7 +444,8 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
 
     public Starvation FindStarvation()
     {
-        var cores = processorCount ?? Environment.ProcessorCount;
+        // The machine that recorded; only sessions of older versions fall back to the one that analyses.
+        var cores = processorCount ?? session?.ProcessorCount ?? Environment.ProcessorCount;
         // HillClimbing reasons: 6 = Starvation, 8 = CooperativeBlocking (a pool thread blocked on a Task).
         var starved = H.PoolAdjustments.Where(a => a.Reason == 6).ToList();
         var blocking = H.PoolAdjustments.Where(a => a.Reason == 8 && a.Threads >= Math.Max(cores * 2, cores + 3)).ToList();

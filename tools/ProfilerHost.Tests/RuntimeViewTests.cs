@@ -175,6 +175,19 @@ public sealed class RuntimeViewTests : IDisposable
     }
 
     [Fact]
+    public void Starvation_uses_the_processor_count_of_the_recording_machine()
+    {
+        var events = new EventsBuilder();
+        events.Runtime(ClrEventIds.PoolAdjustment, 100, 1, n => n == "NewWorkerThreadCount" ? 10 : n == "Reason" ? 8 : null, EventStack.None);
+        var path = Path.Combine(_dir, "cpu.kca");
+        new CpuCacheBuilder().Write(path, 1000, 0, 1, 1);
+        bool Suspected(int cores) => new RuntimeViews(new CpuViews(CpuData.TryLoad(path)!, _symbols), events.Build(1), _symbols, _dir,
+            session: new SessionInfo { Profile = "cpu", ProcessorCount = cores }).FindStarvation().Suspected;
+        Assert.True(Suspected(4));
+        Assert.False(Suspected(64));
+    }
+
+    [Fact]
     public void Views_give_exact_answers_for_the_hand_made_recording()
     {
         var views = Build();

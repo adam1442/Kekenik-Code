@@ -48,6 +48,8 @@ export type SessionState = 'recording' | 'saved' | 'analyzed' | 'incomplete' | '
 export interface Session {
   /** When the trace started; missing or null in sessions of older versions. */
   recordingStartedUtc?: string | null;
+  /** Processors of the recording machine; missing in sessions of older versions. */
+  processorCount?: number | null;
   sessionId: string; schema: number; createdUtc: string; title: string; state: SessionState; mode: 'attach' | 'launch'; profile: CaptureProfileId;
   target: TargetInfo; settings: RecordingSettings; providers: string[]; durationMs: number; fileBytes: number;
   sampleCount: number | null; sampleIntervalMsMedian: number | null; lostEvents: number | null; partial: boolean; truncated: boolean;
@@ -278,7 +280,7 @@ export const PROTOCOL_KEYS = {
   recordingSettings: keys<RecordingSettings>()({ durationSeconds: 1, maxDurationSeconds: 1, bufferMB: 1, maxFileMB: 1, quotaMB: 1, goals: 1, profile: 1, counterIntervalSeconds: 1, networkEvents: 1, gcSurvival: 1 }),
   sessionStartParams: keys<SessionStartParams>()({ mode: 1, pid: 1, exePath: 1, args: 1, cwd: 1, env: 1, suspendOnStartup: 1, method: 1, waitForRuntime: 1, settings: 1, sessionsDir: 1, workspaceKey: 1 }),
   targetInfo: keys<TargetInfo>()({ pid: 1, name: 1, commandLine: 1, exePath: 1, arch: 1, tfm: 1, runtimeVersion: 1, configuration: 1 }),
-  session: keys<Session>()({ sessionId: 1, schema: 1, createdUtc: 1, recordingStartedUtc: 1, title: 1, state: 1, mode: 1, profile: 1, target: 1, settings: 1, providers: 1, durationMs: 1, fileBytes: 1, sampleCount: 1, sampleIntervalMsMedian: 1, lostEvents: 1, partial: 1, truncated: 1, limitHit: 1, reason: 1, warnings: 1, hostPeakWorkingSetBytes: 1, hostVersion: 1, protocolVersion: 1, goals: 1, snapshotIds: 1 }),
+  session: keys<Session>()({ sessionId: 1, schema: 1, createdUtc: 1, recordingStartedUtc: 1, processorCount: 1, title: 1, state: 1, mode: 1, profile: 1, target: 1, settings: 1, providers: 1, durationMs: 1, fileBytes: 1, sampleCount: 1, sampleIntervalMsMedian: 1, lostEvents: 1, partial: 1, truncated: 1, limitHit: 1, reason: 1, warnings: 1, hostPeakWorkingSetBytes: 1, hostVersion: 1, protocolVersion: 1, goals: 1, snapshotIds: 1 }),
   sessionState: keys<SessionStateEvent>()({ sessionId: 1, state: 1, elapsedMs: 1, fileBytes: 1, lostEvents: 1, reason: 1 }),
   sessionProgress: keys<SessionProgressEvent>()({ sessionId: 1, elapsedMs: 1, fileBytes: 1, lostEvents: 1 }),
   liveSample: keys<LiveSample>()({ subscriptionId: 1, tMs: 1, droppedSamples: 1, cpuPercent: 1, workingSetBytes: 1, gcHeapBytes: 1, allocBytesPerSec: 1, gen0: 1, gen1: 1, gen2: 1, exceptionsPerSec: 1, threadCount: 1, threadPoolQueue: 1, lockContentionsPerSec: 1, timeInGcPercent: 1 }),

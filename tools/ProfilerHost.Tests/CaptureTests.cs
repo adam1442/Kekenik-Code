@@ -22,6 +22,7 @@ public class CaptureTests(ITestOutputHelper output)
         var s = await bench.Engine.StopAsync(recording.SessionId, default);
 
         Assert.Equal("saved", s.State);
+        Assert.Equal(Environment.ProcessorCount, s.ProcessorCount);
         Assert.Equal(["starting", "recording", "stopping", "saved"], bench.States);
         Assert.Null(s.LimitHit);
         Assert.False(s.Partial);

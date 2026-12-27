@@ -94,7 +94,9 @@ work has to queue. The usual cause is `.Result` or `.Wait()` on async code.
 * Thread **names are not available** (the runtime events carry none): threads have a role.
 * Running / waiting / native percentages come from samples (see CPU_ANALYSIS.md).
 * **Suspected** starvation: the pool raised its goal with reason `Starvation`, or with `CooperativeBlocking` to at least
-  max(2 × processors, processors + 3). The processor count is that of the machine that analyses the trace.
+  max(2 × processors, processors + 3). The processor count is that of the recording machine
+  (`processorCount` in session.json; older sessions: the analysing machine). Without the `Threading` keyword
+  (quick, memory, startup) starvation is reported as not measured.
 * `threadpool-queue-length` is shown as a series; a counter once a second is too coarse to decide on its own.
 
 ## Startup and JIT (`startup.summary`)

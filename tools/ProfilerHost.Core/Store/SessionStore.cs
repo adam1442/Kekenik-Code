@@ -37,6 +37,9 @@ public sealed record SessionInfo
     /// <summary>When the trace started; `atMs` of snapshots counts from here. Null in sessions of older versions.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RecordingStartedUtc { get; init; }
+    /// <summary>Processors of the machine that recorded. Null in sessions of older versions.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ProcessorCount { get; init; }
     public string Title { get; init; } = "";
     /// <summary>recording | saved | analyzed | incomplete | failed</summary>
     public string State { get; init; } = "recording";

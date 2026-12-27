@@ -97,7 +97,7 @@ public sealed class Recording
         Directory.CreateDirectory(dir);
         var recording = new Recording(dir, new SessionInfo
         {
-            SessionId = id, CreatedUtc = DateTime.UtcNow.ToString("O"), Mode = p.Mode, Profile = profileId,
+            SessionId = id, CreatedUtc = DateTime.UtcNow.ToString("O"), Mode = p.Mode, Profile = profileId, ProcessorCount = Environment.ProcessorCount,
             Settings = settings, Warnings = warnings, Goals = settings.Goals ?? [],
         }, emit, log);
         recording._completed = completed;
