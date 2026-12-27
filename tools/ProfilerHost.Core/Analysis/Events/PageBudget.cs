@@ -5,7 +5,7 @@ using ProfilerHost.Core.Protocol;
 namespace ProfilerHost.Core.Analysis.Events;
 
 /// <summary>
-/// Rows that carry a stack can fill more than one protocol line. Their page is cut by size (`total` stays the full count);
+/// Rows that carry a stack, or hundreds of rows with long texts, can fill more than one protocol line. Their page is cut by size (`total` stays the full count);
 /// the IDE asks for the rest with `offset`. Only for answers that go on the wire: the insight rules read whole pages.
 /// </summary>
 public static class PageBudget
@@ -15,7 +15,7 @@ public static class PageBudget
 
     public static QueryResult Apply(QueryResult result)
     {
-        if (result.View is not ("ui.freezes" or "alloc.callsites")) return result;
+        if (result.View is not ("ui.freezes" or "alloc.callsites" or "exceptions.group" or "locks.list")) return result;
         var bytes = 0;
         for (var i = 0; i < result.Rows.Count; i++)
         {
