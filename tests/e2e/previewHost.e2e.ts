@@ -3,7 +3,7 @@
  * Needs: `dotnet build tests/fixtures/WpfPreviewFixture/App` and KK_PREVIEW_HOST=<XamlPreviewHost.exe>.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,7 +70,7 @@ vi.mock('@/features/xaml/project/runtime/service', () => ({
 
 const { buildRequest } = await import('../../src/features/xaml/preview/requestBuilder');
 
-interface Element { uid: string; type: string; x: number; y: number; w: number; h: number }
+interface Element { uid: string; name?: string; type: string; x: number; y: number; w: number; h: number }
 interface Reply {
   ok: boolean; warnings?: string[]; error?: { message: string; detail?: string }; elements?: Element[];
   sourceMap?: SourceSpan[]; sourceFiles?: string[]; dependencyFiles?: string[]; placeholders?: { name: string; reason: string }[];
@@ -477,5 +477,83 @@ describe('preview host with a real build', () => {
     const names = (JSON.parse(readFileSync(out, 'utf8')) as { types: { name: string }[] }).types.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['AreaHeader', 'Badge']));
     rmSync(out);
+  });
+});
+
+/** RGB (hex) of one pixel of the host's PNG (8-bit RGB/RGBA, not interlaced). */
+function pixel(base64: string, x: number, y: number): string {
+  const file = Buffer.from(base64, 'base64');
+  const width = file.readUInt32BE(16);
+  const bpp = file[25] === 6 ? 4 : 3;
+  const data: Buffer[] = [];
+  for (let at = 8; at < file.length; at += 12 + file.readUInt32BE(at)) {
+    if (file.toString('ascii', at + 4, at + 8) === 'IDAT') data.push(file.subarray(at + 8, at + 8 + file.readUInt32BE(at)));
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const stride = width * bpp;
+  let prev = Buffer.alloc(stride);
+  let line = prev;
+  for (let row = 0; row <= y; row++) {
+    const start = row * (stride + 1);
+    const filter = raw[start];
+    line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? line[i - bpp]! : 0;
+      const b = prev[i]!;
+      const c = i >= bpp ? prev[i - bpp]! : 0;
+      const q = a + b - c;
+      const paeth = Math.abs(q - a) <= Math.abs(q - b) && Math.abs(q - a) <= Math.abs(q - c) ? a : Math.abs(q - b) <= Math.abs(q - c) ? b : c;
+      line[i] = (line[i]! + [0, a, b, (a + b) >> 1, paeth][filter!]!) & 255;
+    }
+    prev = line;
+  }
+  return line.subarray(x * bpp, x * bpp + 3).toString('hex');
+}
+
+describe('preview host rendering fidelity', () => {
+  const ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"';
+  const design = 'xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="d"';
+  type Shot = Reply & { pngBase64?: string };
+
+  /** Renders `xaml` as a file of a throwaway project whose App.xaml holds `appResources`. */
+  async function shot(xaml: string, appResources = ''): Promise<Shot> {
+    const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-fid-')));
+    try {
+      writeFileSync(`${tmp}/App.xaml`, `<Application ${ns}><Application.Resources>${appResources}</Application.Resources></Application>`);
+      const r: Shot = await render({ xamlText: xaml, xamlPath: `${tmp}/View.xaml`, projectDir: tmp, appXamlPath: `${tmp}/App.xaml`, options: { pngInlineLimitKb: 4096 } } as unknown as RenderRequest);
+      expect(r.error).toBeFalsy();
+      return r;
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  const named = (r: Reply, name: string): Element | undefined => r.elements?.find((e) => e.name === name);
+
+  it('NF-06: resolves DynamicResource on a root Window and Page from App.xaml', async () => {
+    const res = '<SolidColorBrush x:Key="Bg" Color="#0000FF"/><SolidColorBrush x:Key="Fg" Color="#FF0000"/>';
+    const content = '<Border x:Name="probe" Width="20" Height="20" Background="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}" HorizontalAlignment="Left" VerticalAlignment="Top"/>';
+    const w = await shot(`<Window ${ns} x:Class="T.View" Title="t" Width="100" Height="60" Background="{DynamicResource Bg}" Foreground="{DynamicResource Fg}">${content}</Window>`, res);
+    expect([pixel(w.pngBase64!, 60, 40), pixel(w.pngBase64!, 5, 5)]).toEqual(['0000ff', 'ff0000']);
+    const p = await shot(`<Page ${ns} x:Class="T.View" Width="100" Height="60" Background="{DynamicResource Bg}">${content.replace(/Background="[^"]*"/, '')}</Page>`, res);
+    expect(pixel(p.pngBase64!, 60, 40)).toBe('0000ff');
+  });
+
+  it('XP-06: RelativeSource AncestorType=Window finds the window', async () => {
+    const bar = (name: string, type: string, p: string): string =>
+      `<Border x:Name="${name}" Height="10" HorizontalAlignment="Left" Width="{Binding ${p}, RelativeSource={RelativeSource AncestorType=${type}}}"/>`;
+    const r = await shot(`<Window ${ns} x:Class="T.View" Title="t" Tag="40" MinWidth="70" Width="200" Height="100"><StackPanel>${bar('a', 'Window', 'Tag')}${bar('b', '{x:Type Window}', 'MinWidth')}</StackPanel></Window>`);
+    expect([named(r, 'a')?.w, named(r, 'b')?.w]).toEqual([40, 70]);
+  });
+
+  it('XP-07: keeps the NameScope of the window and applies a Window style of App.xaml', async () => {
+    const style = '<Style TargetType="Window"><Setter Property="Background" Value="#00FF00"/><Setter Property="Tag" Value="30"/></Style>';
+    const r = await shot(`<Window ${ns} x:Class="T.View" x:Name="win" Width="200" Height="100"><Border x:Name="a" Height="10" HorizontalAlignment="Left" Width="{Binding Tag, ElementName=win}"/></Window>`, style);
+    expect(named(r, 'a')?.w).toBe(30);
+    expect(pixel(r.pngBase64!, 100, 60)).toBe('00ff00');
+  });
+
+  it('NF-08: says that Loaded animations do not run', async () => {
+    const r = await shot(`<Grid ${ns} Width="100" Height="60"><Border x:Name="fade" Opacity="0"><Border.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:1"/></Storyboard></BeginStoryboard></EventTrigger></Border.Triggers></Border></Grid>`);
+    expect((r.warnings ?? []).join('\n')).toMatch(/Loaded.*<Border>.*Opacity/);
   });
 });
