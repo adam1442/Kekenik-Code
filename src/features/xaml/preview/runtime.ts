@@ -91,7 +91,7 @@ export function createEditorDocSource(): DocSource {
   };
 }
 
-export /** Permanent (not tied to an open view): a build while the preview is closed must be noticed too. */
+/** Permanent (not tied to an open view): a build while the preview is closed must be noticed too. */
 let watchingBuilds = false;
 function forgetOutputsAfterBuilds(): void {
   if (watchingBuilds) return;
@@ -99,7 +99,7 @@ function forgetOutputsAfterBuilds(): void {
   void import('@/features/build/buildService').then(({ BuildService }) => BuildService.onDidFinish(() => clearOutputCache()));
 }
 
-function createDefaultEnv(): ManagerEnv {
+export function createDefaultEnv(): ManagerEnv {
   return {
     docs: createEditorDocSource(),
     host: previewHost,
