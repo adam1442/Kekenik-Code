@@ -188,6 +188,18 @@ public sealed class RuntimeViewTests : IDisposable
     }
 
     [Fact]
+    public void An_event_cache_of_an_older_version_is_not_loaded()
+    {
+        var path = Path.Combine(_dir, "events.kev");
+        new EventsBuilder().Build(1).Write(path);
+        Assert.NotNull(EventCache.TryLoad(path));
+        var bytes = File.ReadAllBytes(path);
+        BitConverter.GetBytes(1).CopyTo(bytes, 4); // magic, then version
+        File.WriteAllBytes(path, bytes);
+        Assert.Null(EventCache.TryLoad(path));
+    }
+
+    [Fact]
     public void Views_give_exact_answers_for_the_hand_made_recording()
     {
         var views = Build();

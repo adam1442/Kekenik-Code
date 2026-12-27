@@ -97,7 +97,9 @@ public sealed class EventHeader
 public sealed class EventCache
 {
     private const uint Magic = 0x3156454B; // "KEV1"
-    private const int Version = 1;
+    // Bump with every change to what EventsBuilder or the CPU cache builder writes: an older cache is then built again
+    // (CpuService rebuilds both caches when this one does not load). 2: blocking-method table shared with the CPU views.
+    private const int Version = 2;
 
     public EventHeader Header { get; init; } = new();
     public ExceptionRecord[] Exceptions { get; init; } = [];
