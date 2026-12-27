@@ -101,6 +101,51 @@ describe('Recorder', () => {
     expect(seen.map((p) => p.waitForRuntime)).toEqual([true, undefined]);
   });
 
+  describe('advanced launch options', () => {
+    const launch = { args: '--port 1', env: 'A=1', profile: 'web' };
+    const launchProfiles = async () => [{ name: 'web', commandName: 'Project', applicationUrl: 'http://localhost:5000' }];
+    const env = { ASPNETCORE_URLS: 'http://localhost:5000', A: '1' };
+
+    it('reach the app started in the Run window, from the project folder', async () => {
+      const run = vi.fn(async (_p: Parameters<RecorderDeps['launchInRunWindow']>[0]) => 42);
+      let params: Record<string, unknown> = {};
+      const { rec } = setup({ launchInRunWindow: run, launchProfiles }, { 'session.start': (p: never) => { params = p; return { sessionId: 's1', pid: 42 }; } });
+      await rec.start({ ...project, preset: presetById('cpu'), launch });
+      expect(run.mock.calls[0]![0]).toMatchObject({ args: ['--port', '1'], env, cwd: 'C:/p' });
+      expect(params).toMatchObject({ mode: 'attach', args: null, env: null, hideArgs: true });
+      await rec.stop();
+    });
+
+    it('are sent to the host for a suspended start', async () => {
+      let params: Record<string, unknown> = {};
+      const { rec } = setup({ launchProfiles }, { 'session.start': (p: never) => { params = p; return { sessionId: 's1', pid: 9 }; } });
+      await rec.start({ ...project, preset: presetById('startup'), launch });
+      expect(params).toMatchObject({ mode: 'launch', args: ['--port', '1'], env, cwd: 'C:/p', hideArgs: true });
+      await rec.stop();
+    });
+
+    it('change nothing when empty', async () => {
+      const run = vi.fn(async (_p: Parameters<RecorderDeps['launchInRunWindow']>[0]) => 42);
+      let params: Record<string, unknown> = {};
+      const read = vi.fn(launchProfiles);
+      const { rec } = setup({ launchInRunWindow: run, launchProfiles: read }, { 'session.start': (p: never) => { params = p; return { sessionId: 's1', pid: 42 }; } });
+      await rec.start({ ...project, preset: presetById('cpu'), launch: { args: ' ', env: '', profile: '' } });
+      expect(Object.keys(run.mock.calls[0]![0]).sort()).toEqual(['cwd', 'dll', 'onExit', 'title']);
+      expect(run.mock.calls[0]![0].cwd).toBe('C:/p/bin/Release/net8.0');
+      expect(params).not.toHaveProperty('hideArgs');
+      expect(read).not.toHaveBeenCalled();
+      await rec.stop();
+    });
+
+    it('fail before building when the profile is gone', async () => {
+      const build = vi.fn(async () => true);
+      const { rec } = setup({ build, launchProfiles: async () => [] });
+      await rec.start({ ...project, launch });
+      expect(failure()).toBe('E_LAUNCH_PROFILE');
+      expect(build).not.toHaveBeenCalled();
+    });
+  });
+
   describe('failure at each step becomes a friendly failed state', () => {
     const cases: [string, Partial<RecorderDeps>, Parameters<typeof fake>[0], string][] = [
       ['host cannot start', { client: { ...fake().client, ensureStarted: async () => { throw new ProfilerError('E_HOST_MISSING', 'missing'); } } as never }, {}, 'E_HOST_MISSING'],

@@ -143,6 +143,9 @@
 .kp-preset b { font-weight: 650; } .kp-preset span { color: var(--text-2); font-size: var(--fs-small); }
 .kp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-3); align-items: end; }
 .kp-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-small); color: var(--text-2); } .kp-field input[type='number'] { width: 100%; }
+.kp-launch summary { cursor: pointer; }
+.kp-launch-body { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2); }
+.kp-launch-body textarea { height: auto; resize: vertical; font-family: var(--font-mono, monospace); } .kp-launch-body p { margin: 0; font-size: var(--fs-small); }
 .kp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .kp-list > li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--border-subtle); }
 .kp-list-main { flex: 1; min-width: 0; } .kp-list-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

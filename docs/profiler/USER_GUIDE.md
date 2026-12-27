@@ -57,6 +57,13 @@ detail and have the memory. Only one recording runs at a time.
 * Recording slows the app down somewhat: about 10–12 % on a CPU-bound test on a 2-CPU Linux machine (`cpu` and `full`
   presets). Your app may differ. Compare recordings with other recordings, not with a stopwatch.
 
+### Arguments, variables and launch profiles
+On the start screen, open **Advanced launch options** (shown when the target is a project). You can type command line
+arguments and `NAME=value` variables, or pick a `Project` profile from `Properties/launchSettings.json`
+(`commandLineArgs`, `environmentVariables`, `applicationUrl`). With a profile the app starts in the project folder, as
+with the Run button. Your arguments replace the profile's; your variables win. `%VAR%` and `$(...)` in a profile are not
+expanded. ASP.NET apps usually need a profile.
+
 ## 8. Your data
 Recordings stay on this PC (at most 2 GB; the oldest are deleted). Nothing is uploaded. Recordings and snapshots can
 contain names, file paths, passwords and personal data: **think before you share them**. See [SECURITY.md](SECURITY.md).

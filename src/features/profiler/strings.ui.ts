@@ -26,6 +26,13 @@ export const UI = {
     debugBuild: 'This is a Debug build. Numbers are slower than in Release.', rebuildRelease: 'Rebuild in Release',
     lowMemory: 'Your PC is low on memory. Recording may be slow.', lowDisk: 'Your disk is almost full.', releaseNote: 'Built in Release because Debug builds give misleading numbers.',
   },
+  launch: {
+    title: 'Advanced launch options', inUse: 'in use', profile: 'Launch profile (launchSettings.json)', noProfile: 'None', notFound: (n: string) => `${n} (not found)`,
+    args: 'Command line arguments', env: 'Environment variables', envPlaceholder: 'NAME=value, one per line',
+    note: 'Used when the profiler starts the project, not when it attaches to a running app. Your arguments replace the profile’s; your variables win over it. What you type is remembered for this workspace as plain text on this PC, so keep passwords out of it.',
+    missing: (n: string) => `The launch profile “${n}” was not found.`,
+    missingHint: 'Check Properties/launchSettings.json, or choose another profile under Advanced launch options.',
+  },
   start: {
     title: 'What is the problem?', sub: 'Pick what you notice. We record your running app and explain what we find.',
     pickGoal: ['Slow', 'Memory', 'Freezes', 'Errors', 'Slow start'], start: 'Start recording', recent: 'Recent sessions', noRecent: 'No sessions yet. Your first recording will show up here.',

@@ -6,16 +6,18 @@ import { modelFor, reloadProject } from '@/features/project/projectStore';
 import { isActiveStatus, startCustomRun, useRuns } from '@/features/run/runService';
 import { notify } from '@/state/notifications.store';
 import { useLayout } from '@/state/layout.store';
+import { useWorkspace } from '@/state/workspace.store';
 import { getSetting } from '@/features/settings/api';
 import { profilerHost, ProfilerError } from '../host/client';
 import type { Session } from '../host/protocol';
 import type { LowMemorySetting } from '../model/lowMemory';
 import { DEFAULT_OPTIONS, presetById, type PresetId, type RecordingOptions } from '../model/presets';
 import { outputDllPath, pickFramework, userAssemblies, type ProfileTarget } from '../model/targets';
-import { useProfilerUi } from '../store/uiStore';
+import { savedLaunch, useProfilerUi } from '../store/uiStore';
 import { sessionsApi, useSessions } from '../store/sessionsStore';
 import { UI } from '../strings.ui';
 import { watchEvictions } from './evictions';
+import { readLaunchProfiles } from './launchSettings';
 import { getPaths } from './paths';
 import { Recorder, type RecorderDeps } from './recorder';
 import { takeHeapSnapshot } from './snapshot';
@@ -49,6 +51,7 @@ const deps: RecorderDeps = {
   now: () => Date.now(),
   lowMemoryMode: () => getSetting<LowMemorySetting>('profiler.lowMemoryMode') || 'auto',
   onReady: showReady,
+  launchProfiles: readLaunchProfiles,
 
   async resolveProject(t, configuration) {
     const model = modelFor(t.projectPath) ?? (await reloadProject(t.projectPath));
@@ -67,7 +70,7 @@ const deps: RecorderDeps = {
   /** The built app runs as a normal Run-window session (`dotnet App.dll`, not `dotnet run`), so its output stays visible; the profiler attaches to that process. */
   async launchInRunWindow(p) {
     const command = await DotnetService.dotnetPath();
-    const id = startCustomRun({ key: `profiler:${p.dll}`, title: `Profile ${p.title}`, command, args: [p.dll], cwd: p.cwd, commandLine: `dotnet "${p.dll}"`, onEnd: () => p.onExit() });
+    const id = startCustomRun({ key: `profiler:${p.dll}`, title: `Profile ${p.title}`, command, args: [p.dll, ...(p.args ?? [])], env: p.env, cwd: p.cwd, commandLine: `dotnet "${p.dll}"${p.args ? ' …' : ''}`, onEnd: () => p.onExit() });
     for (let i = 0; i < 150; i++) {
       const s = useRuns.getState().sessions.find((x) => x.id === id);
       if (s?.pid) return s.pid;
@@ -91,7 +94,8 @@ export async function profileTarget(target: ProfileTarget, presetId?: PresetId):
   if (target.kind === 'project') rememberPreset(target.projectPath, preset.id as PresetId);
   useLayout.getState().showToolWindow('profiler');
   const options = { ...optionsFromSettings(), ...pickChanged(ui.options) };
-  await recorder.start({ target, preset, options, configuration: ui.configuration });
+  const launch = target.kind === 'project' ? savedLaunch(useWorkspace.getState().root, target.projectPath) : undefined;
+  await recorder.start({ target, preset, options, configuration: ui.configuration, launch });
 }
 
 /** The Advanced inputs are only used when the user changed them. */
