@@ -556,4 +556,24 @@ describe('preview host rendering fidelity', () => {
     const r = await shot(`<Grid ${ns} Width="100" Height="60"><Border x:Name="fade" Opacity="0"><Border.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:1"/></Storyboard></BeginStoryboard></EventTrigger></Border.Triggers></Border></Grid>`);
     expect((r.warnings ?? []).join('\n')).toMatch(/Loaded.*<Border>.*Opacity/);
   });
+
+  it('XP-23: d: attributes replace the real ones', async () => {
+    const r = await shot(`<StackPanel ${ns} ${design} Width="200">
+      <Border x:Name="a" Height="10" Width="20" d:Width="60" HorizontalAlignment="Left"/>
+      <Border x:Name="b" Height="10" Visibility="Collapsed" d:Visibility="Visible"/>
+      <Border x:Name="c" Height="10" Background="#FF0000" d:Background="#0000FF"/>
+      <Button x:Name="e" Height="20" d:Content="designed">real</Button>
+      <TextBlock x:Name="f" d:Text="short" HorizontalAlignment="Left"><TextBlock.Text>a much longer text that is replaced</TextBlock.Text></TextBlock>
+    </StackPanel>`);
+    expect([named(r, 'a')?.w, named(r, 'b')?.h, named(r, 'e')?.h]).toEqual([60, 10, 20]);
+    expect(named(r, 'f')!.w).toBeLessThan(60);
+    expect(pixel(r.pngBase64!, 100, 25)).toBe('0000ff');
+    expect((r.warnings ?? []).join('\n')).not.toMatch(/ignored/);
+  });
+
+  it('XP-27: element rectangles are clipped by their ancestors', async () => {
+    const item = (name: string): string => `<Border x:Name="${name}" Height="40"/>`;
+    const r = await shot(`<StackPanel ${ns} Width="100" Height="200"><ScrollViewer x:Name="sv" Height="50" VerticalScrollBarVisibility="Hidden"><StackPanel>${item('a')}${item('b')}${item('c')}</StackPanel></ScrollViewer><Canvas Width="30" Height="30" ClipToBounds="True" HorizontalAlignment="Left"><Border x:Name="wide" Width="80" Height="10"/></Canvas></StackPanel>`);
+    expect([named(r, 'a')?.h, named(r, 'b')?.h, named(r, 'c'), named(r, 'wide')?.w]).toEqual([40, 10, undefined, 30]);
+  });
 });

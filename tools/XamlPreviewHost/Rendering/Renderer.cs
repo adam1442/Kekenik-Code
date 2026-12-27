@@ -317,6 +317,7 @@ internal sealed class Renderer : IDisposable
             resp.DependencyFileSet = session.Loaded;
             session.Theme = ApplyTheme(req, text, priv, warnings, wpfMajor, catalog);
             session.AddAppAndListed(req, xamlPath);
+            PreviewWindow.BridgeCompiledStyle(priv);
             ThrowIfStale(isStale);
 
             string docText = text;
@@ -381,17 +382,25 @@ internal sealed class Renderer : IDisposable
 
         // W4 view switches (capability viewOverrides): both properties inherit down the visual tree
         var flow = ViewOverrides.Flow(req.FlowDirection);
-        if (flow != null) host.Outer.FlowDirection = flow == "rtl" ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        if (flow != null)
+        {
+            host.Outer.FlowDirection = flow == "rtl" ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+            if (host.Window != null) host.Window.FlowDirection = host.Outer.FlowDirection; // beats a value set in the XAML
+        }
         var lang = ViewOverrides.Language(req.Language);
         if (lang != null)
         {
-            try { host.Outer.Language = System.Windows.Markup.XmlLanguage.GetLanguage(lang); }
+            try
+            {
+                host.Outer.Language = System.Windows.Markup.XmlLanguage.GetLanguage(lang);
+                if (host.Window != null) host.Window.Language = host.Outer.Language;
+            }
             catch (Exception e) { warnings.Add("Language '" + lang + "' was not applied: " + e.Message); }
         }
         else if (!string.IsNullOrWhiteSpace(req.Language)) warnings.Add("Language '" + req.Language + "' is not a valid BCP-47 tag; ignored.");
 
         var designInstance = pre2.DesignInstance;
-        if (asmActive && (opt.DesignDataContext ?? true) && designInstance.HasValue && host.Outer.DataContext == null)
+        if (asmActive && (opt.DesignDataContext ?? true) && designInstance.HasValue && (host.Window?.DataContext ?? host.Outer.DataContext) == null)
         {
             var di = designInstance.Value;
             Type? t = resolver.Resolve(di.Uri, di.Name);
@@ -415,6 +424,12 @@ internal sealed class Renderer : IDisposable
         }
         lw = Math.Min(Math.Ceiling(lw), MaxDip);
         lh = Math.Min(Math.Ceiling(lh), MaxDip);
+        if (host.Window is { } window && window.Padding == new Thickness(0))
+        {
+            // Bindings to the window's Width/Height see the size it has here.
+            window.Width = lw;
+            window.Height = lh;
+        }
         outer.Arrange(new Rect(0, 0, lw, lh));
         outer.UpdateLayout();
         if (opt.Flush ?? true)

@@ -40,6 +40,7 @@ internal sealed partial class XamlPreprocessor
     /// <summary>Elements replaced by the host element of a source type: their property elements follow.</summary>
     private readonly Dictionary<XNode, (string Name, Type Type)> sourceElements = new();
     private int uidCounter;
+    private bool standIn;
     private bool gridPolyfillNoted;
     private readonly Dictionary<string, IReadOnlyList<string>> fontDirCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -65,6 +66,7 @@ internal sealed partial class XamlPreprocessor
         var roots = XmlScanner.Scan(src);
         RemoveXmlDeclaration();
         if (roots.Count > 0) Walk(roots[0], new NsScope(null), null);
+        foreach (var w in LoadedAnimations.Warnings(roots)) Warn(w);
         res.Text = EditMap.Apply(src, edits, res.Warnings, out var map);
         res.Map = map;
         return res;
@@ -135,6 +137,13 @@ internal sealed partial class XamlPreprocessor
         int dot = local.IndexOf('.');
         if (dot >= 0)
         {
+            // <Window.Resources> etc. of the root follow it to the stand-in.
+            if (n.Parent is { Parent: null } && standIn && uri == TypeResolver.PresentationNs && local.Substring(0, dot) == "Window")
+            {
+                Rename(n, WindowRewriter.TypeName + local.Substring(dot));
+                foreach (var c in n.Children) Walk(c, scope, null);
+                return;
+            }
             if (n.Parent != null && sourceElements.TryGetValue(n.Parent, out var host) && n.Parent.Local == local.Substring(0, dot))
             {
                 WalkSourceProperty(n, scope, host, local.Substring(dot + 1));
@@ -270,7 +279,23 @@ internal sealed partial class XamlPreprocessor
             }
         }
 
-        string? userUid = ProcessAttrs(n, scope, type, placeholder, kept, source);
+        if (n.Parent == null)
+        {
+            // The window itself can never be part of the rendered tree; a stand-in control takes its place.
+            standIn = uri == TypeResolver.PresentationNs && local == "Window";
+            if (standIn) Rename(n, WindowRewriter.TypeName);
+            inject.Append(" xmlns:").Append(WindowRewriter.Prefix).Append("=\"clr-namespace:XamlPreviewHost.Rendering;assembly=")
+                .Append(typeof(XamlPreprocessor).Assembly.GetName().Name).Append('"');
+        }
+
+        var design = !o.PromoteDesign ? new DesignPlan() : DesignPlan.For(n,
+            a =>
+            {
+                SplitName(a.Name, out var p, out var l);
+                return p.Length > 0 && scope.Lookup(p) == TypeResolver.BlendNs && !paths.IsBlocked(XmlText.Decode(a.Value)) ? l : null;
+            },
+            p => placeholder ? PlaceholderKeep.Contains(p) : Promotable.Contains(p) || (type != null && HasPublicSetter(type, p)));
+        string? userUid = ProcessAttrs(n, scope, type, placeholder, kept, source, design);
 
         if (placeholder) inject.Append(PlaceholderStyle(phName!, kept));
         bool uiElement = placeholder || (type != null && typeof(UIElement).IsAssignableFrom(type));
@@ -289,9 +314,40 @@ internal sealed partial class XamlPreprocessor
         }
         if (inject.Length > 0) edits.Add(new Edit(n.NameEnd, 0, inject.ToString()));
 
-        if (!skipChildren)
-            foreach (var child in n.Children) Walk(child, scope, placeholder ? phName : null);
+        if (skipChildren) return;
+        if (design.ReplacesContent && !placeholder && n.EndTagStart >= 0) RemoveContent(n);
+        foreach (var child in n.Children)
+        {
+            if (design.ReplacesContent && !placeholder && !child.Local.Contains('.')) continue;
+            if (design.ReplacedElements.Contains(child))
+            {
+                Remove(child);
+                continue;
+            }
+            Walk(child, scope, placeholder ? phName : null);
+        }
     }
+
+    private void Rename(XNode n, string name)
+    {
+        edits.Add(new Edit(n.NameStart, n.NameEnd - n.NameStart, name));
+        if (n.EndTagStart >= 0) edits.Add(new Edit(n.EndTagStart + 2, n.Name.Length, name));
+    }
+
+    /// <summary>Removes text and child elements (property elements stay): <c>d:Text</c> / <c>d:Content</c> replace them.</summary>
+    private void RemoveContent(XNode n)
+    {
+        int pos = n.TagEnd;
+        foreach (var c in n.Children.Where(c => c.Local.Contains('.')))
+        {
+            if (c.TagStart > pos) edits.Add(new Edit(pos, c.TagStart - pos, ""));
+            pos = c.ElementEnd;
+        }
+        if (n.EndTagStart > pos) edits.Add(new Edit(pos, n.EndTagStart - pos, ""));
+    }
+
+    private static bool HasPublicSetter(Type type, string name) =>
+        type.GetProperties().Any(p => p.Name == name && p.SetMethod?.IsPublic == true);
 
     private static bool HasSettableProperty(Type type, string name) =>
         type.GetProperties().Any(p => p.Name == name && (p.SetMethod?.IsPublic == true || p.PropertyType != typeof(string)));

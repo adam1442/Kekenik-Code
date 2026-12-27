@@ -71,16 +71,18 @@ internal static class ResourceGallery
             object? value;
             try { value = rd[key]; }
             catch (Exception e) { value = e; }
-            rows.Add((key is Type t ? "{x:Type " + t.Name + "}" : key.ToString() ?? "?", value));
+            rows.Add((key is Type t ? "{x:Type " + TypeLabel(t) + "}" : key.ToString() ?? "?", value));
         }
     }
+
+    private static string TypeLabel(Type t) => t == typeof(PreviewWindow) ? "Window" : t.Name;
 
     private static string Describe(object? v) => v switch
     {
         null => "null",
         SolidColorBrush sb => "SolidColorBrush " + sb.Color,
         Color c => "Color " + c,
-        Style st => "Style" + (st.TargetType != null ? " (" + st.TargetType.Name + ")" : ""),
+        Style st => "Style" + (st.TargetType != null ? " (" + TypeLabel(st.TargetType) + ")" : ""),
         string s => "string \"" + (s.Length > 40 ? s.Substring(0, 40) + "…" : s) + "\"",
         IEnumerable and not string => v.GetType().Name,
         Exception e => "error: " + e.GetType().Name,

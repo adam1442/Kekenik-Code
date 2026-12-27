@@ -64,7 +64,8 @@ Without the opt-in the request carries `loadAssemblies:false, trusted:false`, so
 
 ## Limitations (by design of the host)
 * **No live code-behind**: `x:Class` is removed, event handlers never run, constructors / `DataContext` set in C# do not exist (use `d:DataContext` / `d:DesignInstance` with assemblies loaded).
-* Events are stripped; `Loaded` never fires.
+* Events are stripped; `Loaded` never fires, so its storyboards do not run (a warning names the element; something that starts with `Opacity="0"` stays invisible).
+* `d:X` replaces `X` for any settable property (`d:Text`, `d:Visibility`, `d:Background`, …), as in Visual Studio.
 * Third-party controls are red placeholders **unless** assemblies are loaded. Project controls are shown from source (below).
 * Window chrome (title bar, border, icon) is not drawn; only the content.
 * Animations are frozen (nothing starts); `MediaElement`, web content, `http(s)` images are removed.
