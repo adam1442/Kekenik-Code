@@ -19,6 +19,7 @@ export const CPU = {
   quality: {
     lost: (n: number) => `${n.toLocaleString('en-US')} events were lost while recording. Numbers are close, but not exact.`,
     partial: 'This recording is incomplete (it was cut off or hit a limit). Numbers cover only what was recorded.',
+    cappedAt: (t: string) => `The sample limit was reached at ${t}: nothing the CPU did after that is included.`,
     hidden: (n: number) => `${n.toLocaleString('en-US')} samples from idle runtime threads are hidden.`,
   },
   takeaway: {

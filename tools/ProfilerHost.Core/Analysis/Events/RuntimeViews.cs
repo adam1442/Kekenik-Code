@@ -61,7 +61,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                 var all = events.Allocations.Where(a => a.TimeMs >= from && a.TimeMs <= to && Wanted(q, a.ThreadId)).ToList();
                 var bytes = all.Sum(a => a.Bytes);
                 info = new AllocInfo(H.AllocationSource, true, (long)bytes, all.Count,
-                    to > from ? Math.Round(bytes / ((to - from) / 1000)) : null, H.Capped);
+                    to > from ? Math.Round(bytes / ((to - from) / 1000)) : null, H.AllocationsCutMs is not null, H.AllocationsCutMs);
                 if (q.View == "alloc.types")
                 {
                     var types = all.GroupBy(a => a.Type).Select(g => (g.Key, Bytes: g.Sum(a => a.Bytes), Items: g.ToList()))
@@ -94,7 +94,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
             {
                 var all = events.Exceptions.Where(e => e.TimeMs >= from && e.TimeMs <= to && Wanted(q, e.ThreadId) && Matches(q, events.Text(e.Type))).ToList();
                 var groups = all.GroupBy(e => (e.Type, Site: Site(q, e.Node))).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Type).ToList();
-                info = new ExceptionInfo(q.Range is null && q.Threads is null && q.Filter is null ? H.ExceptionTotal : all.Count, all.Count, groups.Count, true, H.Capped);
+                info = new ExceptionInfo(q.Range is null && q.Threads is null && q.Filter is null ? H.ExceptionTotal : all.Count, all.Count, groups.Count, true, H.ExceptionsCutMs is not null, H.ExceptionsCutMs);
                 if (q.View == "exceptions.group")
                     rows = Page(groups, (g, i) =>
                     {
@@ -120,7 +120,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                 var all = events.Contentions.Where(c => c.StartMs + c.DurationMs >= from && c.StartMs <= to && Wanted(q, c.ThreadId)).ToList();
                 var sites = all.GroupBy(c => Site(q, c.Node)).OrderByDescending(g => g.Sum(c => c.DurationMs)).ToList();
                 info = new LockInfo(all.Count, R(all.Sum(c => c.DurationMs)), all.GroupBy(c => c.ThreadId)
-                    .Select(g => new LockThread(g.Key, g.Count(), R(g.Sum(c => c.DurationMs)))).OrderByDescending(t => t.WaitMs).Take(100).ToList(), H.Capped);
+                    .Select(g => new LockThread(g.Key, g.Count(), R(g.Sum(c => c.DurationMs)))).OrderByDescending(t => t.WaitMs).Take(100).ToList(), H.ContentionsCutMs is not null, H.ContentionsCutMs);
                 var measured = sites.Select(g =>
                 {
                     var first = g.First();
@@ -208,7 +208,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
         }
 
         var meta = Data.Meta;
-        var summary = new CpuSummary(q.Samples ?? "all", 0, 0, 0, 0, 0, 0, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped);
+        var summary = new CpuSummary(q.Samples ?? "all", 0, 0, 0, 0, 0, 0, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped, meta.CappedAtMs);
         return new(q.View, total ?? rows.Count, total is null ? 0 : offset, rows, series, "wall", meta.LostEvents,
             meta.LostEvents > 0 || meta.Capped || H.Capped, summary) { Info = info };
     }
@@ -603,7 +603,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
             gcs.Count(g => g.Reason.StartsWith("Induced", StringComparison.Ordinal)), R(pauses.Sum()), At(0.5), At(0.95), At(1),
             to > from ? Percent(pauses.Sum(), to - from) : 0,
             gcs.Select(g => Math.Max(g.HeapAfterBytes ?? 0, g.HeapBeforeBytes ?? 0)).Where(b => b > 0).DefaultIfEmpty().Max() is > 0 and var max ? max : null,
-            committed is { Count: > 0 } ? (long)committed.Max(p => p.Value) : null, histogram);
+            committed is { Count: > 0 } ? (long)committed.Max(p => p.Value) : null, histogram, H.GcsCutMs);
     }
 
     private List<Series> GcSeries(List<GcRecord> gcs, double from, double to)

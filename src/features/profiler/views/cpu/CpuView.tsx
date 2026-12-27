@@ -7,6 +7,7 @@ import type { ThreadRow } from '../../host/protocol';
 import { useProfilerUi } from '../../store/uiStore';
 import { CPU } from '../../strings.cpu';
 import { Delayed, ExplainPopover, InlineAlert, KpIcon, Segmented, Skeleton } from '../../ui/kit/kit';
+import { formatMs } from '../../ui/kit/chartMath';
 import { CpuProvider } from './CpuProvider';
 import { CoachMark } from './parts';
 import { EXPLAIN } from './explain';
@@ -82,6 +83,7 @@ function Banner() {
     <>
       <Toolbar threads={rows} />
       {d && (d.lostEvents > 0 || d.partial) && <InlineAlert tone="warn">{d.lostEvents > 0 ? CPU.quality.lost(d.lostEvents) : CPU.quality.partial}</InlineAlert>}
+      {d?.summary?.cappedAtMs !== undefined && <InlineAlert tone="warn">{CPU.quality.cappedAt(formatMs(d.summary.cappedAtMs))}</InlineAlert>}
       {take && (
         <p className="kp-takeaway" data-tone={take.tone} role="status">
           <KpIcon name={take.tone === 'warn' ? 'warn' : 'info'} size={16} />

@@ -37,6 +37,7 @@ public sealed class EventsBuilder
     private readonly List<ContentionRecord> _contentions = [];
     private readonly List<AllocationRecord> _sampled = [], _ticks = [];
     private long _sampledTotal, _tickTotal;
+    private double? _sampledCut, _tickCut;
 
     // GC state
     // Keyed by thread: the sample profiler suspends the runtime too (every millisecond), and its restart can be
@@ -104,7 +105,7 @@ public sealed class EventsBuilder
             case ClrEventIds.AllocationSampled: AllocationSampled(t, thread, field, stack); break;
             case ClrEventIds.ExceptionThrown:
                 _h.ExceptionTotal++;
-                if (_exceptions.Count >= MaxExceptions) { _h.Capped = true; break; }
+                if (_exceptions.Count >= MaxExceptions) { _h.Capped = true; _h.ExceptionsCutMs ??= t; break; }
                 _exceptions.Add(new()
                 {
                     TimeMs = t, ThreadId = thread, Node = stack.Node, SiteIl = stack.SiteIl,
@@ -138,7 +139,7 @@ public sealed class EventsBuilder
             Type = Number(field, "Type") switch { 1 => "background", 2 => "foreground", _ => "blocking" },
             StartMs = t,
         };
-        if (_h.Gcs.Count >= MaxList) { _h.Capped = true; return; }
+        if (_h.Gcs.Count >= MaxList) { _h.Capped = true; _h.GcsCutMs ??= t; return; }
         _h.Gcs.Add(gc);
         _open.Add(gc);
         _startedInSuspension = gc.Index;
@@ -239,7 +240,13 @@ public sealed class EventsBuilder
 
     private void Add(List<AllocationRecord> list, AllocationRecord record)
     {
-        if (list.Count >= MaxAllocations) { _h.Capped = true; return; }
+        if (list.Count >= MaxAllocations)
+        {
+            _h.Capped = true;
+            if (list == _sampled) _sampledCut ??= record.TimeMs;
+            else _tickCut ??= record.TimeMs;
+            return;
+        }
         list.Add(record);
     }
 
@@ -248,7 +255,7 @@ public sealed class EventsBuilder
         if (Number(field, "ContentionFlags") is not (null or 0)) return;
         if (!_contending.Remove(thread, out var start)) return;
         _h.ContentionTotal++;
-        if (_contentions.Count >= MaxContentions) { _h.Capped = true; return; }
+        if (_contentions.Count >= MaxContentions) { _h.Capped = true; _h.ContentionsCutMs ??= t; return; }
         var ns = field("DurationNs") is { } raw && raw is IConvertible c ? c.ToDouble(CultureInfo.InvariantCulture) : (double?)null;
         _contentions.Add(new()
         {
@@ -350,7 +357,7 @@ public sealed class EventsBuilder
         {
             if (endMs <= start.Start) continue;
             _h.ContentionTotal++;
-            if (_contentions.Count >= MaxContentions) { _h.Capped = true; break; }
+            if (_contentions.Count >= MaxContentions) { _h.Capped = true; _h.ContentionsCutMs ??= endMs; break; }
             _contentions.Add(new()
             {
                 StartMs = start.Start, DurationMs = endMs - start.Start, ThreadId = thread,
@@ -368,6 +375,7 @@ public sealed class EventsBuilder
         var sampled = _sampled.Count > 0;
         _h.AllocationSource = sampled ? "allocationSampled" : _ticks.Count > 0 ? "allocationTick" : "none";
         _h.AllocationTotal = sampled ? _sampledTotal : _tickTotal;
+        _h.AllocationsCutMs = sampled ? _sampledCut : _tickCut;
         _h.Counters = [.. _counters.Values.OrderBy(c => c.Name, StringComparer.Ordinal)];
         _h.BuildMs = buildMs;
         return new()

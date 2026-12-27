@@ -139,7 +139,8 @@ describe('Recorder', () => {
   });
 
   it('cancelling the analysis keeps the session and ends in ready', async () => {
-    const { rec } = setup({}, { 'analyze.start': (_p: never, o) => new Promise((_, rej) => o?.signal?.addEventListener('abort', () => rej(new ProfilerError('E_CANCELLED', 'c')))) });
+    const stopped: unknown[] = [];
+    const { rec } = setup({}, { 'analyze.cancel': (p: never) => { stopped.push(p); return { cancelled: true }; }, 'analyze.start': (_p: never, o) => new Promise((_, rej) => o?.signal?.addEventListener('abort', () => rej(new ProfilerError('E_CANCELLED', 'c')))) });
     await rec.start(attach);
     await rec.stop();
     await tick(); await tick();
@@ -148,6 +149,8 @@ describe('Recorder', () => {
     await tick();
     expect(state()).toBe('ready');
     expect(useRecording.getState().m.analysisCancelled).toBe(true);
+    // Cancelling the request alone would leave the host working.
+    expect(stopped).toEqual([{ sessionId: 's1', sessionsDir: 'C:/data/profiler', workspaceKey: 'k' }]);
   });
 
   it('the app exiting while recording still saves and analyzes what was recorded', async () => {

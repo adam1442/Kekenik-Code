@@ -48,7 +48,9 @@ public sealed record Series(string Id, string Unit, string Label, bool Estimate,
 
 public sealed record CpuSummary(
     string Samples, double TotalMs, long TotalSamples, long RunningSamples, long WaitingSamples, long NativeSamples,
-    long IdleSamplesHidden, long TruncatedStacks, double MedianIntervalMs, double DurationMs, Gap[] Gaps, bool Capped);
+    long IdleSamplesHidden, long TruncatedStacks, double MedianIntervalMs, double DurationMs, Gap[] Gaps, bool Capped,
+    /// <summary>Time of the first sample dropped at the sample limit.</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? CappedAtMs = null);
 
 public sealed record QueryResult(
     string View, int Total, int Offset, IReadOnlyList<object> Rows, IReadOnlyList<Series>? Series, string TimeKind,

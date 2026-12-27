@@ -176,6 +176,7 @@ function GcTab() {
     <div className="kp-scroll kp-gc">
       {data.lostEvents > 0 && <InlineAlert tone="warn">{GCS.lost(spaced(data.lostEvents))}</InlineAlert>}
       {data.partial && <InlineAlert tone="warn">{GCS.partial}</InlineAlert>}
+      {info.cutOffMs !== undefined && <InlineAlert tone="info">{GCS.table.cappedAt(formatMs(info.cutOffMs))}</InlineAlert>}
       {range && <p className="kp-sub">{GCS.table.range(spaced(shown.length))}</p>}
       <SectionCard title={<>{GCS.statusTitle} <Badge kind={toneKind(overall)}>{TONE_WORD[overall]}</Badge></>}>
         <p role="status">{overall === 'ok' ? GCS.healthy : overall === 'warn' ? GCS.watch : GCS.problem}</p>
@@ -267,7 +268,7 @@ function AllocTab() {
   return (
     <div className="kp-scroll">
       <p className="kp-sub"><Badge kind="estimated" title={A.estimateHelp}>{A.estimate}</Badge> {A.estimateHelp} {info.bytesPerSecond !== null && A.rate(formatBytes(info.bytesPerSecond))}</p>
-      {info.capped && <InlineAlert tone="info">{A.capped}</InlineAlert>}
+      {info.capped && <InlineAlert tone="info">{info.cutOffMs === undefined ? A.capped : A.cappedAt(formatMs(info.cutOffMs))}</InlineAlert>}
       <SectionCard title={A.types}>
         <table className="kp-simple-table"><caption className="kp-sr">{A.types}</caption>
           <thead><tr><th scope="col">{A.type}</th><th scope="col" className="kp-num">{A.bytes}</th><th scope="col" className="kp-num">{A.share}</th><th scope="col">{A.where}</th></tr></thead>

@@ -136,6 +136,7 @@ export const GCS = {
     filterGen: 'Generation', all: 'All', genN: (n: number) => `Gen ${n}`, blocking: 'Blocking only', blockingTip: 'Show only collections that stopped the app for the whole time',
     slowest: 'Slowest first', search: 'Search reason', empty: 'No collections match', range: (n: string) => `${n} collections in the selected time range`,
     dash: '—', induced: 'Forced by code',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: collections after that are not listed.`,
   },
   explain: {
     title: 'GC in plain words',
@@ -151,6 +152,7 @@ export const GCS = {
     types: 'Types that allocate the most', sites: 'Where they are allocated', large: 'Large allocations (≥ 85 KB)',
     type: 'Type', bytes: 'Estimated bytes', share: 'Share', where: 'Where in your code', goto: 'Go to code', none: 'No allocation data', noneText: 'The recording did not include allocation events. Record again with the Memory preset.',
     rate: (r: string) => `About ${r} per second (estimated)`, capped: 'Only the biggest entries are shown.',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: allocations after that are not included.`,
     time: 'Time', size: 'Size', noSource: 'No source information', sampleCount: (n: string) => `${n} samples`,
   },
   lost: (n: string) => `${n} events were lost while recording, so numbers may be a little too low.`,
@@ -169,12 +171,14 @@ export const EVT = {
     stackNote: 'The profiler records where an exception was thrown (the top frame), not the whole stack.',
     firstChance: 'This includes exceptions that were caught. Many caught exceptions are slow: each one costs microseconds to milliseconds.',
     total: (n: string) => `${n} exceptions in total`, capped: 'Only part of the exceptions is listed.',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: exceptions after that are not listed.`,
     tip: 'Throwing and catching exceptions for normal control flow is slow. Check the value before the call (for example int.TryParse).',
   },
   locks: {
     aria: 'Lock wait sites', site: 'Where', waits: 'Waits', total: 'Total wait', max: 'Longest', threads: 'Threads', perThread: 'Waiting by thread', none: 'No lock waits were recorded', noneText: 'Threads never had to wait for a lock. 🎉',
     totalTip: 'Time threads spent waiting for a lock that another thread held (measured).', thread: (id: number) => `Thread ${id}`,
     help: 'When two threads want the same lock, one has to wait. Long or frequent waits slow your app down.', unknownSite: 'Unknown place', goto: 'Go to code',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: lock waits measured after that are not included.`,
     estimated: 'Estimated', estimatedHelp: 'Rows marked Estimated are waits found in the stack samples of any thread (for example SemaphoreSlim or WaitOne). The runtime sends no event for them, so their times are approximate.',
   },
   pool: {

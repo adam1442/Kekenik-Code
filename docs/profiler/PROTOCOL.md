@@ -171,6 +171,8 @@ the Overview score both use this call (`host/insightsQueries.ts` ▸ `loadInsigh
 
 ### Runtime views  [built, Agent 04]
 Same `query` message. `result.info` is the view's summary (absent for CPU views); `result.summary` carries only
+Record limits: `summary.cappedAtMs` (CPU samples) and `info.cutOffMs` (`alloc.*`, `exceptions.*`, `locks.list`,
+`gc.events`) are the time the limit was reached; they are left out while the list is complete.
 `durationMs`, `medianIntervalMs`, `gaps`, `capped` (its sample counts are 0). `partial` is also true when an event cap
 was hit. Row and `info` types: `host/protocol.ts`; one golden file per view: `golden/runtime-view.<view>.json`.
 Wrappers: `host/runtimeQueries.ts`. Meaning of the numbers: GC_ANALYSIS.md, UI_FREEZE.md.

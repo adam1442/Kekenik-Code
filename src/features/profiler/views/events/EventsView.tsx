@@ -59,7 +59,7 @@ function Exceptions() {
   return (
     <div className="kp-scroll">
       {q.data.lostEvents > 0 && <InlineAlert tone="warn">{EVT.lost(spaced(q.data.lostEvents))}</InlineAlert>}
-      {info?.capped && <InlineAlert tone="info">{E.capped}</InlineAlert>}
+      {info?.capped && <InlineAlert tone="info">{info.cutOffMs === undefined ? E.capped : E.cappedAt(formatMs(info.cutOffMs))}</InlineAlert>}
       {info && <p className="kp-sub">{E.total(spaced(info.total))}. {info.firstChance && E.firstChance}</p>}
       {source && <SectionCard title={E.rate}><TimeChart source={source} version={0} height={110} summary={E.rateSummary} series={[{ index: 0, label: E.rate, color: '--prof-exc', unit: 'count/s', fill: true }]} /></SectionCard>}
       <label className="kp-check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> {E.myCode}</label>
@@ -94,6 +94,7 @@ function Locks() {
   return (
     <div className="kp-scroll">
       <p className="kp-sub">{L.help} <ExplainPopover text={L.totalTip} /></p>
+      {info?.cutOffMs !== undefined && <InlineAlert tone="info">{L.cappedAt(formatMs(info.cutOffMs))}</InlineAlert>}
       {q.data.rows.some((r) => r.estimated) && <InlineAlert tone="info">{L.estimatedHelp}</InlineAlert>}
       {info && info.contentions > 0 && <dl className="kp-stats"><Stat label={L.waits} value={spaced(info.contentions)} /><Stat label={L.total} value={formatMs(info.totalWaitMs)} hint={L.totalTip} /></dl>}
       <SectionCard title={L.site}>

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using ProfilerHost.Core.Analysis.Cpu;
 
 namespace ProfilerHost.Core.Analysis.Events;
@@ -6,7 +7,8 @@ namespace ProfilerHost.Core.Analysis.Events;
 
 public sealed record GcInfo(
     int Count, int Gen0, int Gen1, int Gen2, int Induced, double TotalPauseMs, double P50PauseMs, double P95PauseMs,
-    double MaxPauseMs, double TimeInGcPercent, long? MaxHeapBytes, long? CommittedBytes, IReadOnlyList<PauseBucket> PauseHistogram);
+    double MaxPauseMs, double TimeInGcPercent, long? MaxHeapBytes, long? CommittedBytes, IReadOnlyList<PauseBucket> PauseHistogram,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? CutOffMs = null);
 
 /// <summary>Pauses with `FromMs` ≤ length &lt; `ToMs` (`ToMs: null` = and longer).</summary>
 public sealed record PauseBucket(double FromMs, double? ToMs, int Count);
@@ -14,17 +16,20 @@ public sealed record PauseBucket(double FromMs, double? ToMs, int Count);
 public sealed record AllocTypeRow(int Id, string TypeName, long EstimatedBytes, long? EstimatedCount, int Samples, double Percent, bool Estimate, MethodDto? TopMethod);
 public sealed record AllocSiteRow(int Id, MethodDto? Method, long EstimatedBytes, int Samples, double Percent, bool Estimate, string TopType, IReadOnlyList<MethodDto> Stack);
 public sealed record LargeAllocRow(int Id, double TimeMs, string TypeName, long ObjectBytes, int ThreadId, MethodDto? Method);
-public sealed record AllocInfo(string Source, bool Estimate, long EstimatedBytes, int Samples, double? BytesPerSecond, bool Capped);
+public sealed record AllocInfo(string Source, bool Estimate, long EstimatedBytes, int Samples, double? BytesPerSecond, bool Capped,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? CutOffMs = null);
 
 public sealed record ExceptionGroupRow(
     int Id, string TypeName, string Message, long Count, double FirstMs, double LastMs, MethodDto? TopMethod, string? File, int? Line);
 public sealed record ExceptionRow(int Id, double TimeMs, int ThreadId, string TypeName, string Message, MethodDto? Method, string? File, int? Line);
-public sealed record ExceptionInfo(long Total, int Listed, int Groups, bool FirstChance, bool Capped);
+public sealed record ExceptionInfo(long Total, int Listed, int Groups, bool FirstChance, bool Capped,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? CutOffMs = null);
 
 public sealed record LockRow(
     int Id, long Contentions, double TotalWaitMs, double MaxWaitMs, MethodDto? Method, string? File, int? Line, int? OwnerThreadId, int Threads, bool Estimated = false);
 public sealed record LockThread(int ThreadId, long Contentions, double WaitMs);
-public sealed record LockInfo(long Contentions, double TotalWaitMs, IReadOnlyList<LockThread> Threads, bool Capped);
+public sealed record LockInfo(long Contentions, double TotalWaitMs, IReadOnlyList<LockThread> Threads, bool Capped,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? CutOffMs = null);
 
 public sealed record ThreadListRow(
     int ThreadId, string? Name, string Role, bool IsUi, bool IsThreadPool, double StartMs, double EndMs, long Samples,

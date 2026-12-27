@@ -321,6 +321,31 @@ public sealed class RuntimeViewTests : IDisposable
     }
 
     [Fact]
+    public void A_record_limit_reports_when_it_was_reached()
+    {
+        var events = new EventsBuilder();
+        for (var i = 0; i < EventsBuilder.MaxExceptions + 2; i++) events.Runtime(ClrEventIds.ExceptionThrown, i * 0.01, 1, _ => null, EventStack.None);
+        var cpu = new CpuCacheBuilder { SampleLimit = 3 };
+        var stack = cpu.Stack([cpu.Method(new("App.P.Work()", "App"))]);
+        for (var i = 0; i < 10; i++) cpu.Add(1, i * 100, false, stack);
+        var path = Path.Combine(_dir, "cpu.kca");
+        cpu.Write(path, 2000, 0, 1, 1);
+        var eventPath = Path.Combine(_dir, "events.kev");
+        events.Build(1).Write(eventPath);
+        var views = new RuntimeViews(new CpuViews(CpuData.TryLoad(path)!, _symbols), EventCache.TryLoad(eventPath)!, _symbols, _dir);
+
+        var listed = views.Query(new() { View = "exceptions.list", Limit = 1 }, default);
+        var info = (ExceptionInfo)listed.Info!;
+        Assert.Equal((true, (double?)(EventsBuilder.MaxExceptions * 0.01)), (info.Capped, info.CutOffMs));
+        Assert.Equal((true, (double?)300.0), (listed.Summary.Capped, listed.Summary.CappedAtMs));
+        // The limit of one kind says nothing about the others.
+        var allocations = (AllocInfo)views.Query(new() { View = "alloc.types" }, default).Info!;
+        Assert.Equal((false, (double?)null), (allocations.Capped, allocations.CutOffMs));
+        Assert.Null(((LockInfo)views.Query(new() { View = "locks.list" }, default).Info!).CutOffMs);
+        Assert.Null(((GcInfo)views.Query(new() { View = "gc.events" }, default).Info!).CutOffMs);
+    }
+
+    [Fact]
     public void Down_sampling_keeps_peaks_and_merged_markers_keep_the_longest()
     {
         var views = Build();

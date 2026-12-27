@@ -100,7 +100,7 @@ public sealed class CpuViews(CpuData data, SymbolResolver symbols)
         }
         var meta = data.Meta;
         var summary = new CpuSummary(q.Samples ?? "all", Ms(tree.Total.Us), tree.Total.Count, sum.Running, sum.Waiting, sum.Native,
-            sum.IdleHidden, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped);
+            sum.IdleHidden, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped, meta.CappedAtMs);
         return new(q.View, total, offset, rows, series, Wall, meta.LostEvents, meta.LostEvents > 0 || meta.Capped, summary);
     }
 

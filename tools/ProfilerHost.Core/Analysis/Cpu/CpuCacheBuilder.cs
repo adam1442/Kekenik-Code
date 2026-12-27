@@ -36,6 +36,9 @@ public sealed class CpuCacheBuilder
     }
 
     public bool Capped { get; private set; }
+    private double? _cappedAtMs;
+    /// <summary><see cref="MaxSamples"/>; lower only in tests.</summary>
+    public int SampleLimit { get; init; } = MaxSamples;
     public long SampleCount => _samples.Count;
 
     public int Method(in RawMethod m)
@@ -78,9 +81,10 @@ public sealed class CpuCacheBuilder
 
     public void Add(int threadId, double timeMs, bool external, in StackRef stack, int ilOffset = -1)
     {
-        if (_samples.Count >= MaxSamples)
+        if (_samples.Count >= SampleLimit)
         {
             Capped = true;
+            _cappedAtMs ??= timeMs;
             return;
         }
         var time = (uint)Math.Clamp(timeMs * 1000, 0, uint.MaxValue);
@@ -146,7 +150,7 @@ public sealed class CpuCacheBuilder
 
         var (methods, threads) = Describe();
         var meta = new CpuMeta(Math.Max(durationMs, previous / 1000.0), median / 1000.0, _samples.Count, lostEvents, _truncated,
-            Capped, [.. gaps], threads, buildMs, peakWorkingSet);
+            Capped, [.. gaps], threads, buildMs, peakWorkingSet, _cappedAtMs);
         CpuData.Write(path, meta, methods, _parents, _nodeMethods, _flags, _samples);
     }
 

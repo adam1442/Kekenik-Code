@@ -90,6 +90,11 @@ public sealed class EventHeader
     /// <summary>"allocationSampled" (.NET 10+), "allocationTick", or "none".</summary>
     public string AllocationSource { get; set; } = "none";
     public bool Capped { get; set; }
+    /// <summary>When the first record of a kind was dropped at its limit; null = that list is complete.</summary>
+    public double? ExceptionsCutMs { get; set; }
+    public double? ContentionsCutMs { get; set; }
+    public double? AllocationsCutMs { get; set; }
+    public double? GcsCutMs { get; set; }
     public double BuildMs { get; set; }
 }
 
@@ -99,7 +104,8 @@ public sealed class EventCache
     private const uint Magic = 0x3156454B; // "KEV1"
     // Bump with every change to what EventsBuilder or the CPU cache builder writes: an older cache is then built again
     // (CpuService rebuilds both caches when this one does not load). 2: blocking-method table shared with the CPU views.
-    private const int Version = 2;
+    // 3: cut-off times of the record limits.
+    private const int Version = 3;
 
     public EventHeader Header { get; init; } = new();
     public ExceptionRecord[] Exceptions { get; init; } = [];
