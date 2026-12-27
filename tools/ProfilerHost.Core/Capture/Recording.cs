@@ -19,6 +19,8 @@ public sealed record SessionStartParams
     public string[]? Args { get; init; }
     public string? Cwd { get; init; }
     public Dictionary<string, string>? Env { get; init; }
+    /// <summary>The arguments may be secrets: <c>target.commandLine</c> in session.json names the program only.</summary>
+    public bool HideArgs { get; init; }
     public bool SuspendOnStartup { get; init; } = true;
     /// <summary>Launch only: "port" (default) or "env" (DOTNET_EnableEventPipe fallback).</summary>
     public string? Method { get; init; }
@@ -178,6 +180,7 @@ public sealed class Recording
         if (p.Pid is not > 0) throw new ProtocolException("E_BAD_REQUEST", "`pid` is required.");
         var (target, process) = await FindTargetAsync(p.Pid.Value, p.WaitForRuntime, ct).ConfigureAwait(false);
         _process = process;
+        if (p.HideArgs) target = target with { CommandLine = target.ExePath };
         _session = _session with { Target = target, Title = target.Name };
         await StartPipeAsync(new DiagnosticsClient(target.Pid), ProfileFor(TargetInspector.Major(target.RuntimeVersion) ?? 10), ct).ConfigureAwait(false);
         BeginRecording();
@@ -219,7 +222,7 @@ public sealed class Recording
         _session = _session with
         {
             Title = name,
-            Target = new TargetInfo(0, name, string.Join(' ', new[] { p.ExePath }.Concat(p.Args ?? [])), p.ExePath.Replace('\\', '/'),
+            Target = new TargetInfo(0, name, string.Join(' ', new[] { p.ExePath }.Concat((p.HideArgs ? null : p.Args) ?? [])), p.ExePath.Replace('\\', '/'),
                 facts.Arch ?? TargetInspector.HostArch, facts.Tfm, null, facts.Configuration),
         };
         return major ?? 10;

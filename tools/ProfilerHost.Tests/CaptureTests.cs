@@ -122,6 +122,23 @@ public class CaptureTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Hidden_arguments_and_the_environment_are_not_written_to_the_session()
+    {
+        await using var bench = new Bench();
+        var p = bench.Launch(Fixtures.Dll("SleepWait"), null, null, "--ms", "1", "--hold", "1", "--token", "s3cret-arg")
+            with { HideArgs = true, Env = new() { ["KK_TOKEN"] = "s3cret-env" } };
+        var s = await bench.RunAsync(p);
+        Assert.Equal(p.ExePath!.Replace('\\', '/'), s.Target.CommandLine!.Replace('\\', '/'));
+        var json = File.ReadAllText(Path.Combine(bench.Dir, "ws", s.SessionId, "session.json"));
+        Assert.DoesNotContain("s3cret", json);
+
+        await using var app = await RunningFixture.StartAsync("SleepWait", "net10.0", "--ms", "1", "--hold", "60");
+        var recording = await bench.Engine.StartAsync(bench.Attach(app.Process.Id) with { HideArgs = true }, default);
+        var attached = await bench.Engine.StopAsync(recording.SessionId, default);
+        Assert.DoesNotContain("--hold", attached.Target.CommandLine ?? "");
+    }
+
+    [Fact]
     public async Task Shutting_the_host_down_leaves_the_launched_app_running()
     {
         await using var bench = new Bench();
