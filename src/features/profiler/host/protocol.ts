@@ -138,7 +138,7 @@ export interface ExceptionInfo { total: number; listed: number; groups: number; 
 export interface LockRow { id: number; contentions: number; totalWaitMs: number; maxWaitMs: number; method: Method | null; file: string | null; line: number | null; ownerThreadId: number | null; threads: number; estimated: boolean }
 export interface LockInfo { contentions: number; totalWaitMs: number; threads: { threadId: number; contentions: number; waitMs: number }[]; capped: boolean }
 export interface ThreadListRow { threadId: number; name: string | null; role: string; isUi: boolean; isThreadPool: boolean; startMs: number; endMs: number; samples: number; runningPercent: number; waitingPercent: number; nativePercent: number; lockWaitMs: number; exceptions: number }
-export interface Starvation { suspected: boolean; starvationAdjustments: number; blockingAdjustments: number; maxWorkerThreads: number | null; maxQueueLength: number | null; firstMs: number | null; reason: string }
+export interface Starvation { suspected: boolean; starvationAdjustments: number; blockingAdjustments: number; maxWorkerThreads: number | null; maxQueueLength: number | null; firstMs: number | null; reason: string; measured: boolean }
 export interface PoolInfo { starvation: Starvation; threads: number }
 export interface JitRow { name: string; module: string; startMs: number; durationMs: number }
 export interface StartupInfo { timeToMainMs: number | null; jittedMethods: number; jitTotalMs: number | null; timedMethods: number; precompiledMethods: number | null; precompiledPercent: number | null; assembliesLoaded: number; assemblyLoadTotalMs: number | null; slowestAssemblies: { name: string; startMs: number; durationMs: number | null }[] }
@@ -297,7 +297,7 @@ export const PROTOCOL_KEYS = {
   lockInfo: keys<LockInfo>()({ contentions: 1, totalWaitMs: 1, threads: 1, capped: 1 }),
   threadListRow: keys<ThreadListRow>()({ threadId: 1, name: 1, role: 1, isUi: 1, isThreadPool: 1, startMs: 1, endMs: 1, samples: 1, runningPercent: 1, waitingPercent: 1, nativePercent: 1, lockWaitMs: 1, exceptions: 1 }),
   poolInfo: keys<PoolInfo>()({ starvation: 1, threads: 1 }),
-  starvation: keys<Starvation>()({ suspected: 1, starvationAdjustments: 1, blockingAdjustments: 1, maxWorkerThreads: 1, maxQueueLength: 1, firstMs: 1, reason: 1 }),
+  starvation: keys<Starvation>()({ suspected: 1, starvationAdjustments: 1, blockingAdjustments: 1, maxWorkerThreads: 1, maxQueueLength: 1, firstMs: 1, reason: 1, measured: 1 }),
   jitRow: keys<JitRow>()({ name: 1, module: 1, startMs: 1, durationMs: 1 }),
   startupInfo: keys<StartupInfo>()({ timeToMainMs: 1, jittedMethods: 1, jitTotalMs: 1, timedMethods: 1, precompiledMethods: 1, precompiledPercent: 1, assembliesLoaded: 1, assemblyLoadTotalMs: 1, slowestAssemblies: 1 }),
   counterRow: keys<CounterRow>()({ name: 1, displayName: 1, unit: 1, points: 1, min: 1, average: 1, max: 1, last: 1 }),

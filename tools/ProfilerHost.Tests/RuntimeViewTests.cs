@@ -3,7 +3,9 @@ using System.Text.Json.Nodes;
 using ProfilerHost.Core.Analysis.Cpu;
 using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Analysis.Symbols;
+using ProfilerHost.Core.Capture;
 using ProfilerHost.Core.Protocol;
+using ProfilerHost.Core.Store;
 using Xunit;
 
 namespace ProfilerHost.Tests;
@@ -146,6 +148,30 @@ public sealed class RuntimeViewTests : IDisposable
         Assert.Equal((500.0, 300.0, 200.0), (rows[0].TotalWaitMs, rows[1].TotalWaitMs, rows[2].TotalWaitMs));
         Assert.Equal([1, 2, 3], rows.Select(r => r.Id));
         Assert.Equal("Files.Save", Assert.Single(Rows("files")).Method!.Name);
+    }
+
+    [Theory]
+    [InlineData("quick", false)]
+    [InlineData("memory", false)]
+    [InlineData("startup", false)]
+    [InlineData("cpu", true)]
+    [InlineData("full", true)]
+    public void Starvation_is_not_measured_without_the_threading_keyword(string profile, bool measured)
+    {
+        var events = new EventsBuilder();
+        var cpu = new CpuCacheBuilder();
+        var path = Path.Combine(_dir, "cpu.kca");
+        cpu.Write(path, 1000, 0, 1, 1);
+        var providers = CaptureProfiles.Get(profile, new CaptureOptions()).Providers.Select(p => p.ToConfigString()).ToArray();
+        // With the provider list, and as a session that has none.
+        foreach (var list in new[] { providers, [] })
+        {
+            var views = new RuntimeViews(new CpuViews(CpuData.TryLoad(path)!, _symbols), events.Build(1), _symbols, _dir,
+                session: new SessionInfo { Profile = profile, Providers = list });
+            var starvation = views.FindStarvation();
+            Assert.Equal((measured, false), (starvation.Measured, starvation.Suspected));
+            Assert.Equal(measured, starvation.Reason.StartsWith("No sign", StringComparison.Ordinal));
+        }
     }
 
     [Fact]

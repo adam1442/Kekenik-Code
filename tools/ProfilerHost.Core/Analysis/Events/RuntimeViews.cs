@@ -1,12 +1,14 @@
 using System.Text.Json;
 using ProfilerHost.Core.Analysis.Cpu;
 using ProfilerHost.Core.Analysis.Symbols;
+using ProfilerHost.Core.Capture;
 using ProfilerHost.Core.Protocol;
+using ProfilerHost.Core.Store;
 
 namespace ProfilerHost.Core.Analysis.Events;
 
 /// <summary>Answers the non-CPU views of `query`. Not thread safe: the service serialises calls.</summary>
-public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver symbols, string? sessionDir = null, int? processorCount = null)
+public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver symbols, string? sessionDir = null, int? processorCount = null, SessionInfo? session = null)
 {
     private const int MaxPoints = 2000, MaxStack = 20, MaxMarkersPerKind = 500;
     private CpuData Data => cpu.Data;
@@ -448,13 +450,16 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
         var blocking = H.PoolAdjustments.Where(a => a.Reason == 8 && a.Threads >= Math.Max(cores * 2, cores + 3)).ToList();
         var queue = H.Counters.FirstOrDefault(c => c.Name == "threadpool-queue-length")?.Points;
         var suspected = starved.Count > 0 || blocking.Count > 0;
+        // No events because none happened and no events because none were asked for are different answers.
+        var measured = H.PoolAdjustments.Count > 0 || session is null || CaptureProfiles.RecordsThreadPool(session.Profile, session.Providers);
         double? first = suspected ? starved.Concat(blocking).Min(a => a.TMs) : null;
         return new(suspected, starved.Count, blocking.Count,
             H.PoolAdjustments.Count > 0 ? H.PoolAdjustments.Max(a => a.Threads) : null,
             queue is { Count: > 0 } ? (int)queue.Max(p => p.Value) : null, first,
             starved.Count > 0 ? "The runtime added threads because queued work was not starting."
             : blocking.Count > 0 ? "Pool threads blocked on tasks and the pool had to grow far beyond the number of processors."
-            : "No sign of starvation in this recording.");
+            : measured ? "No sign of starvation in this recording."
+            : "Thread-pool events were not recorded, so starvation was not measured. Record again with the CPU profile.", measured);
     }
 
     private (List<(DetectedFreeze Freeze, int ThreadId)> Found, double StartupBusyMs, int[] Threads) Freezes(QueryParams q, double threshold, CancellationToken ct)

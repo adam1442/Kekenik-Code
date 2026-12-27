@@ -179,7 +179,7 @@ export const EVT = {
   },
   pool: {
     threads: 'Thread-pool threads', queue: 'Waiting work items', active: 'Busy threads', summary: 'Chart: thread-pool threads, busy threads and queued work items over time.',
-    healthy: 'The thread pool looks healthy.', starving: 'The thread pool may be starving (Suspected).', starvingText: 'Work waits for a free thread. Often caused by blocking calls like .Result or .Wait() inside async code.',
+    healthy: 'The thread pool looks healthy.', notMeasured: 'Thread pool starvation was not measured.', starving: 'The thread pool may be starving (Suspected).', starvingText: 'Work waits for a free thread. Often caused by blocking calls like .Result or .Wait() inside async code.',
     maxQueue: (n: string) => `Longest queue: ${n} items`, maxThreads: (n: string) => `Most worker threads: ${n}`, adjustments: (n: string) => `${n} thread-count adjustments because of blocking`,
     threadList: 'Threads', thread: 'Thread', role: 'Role', running: 'Running', waiting: 'Waiting', native: 'Native', aria: 'Threads of the app', none: 'No thread-pool data',
     noneText: 'The recording has no thread-pool events.',
@@ -201,6 +201,7 @@ export const EVT = {
 export const FRZ = {
   title: 'UI freezes',
   noSession: 'Open a recording first', noSessionText: 'Freezes are found in a recording.',
+  notRecorded: 'Freezes were not recorded', notRecordedText: 'This recording has no call-stack samples (Memory profile), so freezes cannot be found. Record again with the CPU profile.',
   healthy: 'No freezes longer than 100 ms. 🎉', healthyText: 'The UI thread always answered quickly during this recording.',
   noThreads: 'No UI thread was found', noThreadsText: 'This is normal for console apps. Freezes are detected for WPF and other apps with a window.',
   suspected: 'Suspected', suspectedHelp: 'Freezes are worked out from stack samples. They show where time was spent, but the exact length has a small error (see “resolution”).',

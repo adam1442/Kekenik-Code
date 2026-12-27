@@ -64,6 +64,22 @@ public static class CaptureProfiles
         return (cpu, memory) switch { (true, true) => "full", (true, false) => "cpu", (false, true) => "memory", _ => "quick" };
     }
 
+    /// <summary>
+    /// Were the thread-pool events (`Threading` keyword) recorded? Read from the providers of the session; a session
+    /// without that list is judged by its profile.
+    /// </summary>
+    public static bool RecordsThreadPool(string profile, IReadOnlyList<string> providers)
+    {
+        foreach (var provider in providers)
+        {
+            var parts = provider.Split(':');
+            if (parts.Length > 1 && parts[0] == Runtime && parts[1].StartsWith("0x", StringComparison.Ordinal)
+                && long.TryParse(parts[1].AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var keywords))
+                return (keywords & RuntimeKeywords.Threading) != 0;
+        }
+        return profile is "cpu" or "full";
+    }
+
     public static CaptureProfile Get(string id, CaptureOptions options)
     {
         var sampling = new ProviderSpec(SampleProfiler, EventLevel.Informational, 0x0000F00000000000);

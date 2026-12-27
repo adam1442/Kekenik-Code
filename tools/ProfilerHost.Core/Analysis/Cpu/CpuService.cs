@@ -132,7 +132,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
             events = EventCache.TryLoad(eventCache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The event cache could not be read back.");
         }
         var views = new CpuViews(data, _symbols);
-        _loaded = (dir, File.GetLastWriteTimeUtc(cache), views, new RuntimeViews(views, events, _symbols, dir));
+        _loaded = (dir, File.GetLastWriteTimeUtc(cache), views, new RuntimeViews(views, events, _symbols, dir, session: session));
         return views;
     }
 

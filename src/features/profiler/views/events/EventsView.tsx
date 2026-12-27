@@ -140,7 +140,7 @@ function Pool() {
   if (!src && rows.length === 0) return <div className="kp-scroll"><EmptyState icon="threads" title={P.none} text={P.noneText} /></div>;
   return (
     <div className="kp-scroll">
-      {st && <InlineAlert tone={st.suspected ? 'warn' : 'ok'} title={st.suspected ? P.starving : P.healthy}>
+      {st && <InlineAlert tone={st.suspected ? 'warn' : st.measured ? 'ok' : 'info'} title={st.suspected ? P.starving : st.measured ? P.healthy : P.notMeasured}>
         {st.suspected ? `${P.starvingText} ${st.reason}` : st.reason}
         {st.maxQueueLength !== null && <> {P.maxQueue(spaced(st.maxQueueLength))}.</>}{st.maxWorkerThreads !== null && <> {P.maxThreads(spaced(st.maxWorkerThreads))}.</>}{st.blockingAdjustments > 0 && <> {P.adjustments(spaced(st.blockingAdjustments))}.</>}
       </InlineAlert>}

@@ -8,6 +8,7 @@ import { FIX, nearestByTime, overlappingGc, sortFreezes, stackFrames } from '../
 import { RuntimeProvider, useRuntimeCtx } from '../../runtime/RuntimeProvider';
 import { useFocus } from '../../store/focusStore';
 import { useProfilerUi } from '../../store/uiStore';
+import { stacksSampled } from '../../model/sampling';
 import { FRZ } from '../../strings.mem';
 import { formatMs } from '../../ui/kit/chartMath';
 import { colorOf, prepare, useCanvasBox } from '../../ui/kit/charts';
@@ -124,6 +125,7 @@ function Shell() {
   const gc = useMemo(() => (current ? overlappingGc(current, markers.data?.rows ?? []) : []), [current, markers.data]) as { startMs: number; durationMs: number; kind: 'gc'; count: number; label: string }[];
   const renderRow = useCallback((i: number) => { const f = rows[i]; return f ? <FreezeItem f={f} /> : <RowSkeleton />; }, [rows]);
 
+  if (!stacksSampled(session)) return <div className="kp-scroll"><EmptyState icon="freezes" title={FRZ.notRecorded} text={FRZ.notRecordedText} /></div>;
   if (q.error) return <div className="kp-scroll"><ErrorBlock error={q.error} reload={q.reload} /></div>;
   if (!q.data) return <div className="kp-scroll"><Delayed><Skeleton rows={6} height={20} /></Delayed></div>;
   const info = q.data.info;

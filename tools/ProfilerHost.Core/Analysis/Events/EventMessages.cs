@@ -29,7 +29,7 @@ public sealed record LockInfo(long Contentions, double TotalWaitMs, IReadOnlyLis
 public sealed record ThreadListRow(
     int ThreadId, string? Name, string Role, bool IsUi, bool IsThreadPool, double StartMs, double EndMs, long Samples,
     double RunningPercent, double WaitingPercent, double NativePercent, double LockWaitMs, long Exceptions);
-public sealed record Starvation(bool Suspected, int StarvationAdjustments, int BlockingAdjustments, int? MaxWorkerThreads, int? MaxQueueLength, double? FirstMs, string Reason);
+public sealed record Starvation(bool Suspected, int StarvationAdjustments, int BlockingAdjustments, int? MaxWorkerThreads, int? MaxQueueLength, double? FirstMs, string Reason, bool Measured = true);
 public sealed record PoolInfo(Starvation Starvation, int Threads);
 
 public sealed record JitRow(string Name, string Module, double StartMs, double DurationMs);

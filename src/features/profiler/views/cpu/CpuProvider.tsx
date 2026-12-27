@@ -5,6 +5,7 @@ import { useCpuStore } from '../../cpu/cpuStore';
 import { CpuQueries } from '../../host/cpuQueries';
 import { profilerHost } from '../../host/client';
 import { describeError, type FriendlyError } from '../../model/errors';
+import { stacksSampled } from '../../model/sampling';
 import { getPaths } from '../../session/paths';
 import { useRecording } from '../../store/recordingStore';
 import { useSessions } from '../../store/sessionsStore';
@@ -65,6 +66,7 @@ export function CpuProvider({ children }: { children: ReactNode }) {
   if (!session) {
     return <div className="kp-scroll"><EmptyState icon="cpu" title={CPU.noSession.title} text={CPU.noSession.text} action={<Button onClick={() => setView('sessions')}>{CPU.noSession.action}</Button>} /></div>;
   }
+  if (!stacksSampled(session)) return <div className="kp-scroll"><EmptyState icon="cpu" title={CPU.notRecorded.title} text={CPU.notRecorded.text} action={<Button onClick={() => setView('sessions')}>{CPU.noSession.action}</Button>} /></div>;
   if (error) return <div className="kp-scroll"><InlineAlert tone="bad" title={error.message}>{error.hint}</InlineAlert></div>;
   if (!value) return <div className="kp-scroll"><Delayed><Skeleton rows={6} height={18} /></Delayed></div>;
   return <CpuContext.Provider value={value}>{children}</CpuContext.Provider>;

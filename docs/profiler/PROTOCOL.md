@@ -180,7 +180,7 @@ Wrappers: `host/runtimeQueries.ts`. Meaning of the numbers: GC_ANALYSIS.md, UI_F
 | `alloc.large` | `LargeAllocRow` / `AllocInfo` | `alloc.rate` | `range`, `threads` |
 | `exceptions.group` / `.list` | `ExceptionGroupRow` / `ExceptionRow`; `ExceptionInfo` | `exceptions` | `range`, `threads`, `filter` (type) |
 | `locks.list` | `LockRow` (by call site, measured and `estimated` rows sorted together) / `LockInfo` (per thread, measured only) | | `range`, `threads`, `filter` (method or file, rows only) |
-| `threads.list` | `ThreadListRow` / `PoolInfo` (starvation) | `pool.threads`, `pool.active`, `pool.queue` | `range`, `threads` |
+| `threads.list` | `ThreadListRow` / `PoolInfo` (starvation; `measured: false` = thread-pool events were not recorded) | `pool.threads`, `pool.active`, `pool.queue` | `range`, `threads` |
 | `startup.summary` | `JitRow` (≤ 50 slowest) / `StartupInfo` | | |
 | `counters.list` | `CounterRow` | | `range` |
 | `counters.series` | none | one per name | `filter` = 1–16 counter names, comma separated; `range`, `points` |

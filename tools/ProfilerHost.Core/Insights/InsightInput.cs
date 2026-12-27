@@ -89,7 +89,7 @@ public sealed class InsightInput
                 reason = "Record with the Memory profile to check allocations."; preset = "memory"; return false;
             case Need.Contention when Profile is not ("cpu" or "full"):
                 reason = "Record with the CPU profile to check locks and threads."; preset = "cpu"; return false;
-            case Need.Pool when Profile is not ("cpu" or "full") || Starvation is null:
+            case Need.Pool when Profile is not ("cpu" or "full") || Starvation is not { Measured: true }:
                 reason = "Record with the CPU profile to check the thread pool."; preset = "cpu"; return false;
             case Need.Startup when Profile is not ("startup" or "full") || Startup is null:
                 reason = "Record with the Startup profile (the app is started for you) to check how fast it starts."; preset = "startup"; return false;

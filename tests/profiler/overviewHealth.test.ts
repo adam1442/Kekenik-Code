@@ -3,7 +3,7 @@ import type { Session } from '@/features/profiler/host/protocol';
 import { newestSnapshotId, type Finding, type InsightsResult } from '@/features/profiler/host/insightsQueries';
 import { buildOverview } from '@/features/profiler/model/overview';
 
-const session = { sessionId: 's', durationMs: 10_000, lostEvents: 0, partial: false, truncated: false, limitHit: null } as unknown as Session;
+const session = { sessionId: 's', profile: 'cpu', providers: [], durationMs: 10_000, lostEvents: 0, partial: false, truncated: false, limitHit: null } as unknown as Session;
 const finding = (id: string, severity: string): Finding => ({ id, severity, impactScore: 1, groupLeadId: null }) as unknown as Finding;
 
 describe('Overview health', () => {
@@ -18,6 +18,13 @@ describe('Overview health', () => {
 
   it('falls back to the local estimate when the engine did not answer', () => {
     expect(buildOverview({ session, failed: ['insights'] }).health.formula).toBe('placeholder-v1');
+  });
+
+  it('does not call a recording without samples free of freezes', () => {
+    const freezes = { rows: [], info: { thresholdMs: 100, janky: 0, freeze: 0, hang: 0, startupBusyMs: 0, threads: [] } };
+    const card = (profile: string) => buildOverview({ session: { ...session, profile } as Session, failed: [], freezes }).cards.find((c) => c.id === 'freezes')!;
+    expect(card('cpu')).toMatchObject({ value: '0', tone: 'ok' });
+    expect(card('memory')).toMatchObject({ value: '—', tone: 'idle' });
   });
 
   it('uses the newest snapshot of the same session only', () => {
