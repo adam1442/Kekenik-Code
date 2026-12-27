@@ -47,9 +47,17 @@ const defaultDeps: ClientDeps = {
   now: () => performance.now(),
 };
 
-interface Pending { resolve(v: unknown): void; reject(e: Error): void; cleanup(): void }
+interface Pending { resolve(v: unknown): void; reject(e: Error): void; cleanup(): void; /** Set on background requests. */ giveWay?: (() => void) | undefined }
 
-export interface RequestOptions { timeoutMs?: number; signal?: AbortSignal }
+export interface RequestOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  /** Work nobody is waiting for: fails with `E_CANCELLED` while another request is open, and as soon as one arrives. */
+  background?: boolean;
+}
+
+/** Requests that analyse a recording: once one the user asked for succeeds, `client.analyzed` carries the session id. */
+const ANALYSING: ReadonlySet<RequestType> = new Set<RequestType>(['query', 'insights.list', 'analyze.start']);
 
 /** Single-instance client of ProfilerHost: lifecycle, request correlation, cancellation, live samples, restarts, idle stop. */
 export class ProfilerHostClient {
@@ -233,6 +241,9 @@ export class ProfilerHostClient {
     const id = this.nextId++;
     const line = JSON.stringify({ v: PROTOCOL_VERSION, id, type, params });
     if (line.length * 3 > MAX_LINE_BYTES && new TextEncoder().encode(line).length > MAX_LINE_BYTES) return Promise.reject(new ProfilerError('E_TOO_LARGE', `${type}: request is larger than 1 MB.`));
+    const open = [...this.pending.values()];
+    if (o.background && open.some((p) => !p.giveWay)) return Promise.reject(new ProfilerError('E_CANCELLED', STRINGS.host.cancelled));
+    if (!o.background) for (const p of open) p.giveWay?.();
     return new Promise((resolve, reject) => {
       const give = (error: ProfilerError): void => {
         if (!this.pending.delete(id)) return;
@@ -246,7 +257,7 @@ export class ProfilerHostClient {
       const timer = setTimeout(() => give(new ProfilerError('E_TIMEOUT', `${type} timed out.`)), o.timeoutMs ?? DEFAULT_TIMEOUT_MS);
       const cleanup = (): void => { clearTimeout(timer); o.signal?.removeEventListener('abort', onAbort); };
       o.signal?.addEventListener('abort', onAbort);
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, cleanup });
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, cleanup, giveWay: o.background ? onAbort : undefined });
       t.send(line);
     });
   }
@@ -254,7 +265,10 @@ export class ProfilerHostClient {
   /** Starts the host if needed, then sends one request. */
   async request<K extends RequestType>(type: K, params: Requests[K]['params'], o: RequestOptions = {}): Promise<Requests[K]['result']> {
     await this.ensureStarted();
-    return this.send(type, params, o);
+    if (o.background || !ANALYSING.has(type)) return this.send(type, params, o);
+    const result = await this.send(type, params, o);
+    this.dispatch('client.analyzed', (params as { sessionId?: string }).sessionId);
+    return result;
   }
 
   on(event: string, cb: (data: unknown) => void): () => void {

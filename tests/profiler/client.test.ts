@@ -226,3 +226,37 @@ describe('findHost', () => {
     expect(await find('', [built], false)).toBeNull();
   });
 });
+
+describe('background requests give way to the user (N-08)', () => {
+  const ref = { sessionId: 's1', sessionsDir: 'd', workspaceKey: 'w' };
+
+  it('is cancelled when a user request arrives, and refused while one is open', async () => {
+    const c = make();
+    await c.ensureStarted();
+    const background = c.request('insights.list', ref, { background: true });
+    const gone = expect(background).rejects.toMatchObject({ code: 'E_CANCELLED' });
+    await flush();
+    const user = c.request('host.log', { limit: 1 });
+    await gone;
+    const f = last();
+    expect(f.of('cancel')[0].params.targetId).toBe(f.of('insights.list')[0].id);
+    await expect(c.request('insights.list', ref, { background: true })).rejects.toMatchObject({ code: 'E_CANCELLED' });
+    expect(f.of('insights.list')).toHaveLength(1);
+    f.reply(f.of('host.log')[0].id, { lines: [], dropped: 0 });
+    await user;
+  });
+
+  it('announces an analysis the user opened, not one made in the background', async () => {
+    const c = make();
+    await c.ensureStarted();
+    const seen: unknown[] = [];
+    c.on('client.analyzed', (id) => seen.push(id));
+    for (const background of [true, false]) {
+      const p = c.request('insights.list', { ...ref, sessionId: background ? 'bg' : 'user' }, { background });
+      await flush();
+      last().reply(last().of('insights.list').at(-1).id, {});
+      await p;
+    }
+    expect(seen).toEqual(['user']);
+  });
+});

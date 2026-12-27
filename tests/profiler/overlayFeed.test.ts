@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ensureOverlayFeed } from '@/features/profiler/ide/overlayFeed';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { profilerHost, ProfilerError } from '@/features/profiler/host/client';
+import type { Session } from '@/features/profiler/host/protocol';
+import { ensureOverlayFeed, loadOverlay } from '@/features/profiler/ide/overlayFeed';
+import * as paths from '@/features/profiler/session/paths';
 import { feedControl, useOverlay } from '@/features/profiler/ide/overlayStore';
 import { useWorkspace } from '@/state/workspace.store';
 
@@ -27,5 +30,30 @@ describe('the ignore list of the overlay feed follows the folder (N-07)', () => 
 
     useWorkspace.setState({ root: 'C:/c' });
     expect(useOverlay.getState().ignored).toEqual([]);
+  });
+});
+
+describe('the overlay does not start analyses by itself (N-08)', () => {
+  const session = (state: Session['state']) => ({ sessionId: `s-${state}`, state, createdUtc: '', durationMs: 1, title: '', lostEvents: 0 }) as Session;
+  beforeEach(() => { vi.useFakeTimers(); vi.spyOn(paths, 'getPaths').mockResolvedValue({ sessionsDir: 'd', workspaceKey: 'w' }); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  it('asks the host nothing for a session that was never analysed', async () => {
+    const request = vi.spyOn(profilerHost, 'request');
+    await loadOverlay(session('saved'));
+    await loadOverlay(session('incomplete'));
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('asks in the background for an analysed one and tries again after giving way', async () => {
+    const request = vi.spyOn(profilerHost, 'request').mockRejectedValue(new ProfilerError('E_CANCELLED', 'busy'));
+    await loadOverlay(session('analyzed'));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]![2]).toMatchObject({ background: true });
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(request).toHaveBeenCalledTimes(2);
+    await loadOverlay(null);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });
