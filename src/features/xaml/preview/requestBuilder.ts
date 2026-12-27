@@ -19,6 +19,8 @@ export interface BuiltRequest {
   needsBuild: boolean;
   csproj?: string;
   notes: string[];
+  /** Assemblies the user was asked about (or would be) and has not confirmed. */
+  unconfirmed?: string[];
 }
 
 const MAX_DICTS = 64;
@@ -145,7 +147,7 @@ export async function findOutputAssembly(root: string, assembly: string, csproj:
  * A class library's own output usually lacks its NuGet dependencies. Offers the output folders of workspace projects that
  * reference it. Each folder belongs to another project, so it needs that project's own assembly confirmation.
  */
-async function referencingDirs(csproj: string, askTrust: boolean, notes: string[]): Promise<string[]> {
+async function referencingDirs(csproj: string, askTrust: boolean, notes: string[], unconfirmed: string[]): Promise<string[]> {
   const dirs: string[] = [];
   try {
     const { referencingProjects } = await import('./referencers');
@@ -154,7 +156,10 @@ async function referencingDirs(csproj: string, askTrust: boolean, notes: string[
       const out = await findOutputAssembly(r.root, r.assembly, r.path, false);
       if (!out) continue;
       if ((await isAssemblyTrusted(r.root)) || (askTrust && (await confirmAssemblyTrust(r.root)))) dirs.push(dirname(out));
-      else notes.push(`Dependencies from the output of ${r.assembly} are not used (that project was not confirmed).`);
+      else {
+        unconfirmed.push(r.assembly);
+        notes.push(`Dependencies from the output of ${r.assembly} are not used (that project was not confirmed).`);
+      }
     }
   } catch { /* the project model is unavailable: the host reports missing dependencies by name */ }
   return dirs;
@@ -211,6 +216,7 @@ export async function buildRequest(path: string, text: string, view: ViewParams,
     options: { promoteDesignAttributes: pvPromotion(), tolerateUnknownTypes: true, assignUids: true, pngInlineLimitKb: pvThresholdKb(), tempDir: await ensureTempDir() },
   };
   let needsBuild = false;
+  const unconfirmed: string[] = [];
   let csproj: string | undefined;
   const depFiles: string[] = [];
   const depend = (f: string): void => {
@@ -243,7 +249,7 @@ export async function buildRequest(path: string, text: string, view: ViewParams,
       if (trusted) {
         const dll = await findOutputAssembly(p.info.root, p.info.assembly, p.info.path);
         if (dll) {
-          const assemblyDirs = [dirname(dll), ...(await referencingDirs(p.info.path, opts.askTrust, notes))];
+          const assemblyDirs = [dirname(dll), ...(await referencingDirs(p.info.path, opts.askTrust, notes, unconfirmed))];
           Object.assign(req, { loadAssemblies: true, trusted: true, assemblyState: undefined, assemblyPaths: [dll], assemblyDirs });
         } else {
           req.assemblyState = 'notBuilt';
@@ -252,9 +258,10 @@ export async function buildRequest(path: string, text: string, view: ViewParams,
         }
       } else {
         req.assemblyState = 'untrusted';
+        unconfirmed.push(p.info.assembly);
         notes.push('Project assemblies are not loaded (workspace not confirmed).');
       }
     }
   } else notes.push('No WPF project found for this file; rendering with the file only.');
-  return { req, deps, depFiles, needsBuild, csproj, notes };
+  return { req, deps, depFiles, needsBuild, csproj, notes, unconfirmed };
 }

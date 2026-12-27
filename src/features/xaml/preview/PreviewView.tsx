@@ -16,6 +16,7 @@ import { compareRuntime } from './runtimeCheck';
 import { useSession } from './sessions';
 import { elementLabel, warningPosition } from './store';
 import './preview.css';
+import { askAssemblyTrustAgain } from './trust';
 
 /** Non-blocking: the host runs an older WPF than the project targets (WP-A.2). */
 function RuntimeBanner() {
@@ -126,7 +127,7 @@ function Problems({ path }: { path: string | null }) {
           {action.kind === 'enable' && (
             <button className="btn" onClick={() => { setSetting('xaml.preview.loadAssemblies', true); sessionManager.refresh(path, 'manual'); }}>Load project assemblies</button>
           )}
-          {action.kind === 'trust' && <button className="btn" onClick={() => sessionManager.refresh(path, 'manual')}>Confirm…</button>}
+          {action.kind === 'trust' && <button className="btn" onClick={() => { askAssemblyTrustAgain(); sessionManager.refresh(path, 'manual'); }}>Confirm…</button>}
           {action.kind === 'build' && <button className="btn" onClick={() => void sessionManager.buildThenPreview(path)}>Build then preview</button>}
         </div>
       )}

@@ -5,7 +5,7 @@ import { elementAt, findAttribute } from '../parser/queries';
 import { decodedBytes, ImageBudget, type UrlApi } from './imageBudget';
 import { planIsolate, unshiftError, unshiftSpan, type IsolateShift } from './isolate';
 import type { HitTestResult, RenderRequest, RenderResult } from './protocol';
-import { placeholderAction } from './placeholderAction';
+import { confirmAction, placeholderAction } from './placeholderAction';
 import type { BuiltRequest, ViewParams } from './requestBuilder';
 import { RenderScheduler, type JobToken, type Priority } from './scheduler';
 import {
@@ -601,7 +601,7 @@ export class SessionManager {
       m.sources = new Set((res.sourceFiles ?? []).map((f) => this.env.depKey(f)));
       // A failed request without the field (internal error) keeps what is known.
       if (res.ok || res.dependencyFiles) m.loaded = new Set((res.dependencyFiles ?? []).map((f) => this.env.depKey(f)));
-      const action = placeholderAction(res.placeholders, built);
+      const action = confirmAction(built.unconfirmed) ?? placeholderAction(res.placeholders, built);
       patchSession(key, { action, ...(action?.kind === 'build' && built.csproj ? { buildCsproj: built.csproj } : {}) }, this.reg);
     }
     await this.apply(key, m, res, built, shift, isolateNote, token, { text, version });
