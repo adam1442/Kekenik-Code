@@ -1,3 +1,5 @@
+using ProfilerHost.Core.Analysis.Cpu;
+
 namespace ProfilerHost.Core.Analysis.Events;
 
 /// <summary>One frame as the detector sees it. `Key` is "Namespace.Type.Method".</summary>
@@ -63,11 +65,20 @@ public static class FreezeDetector
         return false;
     }
 
+    // Names without type arguments. They are also on the stack of work that merely runs on behalf of a task, so they
+    // only mean "blocked on a task" when the thread is not running.
+    private static readonly string[] BlockedOnly =
+    [
+        "System.Threading.Tasks.Task.get_Result", "System.Threading.Tasks.Task.GetResultCore",
+        "System.Runtime.CompilerServices.TaskAwaiter.GetResult", "System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccess",
+        "System.Runtime.CompilerServices.TaskAwaiter.ValidateEnd",
+    ];
+
     private static readonly (string Kind, string[] Patterns)[] Rules =
     [
         ("sleep", ["System.Threading.Thread.Sleep"]),
         ("syncOverAsync", ["System.Threading.Tasks.Task.Wait", "System.Threading.Tasks.Task.InternalWait", "System.Threading.Tasks.Task.SpinThenBlockingWait",
-            "System.Threading.Tasks.Task`1.get_Result", "System.Threading.Tasks.Task<", "System.Runtime.CompilerServices.TaskAwaiter"]),
+            .. BlockedOnly]),
         ("lock", ["System.Threading.Monitor.Enter", "System.Threading.Monitor.ReliableEnter", "System.Threading.Monitor.TryEnter",
             "System.Threading.Lock.Enter", "System.Threading.Lock.TryEnter", "System.Threading.SemaphoreSlim.Wait",
             "System.Threading.ReaderWriterLockSlim.", "System.Threading.Mutex.", "System.Threading.Monitor.Wait",
@@ -79,17 +90,17 @@ public static class FreezeDetector
             "System.Net.Sockets.NetworkStream.Read", "System.Net.Http.HttpClient.Send", "System.Net.Dns.GetHost", "Microsoft.Data.SqlClient.", "System.Data.SqlClient."]),
     ];
 
-    /// <summary>Why one sample was busy. A generic `Result` getter or awaiter only counts when the thread is not running.</summary>
+    /// <summary>Why one sample was busy. A `Result` getter or awaiter only counts when the thread is not running.</summary>
     public static string Classify(IReadOnlyList<Frame> leafFirst, bool running)
     {
         // Outermost reason wins: Task.Wait is implemented with Monitor.Wait, and it is the Task that explains it.
         for (var i = leafFirst.Count - 1; i >= 0; i--)
         {
             if (leafFirst[i].IsUser) continue;
-            var key = leafFirst[i].Key;
+            var key = MethodNames.WithoutTypeArguments(leafFirst[i].Key);
             foreach (var (kind, patterns) in Rules)
                 foreach (var p in patterns)
-                    if (key.StartsWith(p, StringComparison.Ordinal)) return kind;
+                    if (key.StartsWith(p, StringComparison.Ordinal) && !(running && BlockedOnly.Contains(p))) return kind;
         }
         return running ? "busy" : "unknown";
     }

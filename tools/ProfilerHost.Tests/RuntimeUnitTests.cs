@@ -176,6 +176,26 @@ public sealed class RuntimeUnitTests
         Assert.Equal("syncOverAsync", FreezeDetector.Classify([F("System.Threading.ManualResetEventSlim.Wait"), F("System.Threading.Tasks.Task.Wait")], false));
     }
 
+    [Theory]
+    [InlineData("System.Threading.Tasks.Task`1[System.Int32].InnerInvoke")]
+    [InlineData("System.Threading.Tasks.Task<T>.InnerInvoke")]
+    [InlineData("System.Runtime.CompilerServices.TaskAwaiter+<>c.<OutputWaitEtwEvents>b__12_0")]
+    [InlineData("System.Runtime.CompilerServices.TaskAwaiter.GetResult")]
+    public void CPU_work_inside_a_continuation_is_busy_and_not_sync_over_async(string outer)
+    {
+        Assert.Equal("busy", FreezeDetector.Classify([new(1, "App.Work.Compute", true), new(2, outer, false)], true));
+    }
+
+    [Theory]
+    [InlineData("System.Threading.Tasks.Task`1[System.Int32].get_Result")]
+    [InlineData("System.Threading.Tasks.Task`1[System.__Canon].GetResultCore")]
+    [InlineData("System.Runtime.CompilerServices.TaskAwaiter`1[System.Int32].GetResult")]
+    [InlineData("System.Runtime.CompilerServices.TaskAwaiter.HandleNonSuccessAndDebuggerNotification")]
+    public void A_blocked_thread_in_a_result_getter_is_sync_over_async(string method)
+    {
+        Assert.Equal("syncOverAsync", FreezeDetector.Classify([new(1, "System.Threading.ManualResetEventSlim.Wait", false), new(2, method, false)], false));
+    }
+
     [Fact]
     public void A_hole_in_the_samples_does_not_join_two_stretches_into_one_freeze()
     {
