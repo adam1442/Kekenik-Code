@@ -20,6 +20,8 @@ call anything garbage (a missed stack root would mislabel a live object). With `
 **Collect garbage first** (`collectFirst`, default true): an EventPipe session with `Microsoft-Windows-DotNETRuntime`,
 keywords `GC | GCHeapCollect (0x800000)` forces one blocking gen2 collection; the host waits for its `GCStop`
 (`collected`, `collectMs`). It pauses the app; the UI must say so. No finalizers are awaited.
+The forced one is recognised by its depth and an `Induced*` GC reason; a blocking gen2 collection with another reason is
+accepted only when no induced one finished before the timeout (10 s).
 
 **`pauseMs`** is the measured duration of the snapshot call (`CreateSnapshotAndAttach` or `WriteDump`): an upper bound
 of the freeze, not including `collectMs`.

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Diagnostics.NETCore.Client;
 using Microsoft.Diagnostics.Tracing;
+using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Capture;
 using ProfilerHost.Core.Protocol;
@@ -102,6 +103,41 @@ public static class SnapshotStore
 }
 
 /// <summary>
+/// Picks the forced collection out of the GC events. A gen2 collection the app happens to start itself (its allocations,
+/// low memory) is not it. Should a runtime report the forced one with another reason, a finished blocking gen2 collection
+/// is still accepted, but only after waiting in vain for an induced one.
+/// </summary>
+public sealed class InducedCollection
+{
+    private double? _suspended;
+    private int _induced = -1, _other = -1;
+    private volatile Finished? _fallback;
+
+    public sealed record Finished(double? Ms);
+
+    public Finished? Fallback => _fallback;
+
+    public void Suspending(double atMs) => _suspended = atMs;
+
+    public void Started(int count, int depth, GCReason reason, GCType type)
+    {
+        if (depth != 2) return;
+        if (reason is GCReason.Induced or GCReason.InducedNotForced or GCReason.InducedLowMemory or GCReason.InducedCompacting) _induced = count;
+        else if (type != GCType.BackgroundGC) _other = count;
+    }
+
+    /// <summary>Not null when the induced collection has finished.</summary>
+    public Finished? Stopped(int count, double atMs)
+    {
+        if (count != _induced && count != _other) return null;
+        var finished = new Finished(_suspended is { } s ? Math.Round(atMs - s, 2) : null);
+        if (count == _induced) return finished;
+        _fallback = finished;
+        return null;
+    }
+}
+
+/// <summary>
 /// Forces one full, blocking collection in the target: enabling the runtime provider with the `GCHeapCollect`
 /// keyword is what PerfView and dotnet-gcdump rely on. No trace is stored.
 /// </summary>
@@ -115,21 +151,17 @@ public static class GcCollector
         var providers = new[] { new EventPipeProvider("Microsoft-Windows-DotNETRuntime", EventLevel.Informational, GcKeyword | HeapCollectKeyword) };
         using var session = await new DiagnosticsClient(pid).StartEventPipeSessionAsync(providers, requestRundown: false, circularBufferMB: 16, ct).ConfigureAwait(false);
         var done = new TaskCompletionSource<double?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var collection = new InducedCollection();
         var reading = Task.Run(() =>
         {
             try
             {
                 using var source = new EventPipeEventSource(session.EventStream);
-                double? suspended = null;
-                var induced = -1;
-                source.Clr.GCSuspendEEStart += e => suspended = e.TimeStampRelativeMSec;
-                source.Clr.GCStart += e =>
-                {
-                    if (e.Depth == 2) induced = e.Count;
-                };
+                source.Clr.GCSuspendEEStart += e => collection.Suspending(e.TimeStampRelativeMSec);
+                source.Clr.GCStart += e => collection.Started(e.Count, e.Depth, e.Reason, e.Type);
                 source.Clr.GCStop += e =>
                 {
-                    if (e.Count == induced) done.TrySetResult(suspended is { } s ? Math.Round(e.TimeStampRelativeMSec - s, 2) : null);
+                    if (collection.Stopped(e.Count, e.TimeStampRelativeMSec) is { } finished) done.TrySetResult(finished.Ms);
                 };
                 source.Process();
             }
@@ -141,7 +173,11 @@ public static class GcCollector
         {
             result = (true, await done.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), ct).ConfigureAwait(false));
         }
-        catch (Exception e) when (e is not OperationCanceledException) { /* not confirmed: reported as such */ }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // No induced collection seen. Without any other full collection: not confirmed, reported as such.
+            if (collection.Fallback is { } other) result = (true, other.Ms);
+        }
         try
         {
             using var stopping = new CancellationTokenSource(5000);

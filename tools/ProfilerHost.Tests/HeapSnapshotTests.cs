@@ -6,6 +6,7 @@ using ProfilerHost.Core.Capture;
 using ProfilerHost.Core.Heap;
 using ProfilerHost.Core.Protocol;
 using ProfilerHost.Core.Store;
+using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using Xunit;
 
 namespace ProfilerHost.Tests;
@@ -379,6 +380,40 @@ public sealed class HeapSnapshotTests(Measurements measured) : IDisposable, ICla
 
         Assert.Equal(1, DumpFiles.RemoveAbandoned(_dir)); // its host is gone now
         Assert.False(File.Exists(Path.Combine(running, DumpFiles.Dump)));
+    }
+
+    [Fact]
+    public void Only_an_induced_gen2_collection_counts_as_the_forced_one()
+    {
+        var c = new InducedCollection();
+        c.Suspending(10);
+        c.Started(1, 2, GCReason.AllocLarge, GCType.BackgroundGC);
+        Assert.Null(c.Stopped(1, 11));
+        Assert.Null(c.Fallback); // a background collection never stands in
+
+        c.Suspending(20);
+        c.Started(2, 2, GCReason.AllocSmall, GCType.NonConcurrentGC);
+        Assert.Null(c.Stopped(2, 25));
+        Assert.Equal(5, c.Fallback!.Ms);
+
+        c.Suspending(30);
+        c.Started(3, 2, GCReason.Induced, GCType.NonConcurrentGC);
+        c.Started(4, 0, GCReason.AllocSmall, GCType.ForegroundGC);
+        Assert.Null(c.Stopped(4, 31));
+        Assert.Equal(12, c.Stopped(3, 42)!.Ms);
+    }
+
+    [Fact]
+    public async Task The_forced_collection_of_a_real_app_is_reported_as_induced()
+    {
+        await using var fixture = await RunningFixture.StartAsync("AllocCount", "net10.0", "--hold", "60");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        // With another reason it would only be accepted when this long timeout ran out.
+        var (collected, _) = await GcCollector.CollectAsync(fixture.Process.Id, default, timeoutMs: 60_000);
+
+        Assert.True(collected);
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 40);
     }
 
     private sealed class Broken(Func<CancellationToken, Task> act) : IHeapSource
