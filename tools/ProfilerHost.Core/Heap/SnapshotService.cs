@@ -159,7 +159,14 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
     private const long Mb = 1024 * 1024;
 
     private readonly SemaphoreSlim _lock = new(1, 1);
-    private readonly List<(string Path, HeapView View)> _views = [];
+    private readonly List<(string Path, HeapView View, long UsedAt)> _views = [];
+    private Timer? _idle;
+    private bool _disposed;
+
+    /// <summary>A loaded snapshot (columns, edges, dominators) that nothing asked about for this long is released.</summary>
+    public TimeSpan ViewIdleLimit { get; init; } = TimeSpan.FromMinutes(2);
+
+    public int LoadedViews => _views.Count;
 
     /// <summary>Test seam: replaces the source selection.</summary>
     public Func<string?, IHeapSource>? SourceFactory { get; init; }
@@ -538,13 +545,15 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         {
             var hit = _views[at];
             _views.RemoveAt(at);
-            _views.Add(hit);
+            _views.Add(hit with { UsedAt = Stopwatch.GetTimestamp() });
             return hit.View;
         }
         if (_views.Count >= 2) Forget(_views[0].Path);
         if (!File.Exists(path)) throw new ProtocolException("E_SNAPSHOT_CORRUPT", "The snapshot has no heap file.");
         var view = new HeapView(path);
-        _views.Add((path, view));
+        _views.Add((path, view, Stopwatch.GetTimestamp()));
+        var period = TimeSpan.FromMilliseconds(Math.Max(50, ViewIdleLimit.TotalMilliseconds / 4));
+        _idle ??= new Timer(_ => ReleaseIdle(), null, period, period);
         return view;
     }
 
@@ -556,9 +565,36 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         _views.RemoveAt(at);
     }
 
+    private void ReleaseIdle()
+    {
+        if (!_lock.Wait(0)) return; // a query is running: next time
+        var released = 0;
+        try
+        {
+            if (_disposed) return;
+            foreach (var v in _views.Where(v => Stopwatch.GetElapsedTime(v.UsedAt) >= ViewIdleLimit).ToList())
+            {
+                Forget(v.Path);
+                released++;
+            }
+            if (_views.Count == 0)
+            {
+                _idle?.Dispose();
+                _idle = null;
+            }
+        }
+        finally { _lock.Release(); }
+        if (released > 0) GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+    }
+
     public void Dispose()
     {
+        var locked = _lock.Wait(TimeSpan.FromSeconds(2));
+        _disposed = true;
+        _idle?.Dispose();
+        _idle = null;
         foreach (var v in _views) v.View.Dispose();
         _views.Clear();
+        if (locked) _lock.Release();
     }
 }

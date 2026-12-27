@@ -298,6 +298,23 @@ public sealed class HeapSnapshotTests(Measurements measured) : IDisposable, ICla
         Assert.Equal([("bookmark", "A"), ("snapshot", "B")], Read());
     }
 
+    [Fact]
+    public async Task A_snapshot_nobody_asks_about_is_released_and_loads_again()
+    {
+        var dir = Path.Combine(SnapshotStore.Parent(_dir, "ws", null), "snap-idle");
+        Directory.CreateDirectory(dir);
+        SnapshotBuilder.Build(SyntheticCapture.Small(), Path.Combine(dir, SnapshotStore.HeapFile), new BuildOptions(), null, default);
+        SnapshotStore.Write(dir, new SnapshotInfo { SnapshotId = "snap-idle" });
+        using var service = new SnapshotService(new HeavyWorkGate(), (_, _) => Task.CompletedTask, new HostLog()) { ViewIdleLimit = TimeSpan.FromMilliseconds(200) };
+
+        await service.QueryAsync("heap.types", About("snap-idle"), default);
+        Assert.Equal(1, service.LoadedViews);
+        for (var i = 0; i < 200 && service.LoadedViews > 0; i++) await Task.Delay(50);
+        Assert.Equal(0, service.LoadedViews);
+        await service.QueryAsync("heap.types", About("snap-idle"), default);
+        Assert.Equal(1, service.LoadedViews);
+    }
+
     private sealed class Broken(Func<CancellationToken, Task> act) : IHeapSource
     {
         public string Kind => "dump";

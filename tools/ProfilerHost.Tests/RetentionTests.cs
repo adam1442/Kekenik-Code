@@ -238,6 +238,14 @@ public sealed class RetentionTests(ITestOutputHelper output) : IDisposable
         Assert.NotEmpty(view.Paths(new HeapParams { TypeId = view.TypeIdOf("App.Subscriber", "App") }).Groups);
     }
 
+    [Theory]
+    [InlineData(0, 400)]
+    [InlineData(100, 150)]
+    [InlineData(1000, 500)]
+    [InlineData(64_000, 1024)]
+    public void The_dominator_budget_follows_the_free_memory_within_bounds(long freeMb, long budgetMb) =>
+        Assert.Equal(budgetMb * 1024 * 1024, HeapView.BudgetFor(freeMb * 1024 * 1024));
+
     [Trait("Category", "Perf")]
     [Fact]
     public void One_million_objects_are_searched_within_the_budget()
