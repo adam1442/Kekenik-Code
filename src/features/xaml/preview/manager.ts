@@ -149,6 +149,7 @@ interface Meta {
 
 /** View fields that change what the host draws (→ re-render); the others are purely client side. */
 export const RENDER_FIELDS: readonly (keyof ViewSettings)[] = ['sizeMode', 'presetW', 'presetH', 'customW', 'customH', 'landscape', 'dpi', 'theme', 'flow', 'culture'];
+const MAX_RENDER_PIXELS = 4096;
 const SETTLE_MIN_MS = 1500;
 const MAX_ADAPTIVE_DEBOUNCE_MS = 5000;
 const TEXT_ATTRS = ['Text', 'Content', 'Header', 'Title', 'Watermark', 'ToolTip'];
@@ -372,7 +373,8 @@ export class SessionManager {
     if (this.env.settings().powerSave) return 1;
     const screen = Math.min(2, this.env.density?.() || 1);
     if (screen <= 1 || !width || !height) return screen;
-    const fits = Math.sqrt(this.images.liveCap / (width * height * 4)) / cssScale;
+    // Also stay within the host's pixel limit per side, which would otherwise lower the DPI with a warning.
+    const fits = Math.min(Math.sqrt(this.images.liveCap / (width * height * 4)), MAX_RENDER_PIXELS / Math.max(width, height)) / cssScale;
     return Math.max(1, Math.min(screen, fits));
   }
 
@@ -450,6 +452,8 @@ export class SessionManager {
     if (!m) return;
     if (reason !== 'type') this.clearTypeTimer(m);
     m.reason = reason;
+    // This render already takes the current text: a pending typing render would only replace it with a softer copy.
+    if (reason === 'save' || reason === 'manual') this.clearTypeTimer(m);
     if (FORCED.has(reason)) m.force = true;
     if (reason === 'manual') m.timeouts = 0;
     else if (m.timeouts >= MAX_TIMEOUTS) return this.showPaused(key);

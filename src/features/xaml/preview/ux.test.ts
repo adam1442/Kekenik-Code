@@ -91,6 +91,13 @@ describe('XP-18 ranges move with edits', () => {
     const live = t.live(ed.text).spans;
     expect([live.has('u2'), live.get('u3')?.startLine]).toEqual([false, 3]);
   });
+  it('drops an element deleted exactly, even when a twin follows it', () => {
+    const from = '<G><A/><A/></G>';
+    const ed = fakeEditor(from);
+    const t = trackIndex(index(from), from, ed.text, ed.track)!;
+    ed.edit(3, 4, '');
+    expect([...t.live(ed.text).spans.keys()].sort()).toEqual(['u0', 'u2']);
+  });
 });
 
 describe('XP-19 / XP-20 size and zoom', () => {
@@ -123,12 +130,13 @@ function env(o: { density?: number; powerSave?: boolean; elapsedMs?: number } = 
   const views: ViewParams[] = [];
   let text = '<Window Width="800" Height="600"/>';
   let edited: (p: string) => void = () => undefined;
+  let saved: (p: string) => void = () => undefined;
   let version = 1;
   const noop = () => () => {};
   const e: ManagerEnv = {
     docs: {
       getText: () => text, version: () => version, isLarge: () => false, activePath: () => '/ws/Main.xaml',
-      onActive: noop, onContent: (cb) => ((edited = cb), () => {}), onSaved: noop, onDisposed: noop, onStructureHover: noop, watchCaret: noop,
+      onActive: noop, onContent: (cb) => ((edited = cb), () => {}), onSaved: (cb) => ((saved = cb), () => {}), onDisposed: noop, onStructureHover: noop, watchCaret: noop,
       reveal: async () => {}, publishMarkers: () => {},
     },
     host: {
@@ -144,7 +152,7 @@ function env(o: { density?: number; powerSave?: boolean; elapsedMs?: number } = 
     workspaceRoot: () => '/ws', now: () => 1, readBytes: async () => new Uint8Array(),
     urlApi: { create: () => 'blob:x', revoke: () => {} },
   };
-  return { env: e, views, type: (t: string) => { text = t; version++; edited('/ws/Main.xaml'); } };
+  return { env: e, views, save: () => saved('/ws/Main.xaml'), type: (t: string) => { text = t; version++; edited('/ws/Main.xaml'); } };
 }
 
 describe('render density and typing on slow machines', () => {
@@ -179,6 +187,15 @@ describe('render density and typing on slow machines', () => {
     expect(r.mgr.resources().timers).toBeLessThanOrEqual(1); // only the preference write
     await vi.advanceTimersByTimeAsync(3000);
     expect(r.views).toHaveLength(4);
+  });
+
+  it('a save renders sharp at once and drops the pending typing render', async () => {
+    const r = await start({ density: 2 });
+    r.type('<Window Width="800" Height="600" Title="1"/>');
+    r.save();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(r.views.map((v) => v.density)).toEqual([2, 2]);
+    r.off();
   });
 
   it('waits at least as long as the last render took', async () => {

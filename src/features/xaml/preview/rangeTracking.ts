@@ -41,8 +41,9 @@ export function trackIndex(index: PreviewIndex, from: string, now: string, track
       items.forEach((item, i) => {
         const r = ranges[2 * i];
         const tag = ranges[2 * i + 1];
+        const empty = !!r && r.startLine === r.endLine && r.startCol === r.endCol; // a deleted range collapses
         // A deleted or overwritten element no longer looks like itself: right or empty, never unrelated text.
-        if (!r || !item.tag || tagAt(text, offset(at, r.startLine, r.startCol)) !== item.tag || text[offset(at, r.endLine, r.endCol) - 1] !== '>') return;
+        if (!r || empty || !item.tag || tagAt(text, offset(at, r.startLine, r.startCol)) !== item.tag || text[offset(at, r.endLine, r.endCol) - 1] !== '>') return;
         spans.set(item.uid, { uid: item.uid, ...r, ...(item.s.tagEndLine !== undefined && tag ? { tagEndLine: tag.endLine, tagEndCol: tag.endCol } : {}) });
       });
       // Replaced wholesale (formatter, reload): the common prefix / suffix may still locate it.
