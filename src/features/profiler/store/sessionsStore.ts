@@ -32,6 +32,14 @@ const PAGE = 100;
 
 /** List / delete through the host. Newest first. */
 export const sessionsApi = {
+  /** Selects a recording that just finished, unless the user has moved to another folder meanwhile. */
+  async showFinished(session: Session, recordedIn: Paths, paths: () => Promise<Paths>): Promise<boolean> {
+    const here = await paths().catch(() => null);
+    if (here?.workspaceKey !== recordedIn.workspaceKey) return false;
+    useSessions.getState().select(session);
+    return true;
+  },
+
   async refresh(client: Client, paths: () => Promise<Paths>): Promise<void> {
     const root = useWorkspace.getState().root;
     useSessions.setState({ loading: true, error: null });

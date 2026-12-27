@@ -19,7 +19,7 @@ import { UI } from '../strings.ui';
 import { watchEvictions } from './evictions';
 import { readLaunchProfiles } from './launchSettings';
 import { getPaths } from './paths';
-import { Recorder, type RecorderDeps } from './recorder';
+import { Recorder, type Paths, type RecorderDeps } from './recorder';
 import { takeHeapSnapshot } from './snapshot';
 import { liveFeed, useLive } from '../store/liveStore';
 import { useRecording } from '../store/recordingStore';
@@ -38,11 +38,11 @@ export function optionsFromSettings(): RecordingOptions {
 }
 
 /** Opens the Overview of a finished recording and tells the user. */
-function showReady(session: Session): void {
+async function showReady(session: Session, recordedIn: Paths): Promise<void> {
   void sessionsApi.refresh(profilerHost, getPaths);
-  useSessions.getState().select(session);
-  useProfilerUi.getState().setView('overview');
-  notify({ kind: 'success', title: UI.notify.doneTitle, message: UI.notify.doneMessage(session.title), timeoutMs: 8000, actions: [{ label: UI.notify.open, run: () => useLayout.getState().showToolWindow('profiler') }] });
+  const here = await sessionsApi.showFinished(session, recordedIn, getPaths);
+  if (here) useProfilerUi.getState().setView('overview');
+  notify({ kind: 'success', title: UI.notify.doneTitle, message: UI.notify.doneMessage(session.title), timeoutMs: 8000, actions: here ? [{ label: UI.notify.open, run: () => useLayout.getState().showToolWindow('profiler') }] : [] });
 }
 
 const deps: RecorderDeps = {

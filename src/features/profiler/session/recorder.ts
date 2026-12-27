@@ -31,7 +31,7 @@ export interface RecorderDeps {
   /** Setting `profiler.lowMemoryMode`; default `auto`. */
   lowMemoryMode?(): LowMemorySetting;
   /** The recording has been analyzed (refresh lists, notify…). */
-  onReady?(session: Session): void;
+  onReady?(session: Session, recordedIn: Paths): void;
 }
 
 export interface StartRequest { target: ProfileTarget; preset: Preset; options: RecordingOptions; configuration: 'Release' | 'Debug'; /** Project targets only. */ launch?: LaunchOptions }
@@ -169,7 +169,7 @@ export class Recorder {
     try {
       const r = await client.request('analyze.start', ref, { signal: abort.signal, timeoutMs: ANALYSIS_TIMEOUT_MS });
       this.dispatch({ type: 'analyzed', session: r.summary });
-      this.deps.onReady?.(r.summary);
+      this.deps.onReady?.(r.summary, paths);
     } catch (e) {
       if ((e as { code?: string }).code === 'E_CANCELLED') this.dispatch({ type: 'cancel' });
       else this.fail(e);

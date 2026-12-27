@@ -37,3 +37,13 @@ describe('the recordings list (N-10)', () => {
     expect(useSessions.getState().list.map((s) => s.sessionId)).toEqual(['3', '2', '1']);
   });
 });
+
+describe('a recording that finishes after a folder switch (N-10)', () => {
+  it('is selected only in the folder it was recorded in', async () => {
+    const other = async () => ({ sessionsDir: 'd', workspaceKey: 'other' });
+    expect(await sessionsApi.showFinished(session('a'), { sessionsDir: 'd', workspaceKey: 'w' }, other)).toBe(false);
+    expect(useSessions.getState().selected).toBeNull();
+    expect(await sessionsApi.showFinished(session('a'), { sessionsDir: 'd', workspaceKey: 'w' }, paths)).toBe(true);
+    expect(useSessions.getState().selected?.sessionId).toBe('a');
+  });
+});
