@@ -85,6 +85,14 @@ const exists = async (path: string): Promise<number | null> => {
 /** `win-x64`, `win10-arm64`, `linux-x64`, …: the extra folder a RuntimeIdentifier adds below the target framework. */
 const RID_DIR = /^(win|linux|osx)[0-9.]*(-[a-z0-9]+)+$/i;
 
+/** `net48`, `net472`, `net35`: .NET Framework (modern target frameworks have a dot: `net8.0`, `netstandard2.0`). */
+const NETFX_DIR = /^net[1-4]\d{1,2}$/i;
+
+/** The .NET Framework folder an output sits in (`…/net48/App.exe`, `…/net48/win-x86/App.exe`), else null. */
+export function netFrameworkTfm(path: string): string | null {
+  return path.split(/[\\/]/).slice(-3, -1).find((s) => NETFX_DIR.test(s)) ?? null;
+}
+
 /** `dotnet msbuild` answers per csproj, "not found" included: asking takes seconds and happens for every unbuilt render. */
 const msbuildTargets = new Map<string, { mtime: number | null; path: string | null }>();
 /** A build finished (successful or not): outputs may have appeared or moved. */
@@ -107,19 +115,21 @@ async function msbuildTarget(root: string, csproj: string): Promise<string | nul
 }
 
 /**
- * Newest bin/<Debug|Release>/<tfm>[/<rid>] output, else `dotnet msbuild -getProperty:TargetPath` (unless `msbuild` is false).
+ * Newest bin/<Debug|Release>/<tfm>[/<rid>] output (a modern .NET one before any .NET Framework one, which the host can only
+ * partly load), else `dotnet msbuild -getProperty:TargetPath` (unless `msbuild` is false).
  * Inside one folder `<assembly>.dll` always wins: on .NET (Core) the `.exe` next to it is the native apphost (often newer
  * than the dll) and cannot be loaded. The `.exe` is the managed assembly only when there is no dll (.NET Framework).
  */
 export async function findOutputAssembly(root: string, assembly: string, csproj: string, msbuild = true): Promise<string | null> {
   const fs = platform().fs;
-  let best: { path: string; m: number } | null = null;
+  let best: { path: string; m: number; fx: boolean } | null = null;
   const consider = async (dir: string): Promise<void> => {
     for (const ext of ['.dll', '.exe']) {
       const f = join(dir, `${assembly}${ext}`);
       const m = await exists(f);
       if (m === null) continue;
-      if (!best || m > best.m) best = { path: f, m };
+      const fx = netFrameworkTfm(f) !== null;
+      if (!best || (fx === best.fx ? m > best.m : best.fx)) best = { path: f, m, fx };
       return;
     }
   };
@@ -138,7 +148,7 @@ export async function findOutputAssembly(root: string, assembly: string, csproj:
       }
     }
   }
-  const found = best as { path: string; m: number } | null;
+  const found = best as { path: string } | null;
   if (found) return found.path;
   return msbuild ? msbuildTarget(root, csproj) : null;
 }
@@ -249,6 +259,8 @@ export async function buildRequest(path: string, text: string, view: ViewParams,
       if (trusted) {
         const dll = await findOutputAssembly(p.info.root, p.info.assembly, p.info.path);
         if (dll) {
+          const fx = netFrameworkTfm(dll);
+          if (fx) notes.push(`${p.info.assembly} is built for .NET Framework (${fx}). The preview host runs on modern .NET, so some project types may not load; add a netX.0-windows target and build to preview them.`);
           const assemblyDirs = [dirname(dll), ...(await referencingDirs(p.info.path, opts.askTrust, notes, unconfirmed))];
           Object.assign(req, { loadAssemblies: true, trusted: true, assemblyState: undefined, assemblyPaths: [dll], assemblyDirs });
         } else {

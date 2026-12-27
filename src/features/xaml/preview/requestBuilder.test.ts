@@ -27,7 +27,7 @@ vi.mock('@/app/services', () => ({
   platformReady: new Promise(() => undefined),
 }));
 
-const { appDictionaries, clearOutputCache, findOutputAssembly, resolveDictionaries } = await import('./requestBuilder');
+const { appDictionaries, clearOutputCache, findOutputAssembly, netFrameworkTfm, resolveDictionaries } = await import('./requestBuilder');
 // Real ResourceIndex over in-memory files.
 const xaml = (merged: string[], root = 'ResourceDictionary') => {
   const dict = `<ResourceDictionary><ResourceDictionary.MergedDictionaries>${merged.map((m) => `<ResourceDictionary Source="${m}"/>`).join('')}</ResourceDictionary.MergedDictionaries></ResourceDictionary>`;
@@ -90,6 +90,19 @@ describe('findOutputAssembly', () => {
     files.set('/p/bin/Release/net9.0-windows/App.dll', 300);
     files.set('/p/bin/Release/net9.0-windows/App.exe', 400);
     expect(await find()).toBe('/p/bin/Release/net9.0-windows/App.dll');
+  });
+
+  it('prefers a modern target framework over a newer .NET Framework build (XP-22)', async () => {
+    files.set('/p/bin/Debug/net8.0-windows/App.dll', 100);
+    files.set('/p/bin/Debug/net48/App.exe', 200);
+    files.set('/p/bin/Release/net472/win-x86/App.exe', 300);
+    expect(await find()).toBe('/p/bin/Debug/net8.0-windows/App.dll');
+  });
+
+  it('names .NET Framework output, so that the user is told (XP-22)', () => {
+    expect(netFrameworkTfm('/p/bin/Debug/net48/App.exe')).toBe('net48');
+    expect(netFrameworkTfm('C:\\p\\bin\\Release\\net472\\win-x86\\App.exe')).toBe('net472');
+    for (const tfm of ['net8.0-windows', 'net10.0', 'netcoreapp3.1', 'netstandard2.0']) expect(netFrameworkTfm(`/p/bin/Debug/${tfm}/App.dll`)).toBeNull();
   });
 
   it('looks into a RuntimeIdentifier sub-folder', async () => {

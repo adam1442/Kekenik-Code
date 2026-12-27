@@ -44,6 +44,7 @@
     <Compile Include="..\XamlPreviewHost\Util\Log.cs" Link="Linked\Log.cs" />
     <Compile Include="..\XamlPreviewHost\Rendering\DictionaryCache.cs" Link="Linked\DictionaryCache.cs" />
     <Compile Include="..\XamlPreviewHost\Rendering\XamlSafety.cs" Link="Linked\XamlSafety.cs" />
+    <Compile Include="..\XamlPreviewHost\Rendering\DependencyAssets.cs" Link="Linked\DependencyAssets.cs" />
   </ItemGroup>
 
 </Project>
