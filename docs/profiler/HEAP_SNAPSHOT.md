@@ -20,6 +20,8 @@ call anything garbage (a missed stack root would mislabel a live object). With `
 **Collect garbage first** (`collectFirst`, default true): an EventPipe session with `Microsoft-Windows-DotNETRuntime`,
 keywords `GC | GCHeapCollect (0x800000)` forces one blocking gen2 collection; the host waits for its `GCStop`
 (`collected`, `collectMs`). It pauses the app; the UI must say so. No finalizers are awaited.
+The forced one is recognised by its depth and an `Induced*` GC reason; a blocking gen2 collection with another reason is
+accepted only when no induced one finished before the timeout (10 s).
 
 **`pauseMs`** is the measured duration of the snapshot call (`CreateSnapshotAndAttach` or `WriteDump`): an upper bound
 of the freeze, not including `collectMs`.
@@ -69,10 +71,13 @@ heavy-work gate, so a snapshot *during* a recording answers `E_BUSY`.
     snapshot.json   SnapshotInfo (HeapMessages.cs)
     heap.kheap
 ```
+A snapshot's entry in `markers.json` carries `snapshotId`; rename and delete keep it in step. Entries written without it
+are matched by time and name, or by time alone when nothing else is at that time.
 The quota (default 2 GB) covers both; oldest first. A dump exists only as `capture.dmp.tmp` while reading (it holds the
-whole memory of the app) and is deleted on success, failure and cancel. A killed host can leave it behind: the next
-`snapshot.take` in the workspace removes folders without `snapshot.json` that are older than 15 minutes (not earlier,
-so it can stay on disk until then). `.kheap` holds string previews (≤ 200 chars) and
+whole memory of the app) and is deleted on success, failure and cancel. While it exists its host holds `capture.lock`
+exclusively. A dump left by a killed host is removed, in every workspace, by the next `env.check` (with `dataDir`),
+`session.list`, `snapshot.list` or `snapshot.take`; a dump without a lock file (older host) only after 15 minutes.
+`.kheap` holds string previews (≤ 200 chars) and
 primitive field values: it is user data and never leaves the PC.
 
 ## 5. `.kheap` format, version 1

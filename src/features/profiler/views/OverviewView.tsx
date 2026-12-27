@@ -22,6 +22,7 @@ import { ArraySource, formatClock, formatMB } from '../ui/kit/chartMath';
 import { Sparkline } from '../ui/kit/charts';
 import { Badge, Delayed, ExplainPopover, InlineAlert, KpIcon, MetricCard, ScoreRing, SectionCard, Segmented, Skeleton, StatusDot } from '../ui/kit/kit';
 import { useTargets } from './TargetPicker';
+import { LaunchOptionsSection } from './LaunchOptions';
 import { useMode } from './useMode';
 
 const TONE_LABEL = { healthy: UI.overview.healthy, attention: UI.overview.attention, problems: UI.overview.problemsFound, unknown: UI.overview.noScore } as const;
@@ -91,6 +92,7 @@ function StartScreen() {
           </div>
         </SectionCard>
       )}
+      {target?.kind === 'project' && <LaunchOptionsSection key={target.projectPath} projectPath={target.projectPath} disabled={busy} />}
       <div className="kp-row">
         <Button variant="primary" size="lg" disabled={!target || busy} onClick={() => target && void profileTarget(target)}><span className="kp-rec-dot" aria-hidden="true" /> {UI.start.start}</Button>
         {!target && <span className="kp-muted">{UI.start.noTarget}</span>}

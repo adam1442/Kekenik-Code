@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveSample } from '@/features/profiler/host/protocol';
 import { LiveFeed, LIVE_CAPACITY, liveIndex, liveRing, sampleValues, useLive } from '@/features/profiler/store/liveStore';
+import { INITIAL_HOST_STATE, patchHostState, useProfilerHost } from '@/features/profiler/store/hostStore';
 import { useTimeRange } from '@/features/profiler/store/uiStore';
 
 const sample = (tMs: number, over: Partial<LiveSample> = {}): LiveSample => ({ subscriptionId: 'sub', tMs, droppedSamples: 0, cpuPercent: 10, workingSetBytes: 1e8, gcHeapBytes: 5e7, allocBytesPerSec: null, gen0: 1, gen1: 0, gen2: 0, exceptionsPerSec: 0, threadCount: 8, threadPoolQueue: 0, lockContentionsPerSec: 0, timeInGcPercent: 1, ...over });
@@ -22,9 +23,22 @@ function host() {
   };
 }
 
-beforeEach(() => { liveRing.clear(); useLive.setState({ status: 'off', pid: null, latest: null, version: 0, paused: false, dropped: 0, marks: [], message: null }); });
+beforeEach(() => { useProfilerHost.setState({ ...INITIAL_HOST_STATE }); liveRing.clear(); useLive.setState({ status: 'off', pid: null, latest: null, version: 0, paused: false, dropped: 0, marks: [], message: null }); });
 
 describe('LiveFeed', () => {
+  it.each(['failed', 'stopped'] as const)('ends with a reason when the host is %s', async (status) => {
+    const h = host();
+    const feed = new LiveFeed((cb) => cb());
+    patchHostState({ status: 'ready' });
+    await feed.attach(h.client, 7, 1000);
+    patchHostState({ status, message: status === 'failed' ? 'The profiler stopped unexpectedly.' : undefined });
+    expect(useLive.getState().status).toBe('ended');
+    expect(useLive.getState().message).toBeTruthy();
+    if (status === 'failed') expect(useLive.getState().message).toBe('The profiler stopped unexpectedly.');
+    expect(feed.active).toBe(false);
+    expect(h.listenerCount()).toBe(0);
+  });
+
   it('subscribes once, batches a burst into one store update and writes the ring', async () => {
     const h = host();
     let run: (() => void) | null = null;

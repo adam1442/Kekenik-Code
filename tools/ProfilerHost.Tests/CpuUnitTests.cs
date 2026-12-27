@@ -1,3 +1,4 @@
+using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Analysis.Cpu;
 using ProfilerHost.Core.Analysis.Symbols;
 using Xunit;
@@ -184,20 +185,6 @@ public sealed class CpuUnitTests : IDisposable
         Assert.Equal(1.0, rows.Single(r => r.Depth == 0).WidthFraction);
     }
 
-    [Fact]
-    public void Timeline_is_bounded_and_keeps_peaks()
-    {
-        var a = Stack("App.P.A()");
-        for (var t = 0; t < 10; t++) _b.Add(1, t, false, a);
-        var series = Query(Build(), "timeline.series").Series!;
-        Assert.Equal(["cpu.ui", "cpu.pool", "cpu.other"], series.Select(s => s.Id));
-        Assert.Equal(100, series[2].V[0]); // 10 samples in the first 100 ms
-        var values = Enumerable.Range(0, 100_000).Select(i => i == 54_321 ? 9.0 : 1.0).ToArray();
-        var (index, reduced) = Downsample.MinMax(values, 2000);
-        Assert.True(index.Length <= 2000);
-        Assert.Contains(9.0, reduced);
-    }
-
     [Theory]
     [InlineData("Program+<>c__DisplayClass0_0.<<Main>$>b__0()", false, "Program.Main (lambda)")]
     [InlineData("Program.<Main>$(class System.String[])", false, "Program.Main")]
@@ -216,5 +203,17 @@ public sealed class CpuUnitTests : IDisposable
         _b.Add(1, 0, false, ui);
         var row = Assert.Single(Query(Build(), "cpu.threads").Rows.Cast<ThreadRow>());
         Assert.Equal((true, "high"), (row.IsUi, row.UiConfidence));
+    }
+
+    [Theory]
+    [InlineData("System.Net.Http.HttpClient.Send", "syncIo")]
+    [InlineData("Microsoft.Data.SqlClient.SqlCommand.ExecuteReader", "syncIo")]
+    [InlineData("System.IO.FileStream.Read", "syncIo")]
+    [InlineData("System.Threading.Mutex.WaitOne", "lock")]
+    [InlineData("System.Threading.Tasks.Task`1[System.Int32].get_Result", "syncOverAsync")]
+    public void The_CPU_and_freeze_views_read_the_same_blocking_table(string method, string kind)
+    {
+        Assert.Equal(SampleKind.Waiting, WaitClassifier.Classify(true, [method]));
+        Assert.Equal(kind, FreezeDetector.Classify([new(1, method, false)], false));
     }
 }

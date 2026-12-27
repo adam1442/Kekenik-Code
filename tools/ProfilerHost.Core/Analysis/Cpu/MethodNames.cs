@@ -43,6 +43,13 @@ public static partial class MethodNames
         return type.Length == 0 ? method : type + "." + method;
     }
 
+    /// <summary>"Ns.Task`1[System.Int32].get_Result" → "Ns.Task.get_Result", for the method tables.</summary>
+    public static string WithoutTypeArguments(string key) =>
+        key.AsSpan().IndexOfAny('`', '[', '<') < 0 ? key : Arity().Replace(TypeArguments().Replace(key, ""), "");
+
+    [GeneratedRegex(@"`\d+|<[^<>.]*>(?=\.)")]
+    private static partial Regex Arity();
+
     /// <param name="isAsync">For state machines: the stack shows an async method builder.</param>
     public static (string Name, string TypeName, string Namespace) Friendly(string raw, bool isAsync)
     {

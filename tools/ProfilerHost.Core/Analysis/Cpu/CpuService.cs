@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Analysis.Symbols;
 using ProfilerHost.Core.Capture;
@@ -18,6 +19,40 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
     private readonly SymbolResolver _symbols = new();
     private (string Dir, DateTime Stamp, CpuViews Views, RuntimeViews Runtime)? _loaded;
 
+    private sealed record Baseline(Dictionary<string, MethodShare> Shares, long TotalUs, long TotalSamples, long LostEvents, bool Capped);
+
+    /// <summary>
+    /// `cpu.diff` baselines already reduced to their per-method table, so another page or a new text filter does not load
+    /// the other cache (and then this one) from disk again. Small on purpose: two tables.
+    /// </summary>
+    private const int MaxBaselines = 2;
+    private readonly List<(string Key, Baseline Value)> _baselines = [];
+
+    /// <summary>The running (or last) build. It belongs to its session folder, not to the request that started it.</summary>
+    private sealed class BuildJob(string dir)
+    {
+        public string Dir { get; } = dir;
+        /// <summary>Progress events carry the id of the latest request that waits.</summary>
+        public long RequestId;
+        /// <summary>Cancelled only by `analyze.cancel` and by shutdown. Never disposed: it has no timer and may be cancelled late.</summary>
+        public CancellationTokenSource Cancel { get; } = new();
+        public Task Task = null!;
+    }
+
+    private volatile BuildJob? _building;
+
+    /// <summary>True while an analysis runs, also when no request waits for it any more.</summary>
+    public bool Building => _building is { Task.IsCompleted: false };
+
+    /// <summary>`analyze.cancel`: stops the build of one session. Does not take the service lock, which a waiting request holds.</summary>
+    public bool CancelAnalysis(SessionRefParams p)
+    {
+        var dir = SessionStore.SessionDir(p.SessionsDir ?? "", p.WorkspaceKey ?? "", p.SessionId);
+        if (_building is not { Task.IsCompleted: false } job || job.Dir != dir) return false;
+        job.Cancel.Cancel();
+        return true;
+    }
+
     public async Task<AnalyzeResult> AnalyzeAsync(SessionRefParams p, long requestId, CancellationToken ct)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
@@ -35,8 +70,8 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         try
         {
             if (q.View == "cpu.diff") return await DiffAsync(q, requestId, ct).ConfigureAwait(false);
-            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct).ConfigureAwait(false);
-            var result = RuntimeViews.Handles(q.View) ? _loaded!.Value.Runtime.Query(q, ct) : views.Query(q, ct);
+            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct, q.CachedOnly).ConfigureAwait(false);
+            var result = RuntimeViews.Handles(q.View) ? PageBudget.Apply(_loaded!.Value.Runtime.Query(q, ct)) : views.Query(q, ct);
             // A recording that was cut off is incomplete even when nothing was counted as lost.
             return SessionStore.Open(q.SessionsDir, q.WorkspaceKey, q.SessionId).Partial ? result with { Partial = true } : result;
         }
@@ -56,7 +91,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         var offset = Math.Max(0, q.Offset);
 
         var baseline = await ReduceAsync(q, q.CompareSessionId, requestId, ct).ConfigureAwait(false);
-        var nowViews = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct).ConfigureAwait(false);
+        var nowViews = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct, q.CachedOnly).ConfigureAwait(false);
         var (now, nowUs, nowSamples) = nowViews.Shares(q, ct);
         var all = CpuDiff.Compute(baseline.Shares, baseline.TotalUs, now, nowUs);
         if (q.Filter is { Length: > 0 }) all = all.Where(r => r.Key.Contains(q.Filter, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -76,10 +111,33 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
     private async Task<(Dictionary<string, MethodShare> Shares, long TotalUs, long TotalSamples, long LostEvents, bool Partial)> ReduceAsync(
         QueryParams q, string sessionId, long requestId, CancellationToken ct)
     {
-        var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, sessionId, requestId, ct).ConfigureAwait(false);
-        var (shares, us, samples) = views.Shares(q, ct);
-        var partial = SessionStore.Open(q.SessionsDir, q.WorkspaceKey, sessionId).Partial || views.Data.Meta.Capped;
-        return (shares, us, samples, views.Data.Meta.LostEvents, partial);
+        // Read every time: the session may have been deleted or marked partial since.
+        var session = SessionStore.Open(q.SessionsDir, q.WorkspaceKey, sessionId);
+        var dir = SessionStore.SessionDir(q.SessionsDir, q.WorkspaceKey, sessionId);
+        var cache = Path.Combine(dir, CacheDir, CacheFile);
+        // Everything of the query that CpuViews.Shares depends on: a new dependency has to go into this key.
+        var filter = JsonSerializer.Serialize(new
+        {
+            q.Range, Threads = q.Threads?.Order().ToArray(), q.Samples, q.IncludeIdle, q.CollapseExternal, q.MyCodeOnly, q.UserModules,
+        });
+        string Key() => $"{dir}|{File.GetLastWriteTimeUtc(cache).Ticks}|{filter}";
+
+        var at = File.Exists(cache) ? _baselines.FindIndex(b => b.Key == Key()) : -1;
+        Baseline value;
+        if (at >= 0)
+        {
+            value = _baselines[at].Value;
+            _baselines.RemoveAt(at);
+        }
+        else
+        {
+            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, sessionId, requestId, ct, q.CachedOnly).ConfigureAwait(false);
+            var (shares, us, samples) = views.Shares(q, ct);
+            value = new(shares, us, samples, views.Data.Meta.LostEvents, views.Data.Meta.Capped);
+            if (_baselines.Count >= MaxBaselines) _baselines.RemoveAt(0);
+        }
+        _baselines.Add((Key(), value));
+        return (value.Shares, value.TotalUs, value.TotalSamples, value.LostEvents, session.Partial || value.Capped);
     }
 
     /// <summary>`insights.list`: loads (or builds) the caches of the session and reads everything the insight rules need from them.</summary>
@@ -88,7 +146,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await LoadAsync(p.SessionsDir, p.WorkspaceKey, p.SessionId, requestId, ct).ConfigureAwait(false);
+            await LoadAsync(p.SessionsDir, p.WorkspaceKey, p.SessionId, requestId, ct, p.CachedOnly).ConfigureAwait(false);
             var session = SessionStore.Open(p.SessionsDir, p.WorkspaceKey, p.SessionId);
             return Insights.InsightInputBuilder.Build(_loaded!.Value.Runtime, session, p, ct);
         }
@@ -108,7 +166,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         finally { _lock.Release(); }
     }
 
-    private async Task<CpuViews> LoadAsync(string sessionsDir, string workspaceKey, string sessionId, long requestId, CancellationToken ct)
+    private async Task<CpuViews> LoadAsync(string sessionsDir, string workspaceKey, string sessionId, long requestId, CancellationToken ct, bool cachedOnly = false)
     {
         var session = SessionStore.Open(sessionsDir, workspaceKey, sessionId);
         var dir = SessionStore.SessionDir(sessionsDir, workspaceKey, sessionId);
@@ -122,21 +180,46 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         var events = data is null ? null : EventCache.TryLoad(eventCache);
         if (data is null || events is null)
         {
-            // The background task owns the gate and the session lock: a cancelled request is answered at once, and
-            // nothing else heavy starts until the work really ended.
-            var build = Task.Run(() => Build(session, dir, trace, cache, eventCache, requestId, ct), CancellationToken.None);
-            _ = build.ContinueWith(t => log.Warn("analysis: " + t.Exception!.InnerException!.Message), CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-            await build.WaitAsync(ct).ConfigureAwait(false);
+            if (cachedOnly) throw new ProtocolException("E_NOT_ANALYZED", "This recording has no up-to-date analysis yet.");
+            await BuildOnceAsync(session, dir, trace, cache, eventCache, requestId, ct).ConfigureAwait(false);
             data = CpuData.TryLoad(cache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The analysis cache could not be read back.");
             events = EventCache.TryLoad(eventCache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The event cache could not be read back.");
         }
         var views = new CpuViews(data, _symbols);
-        _loaded = (dir, File.GetLastWriteTimeUtc(cache), views, new RuntimeViews(views, events, _symbols, dir));
+        _loaded = (dir, File.GetLastWriteTimeUtc(cache), views, new RuntimeViews(views, events, _symbols, dir, session: session));
         return views;
     }
 
-    private void Build(SessionInfo session, string dir, string trace, string cache, string eventCache, long requestId, CancellationToken ct)
+    /// <summary>
+    /// Waits for the build of this session, starting one if none runs. Cancelling <paramref name="ct"/> only stops waiting:
+    /// the trace conversion cannot be interrupted, so the next request for this session picks the same build up again.
+    /// Call with the service lock held.
+    /// </summary>
+    private async Task BuildOnceAsync(SessionInfo session, string dir, string trace, string cache, string eventCache, long requestId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // A build that was told to stop may still be inside the conversion: wait it out instead of answering E_BUSY.
+        if (_building is { Cancel.IsCancellationRequested: true } stopping)
+            await Task.WhenAny(stopping.Task).WaitAsync(ct).ConfigureAwait(false);
+
+        var job = _building;
+        if (job is null || job.Task.IsCompleted)
+        {
+            var next = new BuildJob(dir) { RequestId = requestId };
+            // The background task owns the gate and the session lock: nothing else heavy starts until the work really ended.
+            var work = new Task(() => Build(session, dir, trace, cache, eventCache, next, next.Cancel.Token));
+            next.Task = work;
+            _ = work.ContinueWith(t => log.Warn("analysis: " + t.Exception!.InnerException!.Message), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            _building = job = next;
+            work.Start(TaskScheduler.Default);
+        }
+        else if (job.Dir != dir) throw new ProtocolException("E_BUSY", "Another analysis is already running.");
+        else job.RequestId = requestId;
+        await job.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private void Build(SessionInfo session, string dir, string trace, string cache, string eventCache, BuildJob job, CancellationToken ct)
     {
         using var heavy = gate.Enter("analysis");
         using var trim = new ReleaseMemory();
@@ -154,7 +237,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
 
         try
         {
-            TraceReader.Build(trace, cache, eventCache, p => _ = emit("analyze.progress", new AnalyzeProgressData(requestId, p.Phase, p.Percent, p.EventsRead)), ct);
+            TraceReader.Build(trace, cache, eventCache, p => _ = emit("analyze.progress", new AnalyzeProgressData(job.RequestId, p.Phase, p.Percent, p.EventsRead)), ct);
         }
         // A cut-off file ends in EndOfStreamException; other I/O errors (disk full) keep their own message.
         catch (Exception e) when (e is not (OperationCanceledException or ProtocolException or OutOfMemoryException or IOException) || e is EndOfStreamException)
@@ -163,12 +246,13 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
             throw new ProtocolException("E_SESSION_CORRUPT", "The trace could not be read: " + e.Message);
         }
         var data = CpuData.TryLoad(cache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The analysis cache could not be read back.");
-        SessionStore.Write(dir, session with
+        // Re-read: deleting a snapshot is not gated and may have changed `snapshotIds` during the analysis.
+        SessionStore.Update(dir, current => current with
         {
-            State = session.State == "saved" ? "analyzed" : session.State,
+            State = current.State == "saved" ? "analyzed" : current.State,
             SampleCount = data.Meta.SampleCount,
             SampleIntervalMsMedian = data.Meta.MedianIntervalMs,
-            LostEvents = Math.Max(session.LostEvents ?? 0, data.Meta.LostEvents),
+            LostEvents = Math.Max(current.LostEvents ?? 0, data.Meta.LostEvents),
         });
     }
 
@@ -184,5 +268,9 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public void Dispose() => _symbols.Dispose();
+    public void Dispose()
+    {
+        _building?.Cancel.Cancel();
+        _symbols.Dispose();
+    }
 }

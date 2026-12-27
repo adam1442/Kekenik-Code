@@ -151,7 +151,8 @@
       "maxWorkerThreads": 12,
       "maxQueueLength": null,
       "firstMs": 600,
-      "reason": "The runtime added threads because queued work was not starting."
+      "reason": "The runtime added threads because queued work was not starting.",
+      "measured": true
     },
     "threads": 2
   }

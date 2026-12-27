@@ -18,6 +18,15 @@ import '../pages.css';
 type Tab = keyof typeof EVT.tabs;
 const TABS: readonly Tab[] = ['exceptions', 'locks', 'pool', 'startup', 'log'];
 
+const EXC_PAGE = 300;
+const LOCK_PAGE = 100;
+
+/** Says that a list is cut and fetches the next rows. */
+function More({ shown, total, loading, onMore }: { shown: number; total: number; loading: boolean; onMore(): void }) {
+  if (shown >= total) return null;
+  return <p className="kp-muted">{EVT.more.shown(spaced(shown), spaced(total))} <button type="button" className="kp-btn-link" disabled={loading} onClick={onMore}>{EVT.more.load}</button></p>;
+}
+
 const Loading = () => <div className="kp-scroll"><Delayed><Skeleton rows={6} height={20} /></Delayed></div>;
 const where = (m: { name: string; typeName: string } | null, file: string | null, line: number | null): string => (m ? `${m.typeName ? `${m.typeName}.` : ''}${m.name}${file ? ` (${file.replace(/^.*[\\/]/, '')}${line ? `:${line}` : ''})` : ''}` : '—');
 
@@ -35,10 +44,12 @@ const ExcRow = memo(function ExcRow({ g }: { g: ExceptionGroupRow }) {
 
 function Exceptions() {
   const { queries, rev } = useRuntimeCtx();
-  const q = useQuery(queries, rev, (r) => r.exceptionGroups({ limit: 300 }), []);
   const [mine, setMine] = useState(false);
+  const [limit, setLimit] = useState(EXC_PAGE);
+  // `mine` travels with the answer: old rows stay visible while the other list loads.
+  const q = useQuery(queries, rev, async (r) => ({ ...(await r.exceptionGroups({ limit, myCodeOnly: mine })), mine }), [mine, limit]);
   const [active, setActive] = useState(0);
-  const rows = useMemo(() => (q.data?.rows ?? []).filter((g) => !mine || g.topMethod?.isUserCode), [q.data, mine]);
+  const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
   const nonce = useFocus((s) => s.nonce);
   useEffect(() => {
     const ev = useFocus.getState().event;
@@ -54,21 +65,22 @@ function Exceptions() {
   if (q.error) return <div className="kp-scroll"><ErrorBlock error={q.error} reload={q.reload} /></div>;
   if (!q.data) return <Loading />;
   const info = q.data.info;
-  if (q.data.rows.length === 0) return <div className="kp-scroll"><EmptyState icon="check" title={E.none} text={E.noneText} /></div>;
+  if (q.data.rows.length === 0 && (!q.data.mine || info?.total === 0)) return <div className="kp-scroll"><EmptyState icon="check" title={E.none} text={E.noneText} /></div>;
   const sel = rows[Math.min(active, rows.length - 1)];
   return (
     <div className="kp-scroll">
       {q.data.lostEvents > 0 && <InlineAlert tone="warn">{EVT.lost(spaced(q.data.lostEvents))}</InlineAlert>}
-      {info?.capped && <InlineAlert tone="info">{E.capped}</InlineAlert>}
+      {info?.capped && <InlineAlert tone="info">{info.cutOffMs === undefined ? E.capped : E.cappedAt(formatMs(info.cutOffMs))}</InlineAlert>}
       {info && <p className="kp-sub">{E.total(spaced(info.total))}. {info.firstChance && E.firstChance}</p>}
       {source && <SectionCard title={E.rate}><TimeChart source={source} version={0} height={110} summary={E.rateSummary} series={[{ index: 0, label: E.rate, color: '--prof-exc', unit: 'count/s', fill: true }]} /></SectionCard>}
-      <label className="kp-check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> {E.myCode}</label>
+      <label className="kp-check"><input type="checkbox" checked={mine} onChange={(e) => { setMine(e.target.checked); setLimit(EXC_PAGE); setActive(0); }} /> {E.myCode}</label>
       {rows.length === 0 ? <EmptyState icon="check" title={E.noneMine} text={E.noneMineText} /> : (
         <div className="kp-table kp-fixed-h">
           <div className="kp-exr kp-ty-head" role="row"><span className="kp-th">{E.type}</span><span className="kp-th" data-align="right">{E.count}</span><span className="kp-th" data-align="right">{E.last}</span><span className="kp-th">{E.where}</span></div>
           <VirtualList count={rows.length} renderRow={renderRow} rowHeight={30} ariaLabel={E.aria} className="kp-vlist" activeIndex={Math.min(active, rows.length - 1)} onActiveIndexChange={setActive} />
         </div>
       )}
+      <More shown={rows.length} total={q.data.total} loading={q.loading} onMore={() => setLimit(limit + EXC_PAGE)} />
       {sel && (
         <SectionCard title={E.details}>
           <dl className="kp-kv"><dt>{E.type}</dt><dd dir="auto">{sel.typeName}</dd><dt>{E.message}</dt><dd dir="auto">{sel.message || '—'}</dd>
@@ -85,7 +97,8 @@ function Exceptions() {
 // ---------------- Locks ----------------
 function Locks() {
   const { queries, rev } = useRuntimeCtx();
-  const q = useQuery(queries, rev, (r) => r.locks({ limit: 100 }), []);
+  const [limit, setLimit] = useState(LOCK_PAGE);
+  const q = useQuery(queries, rev, (r) => r.locks({ limit }), [limit]);
   const L = EVT.locks;
   if (q.error) return <div className="kp-scroll"><ErrorBlock error={q.error} reload={q.reload} /></div>;
   if (!q.data) return <Loading />;
@@ -94,6 +107,7 @@ function Locks() {
   return (
     <div className="kp-scroll">
       <p className="kp-sub">{L.help} <ExplainPopover text={L.totalTip} /></p>
+      {info?.cutOffMs !== undefined && <InlineAlert tone="info">{L.cappedAt(formatMs(info.cutOffMs))}</InlineAlert>}
       {q.data.rows.some((r) => r.estimated) && <InlineAlert tone="info">{L.estimatedHelp}</InlineAlert>}
       {info && info.contentions > 0 && <dl className="kp-stats"><Stat label={L.waits} value={spaced(info.contentions)} /><Stat label={L.total} value={formatMs(info.totalWaitMs)} hint={L.totalTip} /></dl>}
       <SectionCard title={L.site}>
@@ -103,6 +117,7 @@ function Locks() {
             <tr key={r.id}><td dir="auto">{r.method ? <button type="button" className="kp-link" onClick={() => void goToSource({ ...r.method!, file: r.file ?? r.method!.file, line: r.line ?? r.method!.line })} title={L.goto}>{where(r.method, r.file, r.line)}</button> : <span className="kp-muted">{L.unknownSite}</span>}{r.estimated && <> <Badge kind="suspected">{L.estimated}</Badge></>}</td>
               <td className="kp-num">{spaced(r.contentions)}</td><td className="kp-num">{formatMs(r.totalWaitMs)}</td><td className="kp-num">{formatMs(r.maxWaitMs)}</td><td className="kp-num">{r.threads}</td></tr>
           ))}</tbody></table>
+        <More shown={q.data.rows.length} total={q.data.total} loading={q.loading} onMore={() => setLimit(limit + LOCK_PAGE)} />
       </SectionCard>
       {info && info.threads.length > 0 && (
         <SectionCard title={L.perThread}>
@@ -140,7 +155,7 @@ function Pool() {
   if (!src && rows.length === 0) return <div className="kp-scroll"><EmptyState icon="threads" title={P.none} text={P.noneText} /></div>;
   return (
     <div className="kp-scroll">
-      {st && <InlineAlert tone={st.suspected ? 'warn' : 'ok'} title={st.suspected ? P.starving : P.healthy}>
+      {st && <InlineAlert tone={st.suspected ? 'warn' : st.measured ? 'ok' : 'info'} title={st.suspected ? P.starving : st.measured ? P.healthy : P.notMeasured}>
         {st.suspected ? `${P.starvingText} ${st.reason}` : st.reason}
         {st.maxQueueLength !== null && <> {P.maxQueue(spaced(st.maxQueueLength))}.</>}{st.maxWorkerThreads !== null && <> {P.maxThreads(spaced(st.maxWorkerThreads))}.</>}{st.blockingAdjustments > 0 && <> {P.adjustments(spaced(st.blockingAdjustments))}.</>}
       </InlineAlert>}

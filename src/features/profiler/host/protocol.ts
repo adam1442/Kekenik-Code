@@ -35,6 +35,10 @@ export type RecordingGoal = 'cpu' | 'memory' | 'freeze' | 'exceptions' | 'startu
 export interface RecordingSettings { durationSeconds: number; maxDurationSeconds: number; bufferMB: number; maxFileMB: number; quotaMB: number; goals: RecordingGoal[]; profile: CaptureProfileId | null; counterIntervalSeconds: number; networkEvents: boolean; gcSurvival: boolean }
 export interface SessionStartParams {
   mode: 'attach' | 'launch'; pid: number | null; exePath: string | null; args: string[] | null; cwd: string | null; env: Record<string, string> | null;
+  /** Attach only: the IDE has just started the app, so the host waits a few seconds for its runtime. */
+  waitForRuntime?: boolean;
+  /** The arguments may be secrets: `target.commandLine` in session.json names the program only. */
+  hideArgs?: boolean;
   suspendOnStartup: boolean; method: 'port' | 'env' | null; settings: RecordingSettings; sessionsDir: string; workspaceKey: string;
 }
 export interface SessionStartResult { sessionId: string; pid: number }
@@ -44,14 +48,28 @@ export interface TargetInfo { pid: number; name: string; commandLine: string | n
 export type SessionState = 'recording' | 'saved' | 'analyzed' | 'incomplete' | 'failed';
 /** session.json. `null` = unknown, never 0. */
 export interface Session {
+  /** When the trace started; missing or null in sessions of older versions. */
+  recordingStartedUtc?: string | null;
+  /** Processors of the recording machine; missing in sessions of older versions. */
+  processorCount?: number | null;
   sessionId: string; schema: number; createdUtc: string; title: string; state: SessionState; mode: 'attach' | 'launch'; profile: CaptureProfileId;
   target: TargetInfo; settings: RecordingSettings; providers: string[]; durationMs: number; fileBytes: number;
   sampleCount: number | null; sampleIntervalMsMedian: number | null; lostEvents: number | null; partial: boolean; truncated: boolean;
   limitHit: 'duration' | 'fileSize' | 'targetExited' | null; reason: ErrorInfo | null; warnings: ErrorInfo[];
   hostPeakWorkingSetBytes: number | null; hostVersion: string; protocolVersion: number; goals: RecordingGoal[]; snapshotIds: string[];
+  /** Never deleted for the disk quota; missing = not pinned. */
+  pinned?: boolean;
 }
 export interface SessionResult { session: Session }
-export interface SessionListResult { total: number; sessions: Session[] }
+export interface SessionListResult {
+  total: number; sessions: Session[];
+  /** Disk use that counts for the quota: all workspaces, snapshots included. Missing in older hosts. */
+  usedBytes?: number;
+}
+export interface SessionPinParams { sessionsDir: string; workspaceKey: string; sessionId: string; pinned: boolean }
+/** `snapshot` = a quick snapshot. */
+export interface EvictedSession { id: string; kind: 'session' | 'snapshot'; title: string; workspaceKey: string; createdUtc: string; bytes: number }
+export interface SessionsEvictedEvent { sessions: EvictedSession[] }
 export interface LiveSubscribeParams { pid: number; intervalMs: number }
 export interface LiveSubscribeResult { subscriptionId: string }
 export interface LiveUnsubscribeParams { subscriptionId: string }
@@ -87,6 +105,8 @@ export interface QueryParams {
   thresholdMs: number | null;
   /** `cpu.diff` only: the recording to compare with (the "before"); `sessionId` is the open one ("now"). */
   compareSessionId: string | null;
+  /** Never build an analysis cache for this request (`E_NOT_ANALYZED` when there is none). */
+  cachedOnly?: boolean;
 }
 export interface Method { methodId: number; name: string; typeName: string; namespace: string; module: string; token: number | null; isUserCode: boolean; file: string | null; line: number | null; rawName: string; isGenerated: boolean; sourceHint: string | null }
 export interface HotSpotRow { id: number; methodId: number; method: Method; inclusiveSamples: number; exclusiveSamples: number; inclusiveMs: number; exclusiveMs: number; timeKind: TimeKind; waitSamples: number; nativeSamples: number; percentOfTotal: number; percentSelf: number }
@@ -104,7 +124,7 @@ export interface DiffRow {
 export interface DiffInfo { baselineSessionId: string; baselineTotalMs: number; baselineTotalSamples: number; nowTotalMs: number; nowTotalSamples: number }
 export interface LineRow { file: string | null; line: number | null; samples: number; ms: number; percentOfMethod: number }
 export interface Series { id: string; unit: string; label: string; estimate: boolean; t: number[]; v: (number | null)[] }
-export interface CpuSummary { samples: SampleFilter; totalMs: number; totalSamples: number; runningSamples: number; waitingSamples: number; nativeSamples: number; idleSamplesHidden: number; truncatedStacks: number; medianIntervalMs: number; durationMs: number; gaps: TimeRange[]; capped: boolean }
+export interface CpuSummary { samples: SampleFilter; totalMs: number; totalSamples: number; runningSamples: number; waitingSamples: number; nativeSamples: number; idleSamplesHidden: number; truncatedStacks: number; medianIntervalMs: number; durationMs: number; gaps: TimeRange[]; capped: boolean; cappedAtMs?: number }
 export interface QueryResult<Row = unknown> { view: QueryView; total: number; offset: number; rows: Row[]; series: Series[] | null; timeKind: TimeKind; lostEvents: number; partial: boolean; summary: CpuSummary }
 export interface AnalyzeResult { summary: Session }
 
@@ -123,18 +143,18 @@ export interface GcEvent {
   sizeBefore: number[] | null; sizeAfter: number[] | null; fragmentation: number[] | null;
 }
 export interface PauseBucket { fromMs: number; toMs: number | null; count: number }
-export interface GcInfo { count: number; gen0: number; gen1: number; gen2: number; induced: number; totalPauseMs: number; p50PauseMs: number; p95PauseMs: number; maxPauseMs: number; timeInGcPercent: number; maxHeapBytes: number | null; committedBytes: number | null; pauseHistogram: PauseBucket[] }
+export interface GcInfo { count: number; gen0: number; gen1: number; gen2: number; induced: number; totalPauseMs: number; p50PauseMs: number; p95PauseMs: number; maxPauseMs: number; timeInGcPercent: number; maxHeapBytes: number | null; committedBytes: number | null; pauseHistogram: PauseBucket[]; cutOffMs?: number }
 export interface AllocTypeRow { id: number; typeName: string; estimatedBytes: number; estimatedCount: number | null; samples: number; percent: number; estimate: boolean; topMethod: Method | null }
 export interface AllocSiteRow { id: number; method: Method | null; estimatedBytes: number; samples: number; percent: number; estimate: boolean; topType: string; stack: Method[] }
 export interface LargeAllocRow { id: number; timeMs: number; typeName: string; objectBytes: number; threadId: number; method: Method | null }
-export interface AllocInfo { source: 'allocationSampled' | 'allocationTick' | 'none'; estimate: boolean; estimatedBytes: number; samples: number; bytesPerSecond: number | null; capped: boolean }
+export interface AllocInfo { source: 'allocationSampled' | 'allocationTick' | 'none'; estimate: boolean; estimatedBytes: number; samples: number; bytesPerSecond: number | null; capped: boolean; cutOffMs?: number }
 export interface ExceptionGroupRow { id: number; typeName: string; message: string; count: number; firstMs: number; lastMs: number; topMethod: Method | null; file: string | null; line: number | null }
 export interface ExceptionRow { id: number; timeMs: number; threadId: number; typeName: string; message: string; method: Method | null; file: string | null; line: number | null }
-export interface ExceptionInfo { total: number; listed: number; groups: number; firstChance: boolean; capped: boolean }
+export interface ExceptionInfo { total: number; listed: number; groups: number; firstChance: boolean; capped: boolean; cutOffMs?: number }
 export interface LockRow { id: number; contentions: number; totalWaitMs: number; maxWaitMs: number; method: Method | null; file: string | null; line: number | null; ownerThreadId: number | null; threads: number; estimated: boolean }
-export interface LockInfo { contentions: number; totalWaitMs: number; threads: { threadId: number; contentions: number; waitMs: number }[]; capped: boolean }
+export interface LockInfo { contentions: number; totalWaitMs: number; threads: { threadId: number; contentions: number; waitMs: number }[]; capped: boolean; cutOffMs?: number }
 export interface ThreadListRow { threadId: number; name: string | null; role: string; isUi: boolean; isThreadPool: boolean; startMs: number; endMs: number; samples: number; runningPercent: number; waitingPercent: number; nativePercent: number; lockWaitMs: number; exceptions: number }
-export interface Starvation { suspected: boolean; starvationAdjustments: number; blockingAdjustments: number; maxWorkerThreads: number | null; maxQueueLength: number | null; firstMs: number | null; reason: string }
+export interface Starvation { suspected: boolean; starvationAdjustments: number; blockingAdjustments: number; maxWorkerThreads: number | null; maxQueueLength: number | null; firstMs: number | null; reason: string; measured: boolean }
 export interface PoolInfo { starvation: Starvation; threads: number }
 export interface JitRow { name: string; module: string; startMs: number; durationMs: number }
 export interface StartupInfo { timeToMainMs: number | null; jittedMethods: number; jitTotalMs: number | null; timedMethods: number; precompiledMethods: number | null; precompiledPercent: number | null; assembliesLoaded: number; assemblyLoadTotalMs: number | null; slowestAssemblies: { name: string; startMs: number; durationMs: number | null }[] }
@@ -223,9 +243,12 @@ export interface Requests {
   'session.list': { params: SessionListParams; result: SessionListResult };
   'session.open': { params: SessionRefParams; result: SessionResult };
   'session.delete': { params: SessionRefParams; result: EmptyResult };
+  'session.pin': { params: SessionPinParams; result: SessionResult };
   'live.subscribe': { params: LiveSubscribeParams; result: LiveSubscribeResult };
   'live.unsubscribe': { params: LiveUnsubscribeParams; result: EmptyResult };
   'analyze.start': { params: SessionRefParams; result: AnalyzeResult };
+  /** Stops the analysis of this session. A plain `cancel` only stops waiting for it. */
+  'analyze.cancel': { params: SessionRefParams; result: { cancelled: boolean } };
   query: { params: QueryParams; result: QueryResult };
   'symbols.resolve': { params: SymbolsParams; result: SymbolsResult };
   'insights.list': { params: InsightsParams; result: InsightsResult };
@@ -272,28 +295,29 @@ export const PROTOCOL_KEYS = {
   logLine: keys<LogLine>()({ tMs: 1, level: 1, message: 1 }),
   error: keys<ErrorInfo>()({ code: 1, message: 1, hint: 1 }),
   recordingSettings: keys<RecordingSettings>()({ durationSeconds: 1, maxDurationSeconds: 1, bufferMB: 1, maxFileMB: 1, quotaMB: 1, goals: 1, profile: 1, counterIntervalSeconds: 1, networkEvents: 1, gcSurvival: 1 }),
-  sessionStartParams: keys<SessionStartParams>()({ mode: 1, pid: 1, exePath: 1, args: 1, cwd: 1, env: 1, suspendOnStartup: 1, method: 1, settings: 1, sessionsDir: 1, workspaceKey: 1 }),
+  sessionStartParams: keys<SessionStartParams>()({ mode: 1, pid: 1, exePath: 1, args: 1, cwd: 1, env: 1, suspendOnStartup: 1, method: 1, waitForRuntime: 1, hideArgs: 1, settings: 1, sessionsDir: 1, workspaceKey: 1 }),
   targetInfo: keys<TargetInfo>()({ pid: 1, name: 1, commandLine: 1, exePath: 1, arch: 1, tfm: 1, runtimeVersion: 1, configuration: 1 }),
-  session: keys<Session>()({ sessionId: 1, schema: 1, createdUtc: 1, title: 1, state: 1, mode: 1, profile: 1, target: 1, settings: 1, providers: 1, durationMs: 1, fileBytes: 1, sampleCount: 1, sampleIntervalMsMedian: 1, lostEvents: 1, partial: 1, truncated: 1, limitHit: 1, reason: 1, warnings: 1, hostPeakWorkingSetBytes: 1, hostVersion: 1, protocolVersion: 1, goals: 1, snapshotIds: 1 }),
+  session: keys<Session>()({ sessionId: 1, schema: 1, createdUtc: 1, recordingStartedUtc: 1, processorCount: 1, title: 1, state: 1, mode: 1, profile: 1, target: 1, settings: 1, providers: 1, durationMs: 1, fileBytes: 1, sampleCount: 1, sampleIntervalMsMedian: 1, lostEvents: 1, partial: 1, truncated: 1, limitHit: 1, reason: 1, warnings: 1, hostPeakWorkingSetBytes: 1, hostVersion: 1, protocolVersion: 1, goals: 1, snapshotIds: 1, pinned: 1 }),
+  evictedSession: keys<EvictedSession>()({ id: 1, kind: 1, title: 1, workspaceKey: 1, createdUtc: 1, bytes: 1 }),
   sessionState: keys<SessionStateEvent>()({ sessionId: 1, state: 1, elapsedMs: 1, fileBytes: 1, lostEvents: 1, reason: 1 }),
   sessionProgress: keys<SessionProgressEvent>()({ sessionId: 1, elapsedMs: 1, fileBytes: 1, lostEvents: 1 }),
   liveSample: keys<LiveSample>()({ subscriptionId: 1, tMs: 1, droppedSamples: 1, cpuPercent: 1, workingSetBytes: 1, gcHeapBytes: 1, allocBytesPerSec: 1, gen0: 1, gen1: 1, gen2: 1, exceptionsPerSec: 1, threadCount: 1, threadPoolQueue: 1, lockContentionsPerSec: 1, timeInGcPercent: 1 }),
   liveEnded: keys<LiveEndedEvent>()({ subscriptionId: 1, reason: 1 }),
-  queryParams: keys<QueryParams>()({ view: 1, sessionId: 1, sessionsDir: 1, workspaceKey: 1, range: 1, threads: 1, mode: 1, sort: 1, offset: 1, limit: 1, filter: 1, parentId: 1, samples: 1, includeIdle: 1, myCodeOnly: 1, collapseExternal: 1, userModules: 1, outputDirs: 1, module: 1, namespacePrefix: 1, points: 1, thresholdMs: 1, compareSessionId: 1 }),
+  queryParams: keys<Omit<QueryParams, 'cachedOnly'>>()({ view: 1, sessionId: 1, sessionsDir: 1, workspaceKey: 1, range: 1, threads: 1, mode: 1, sort: 1, offset: 1, limit: 1, filter: 1, parentId: 1, samples: 1, includeIdle: 1, myCodeOnly: 1, collapseExternal: 1, userModules: 1, outputDirs: 1, module: 1, namespacePrefix: 1, points: 1, thresholdMs: 1, compareSessionId: 1 }),
   gcEvent: keys<GcEvent>()({ index: 1, generation: 1, reason: 1, type: 1, startMs: 1, durationMs: 1, pauseMs: 1, compacting: 1, promotedBytes: 1, heapBeforeBytes: 1, heapAfterBytes: 1, sizeBefore: 1, sizeAfter: 1, fragmentation: 1 }),
-  gcInfo: keys<GcInfo>()({ count: 1, gen0: 1, gen1: 1, gen2: 1, induced: 1, totalPauseMs: 1, p50PauseMs: 1, p95PauseMs: 1, maxPauseMs: 1, timeInGcPercent: 1, maxHeapBytes: 1, committedBytes: 1, pauseHistogram: 1 }),
+  gcInfo: keys<Omit<GcInfo, 'cutOffMs'>>()({ count: 1, gen0: 1, gen1: 1, gen2: 1, induced: 1, totalPauseMs: 1, p50PauseMs: 1, p95PauseMs: 1, maxPauseMs: 1, timeInGcPercent: 1, maxHeapBytes: 1, committedBytes: 1, pauseHistogram: 1 }),
   allocTypeRow: keys<AllocTypeRow>()({ id: 1, typeName: 1, estimatedBytes: 1, estimatedCount: 1, samples: 1, percent: 1, estimate: 1, topMethod: 1 }),
   allocSiteRow: keys<AllocSiteRow>()({ id: 1, method: 1, estimatedBytes: 1, samples: 1, percent: 1, estimate: 1, topType: 1, stack: 1 }),
   largeAllocRow: keys<LargeAllocRow>()({ id: 1, timeMs: 1, typeName: 1, objectBytes: 1, threadId: 1, method: 1 }),
-  allocInfo: keys<AllocInfo>()({ source: 1, estimate: 1, estimatedBytes: 1, samples: 1, bytesPerSecond: 1, capped: 1 }),
+  allocInfo: keys<Omit<AllocInfo, 'cutOffMs'>>()({ source: 1, estimate: 1, estimatedBytes: 1, samples: 1, bytesPerSecond: 1, capped: 1 }),
   exceptionGroupRow: keys<ExceptionGroupRow>()({ id: 1, typeName: 1, message: 1, count: 1, firstMs: 1, lastMs: 1, topMethod: 1, file: 1, line: 1 }),
   exceptionRow: keys<ExceptionRow>()({ id: 1, timeMs: 1, threadId: 1, typeName: 1, message: 1, method: 1, file: 1, line: 1 }),
-  exceptionInfo: keys<ExceptionInfo>()({ total: 1, listed: 1, groups: 1, firstChance: 1, capped: 1 }),
+  exceptionInfo: keys<Omit<ExceptionInfo, 'cutOffMs'>>()({ total: 1, listed: 1, groups: 1, firstChance: 1, capped: 1 }),
   lockRow: keys<LockRow>()({ id: 1, contentions: 1, totalWaitMs: 1, maxWaitMs: 1, method: 1, file: 1, line: 1, ownerThreadId: 1, threads: 1, estimated: 1 }),
-  lockInfo: keys<LockInfo>()({ contentions: 1, totalWaitMs: 1, threads: 1, capped: 1 }),
+  lockInfo: keys<Omit<LockInfo, 'cutOffMs'>>()({ contentions: 1, totalWaitMs: 1, threads: 1, capped: 1 }),
   threadListRow: keys<ThreadListRow>()({ threadId: 1, name: 1, role: 1, isUi: 1, isThreadPool: 1, startMs: 1, endMs: 1, samples: 1, runningPercent: 1, waitingPercent: 1, nativePercent: 1, lockWaitMs: 1, exceptions: 1 }),
   poolInfo: keys<PoolInfo>()({ starvation: 1, threads: 1 }),
-  starvation: keys<Starvation>()({ suspected: 1, starvationAdjustments: 1, blockingAdjustments: 1, maxWorkerThreads: 1, maxQueueLength: 1, firstMs: 1, reason: 1 }),
+  starvation: keys<Starvation>()({ suspected: 1, starvationAdjustments: 1, blockingAdjustments: 1, maxWorkerThreads: 1, maxQueueLength: 1, firstMs: 1, reason: 1, measured: 1 }),
   jitRow: keys<JitRow>()({ name: 1, module: 1, startMs: 1, durationMs: 1 }),
   startupInfo: keys<StartupInfo>()({ timeToMainMs: 1, jittedMethods: 1, jitTotalMs: 1, timedMethods: 1, precompiledMethods: 1, precompiledPercent: 1, assembliesLoaded: 1, assemblyLoadTotalMs: 1, slowestAssemblies: 1 }),
   counterRow: keys<CounterRow>()({ name: 1, displayName: 1, unit: 1, points: 1, min: 1, average: 1, max: 1, last: 1 }),
@@ -301,7 +325,7 @@ export const PROTOCOL_KEYS = {
   freezeInfo: keys<FreezeInfo>()({ thresholdMs: 1, janky: 1, freeze: 1, hang: 1, startupBusyMs: 1, threads: 1 }),
   markerRow: keys<MarkerRow>()({ kind: 1, startMs: 1, durationMs: 1, count: 1, label: 1 }),
   queryResult: keys<QueryResult>()({ view: 1, total: 1, offset: 1, rows: 1, series: 1, timeKind: 1, lostEvents: 1, partial: 1, summary: 1 }),
-  cpuSummary: keys<CpuSummary>()({ samples: 1, totalMs: 1, totalSamples: 1, runningSamples: 1, waitingSamples: 1, nativeSamples: 1, idleSamplesHidden: 1, truncatedStacks: 1, medianIntervalMs: 1, durationMs: 1, gaps: 1, capped: 1 }),
+  cpuSummary: keys<Omit<CpuSummary, 'cappedAtMs'>>()({ samples: 1, totalMs: 1, totalSamples: 1, runningSamples: 1, waitingSamples: 1, nativeSamples: 1, idleSamplesHidden: 1, truncatedStacks: 1, medianIntervalMs: 1, durationMs: 1, gaps: 1, capped: 1 }),
   method: keys<Method>()({ methodId: 1, name: 1, typeName: 1, namespace: 1, module: 1, token: 1, isUserCode: 1, file: 1, line: 1, rawName: 1, isGenerated: 1, sourceHint: 1 }),
   hotSpotRow: keys<HotSpotRow>()({ id: 1, methodId: 1, method: 1, inclusiveSamples: 1, exclusiveSamples: 1, inclusiveMs: 1, exclusiveMs: 1, timeKind: 1, waitSamples: 1, nativeSamples: 1, percentOfTotal: 1, percentSelf: 1 }),
   callTreeRow: keys<CallTreeRow>()({ id: 1, parentId: 1, methodId: 1, method: 1, inclusiveSamples: 1, exclusiveSamples: 1, inclusiveMs: 1, exclusiveMs: 1, timeKind: 1, waitSamples: 1, nativeSamples: 1, percentOfTotal: 1, percentSelf: 1, childCount: 1, recursive: 1 }),
@@ -363,6 +387,7 @@ export const ERROR_HINTS: Record<string, string> = {
   E_SNAPSHOT_FAILED: 'The memory snapshot could not be taken. Try again; see the profiler log for details.',
   E_SNAPSHOT_NOT_FOUND: 'This snapshot was deleted. Take a new one.',
   E_SNAPSHOT_CORRUPT: 'This snapshot file is damaged. Take a new one.',
+  E_NOT_ANALYZED: 'Open one of the pages of this recording to analyse it.',
   E_PARTIAL: 'Only part of the data could be read, so some numbers are incomplete.',
 };
 

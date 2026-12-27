@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Diagnostics;
 using System.Text.Json;
 using ProfilerHost.Core;
@@ -5,6 +6,7 @@ using ProfilerHost.Core.Capture;
 using ProfilerHost.Core.Heap;
 using ProfilerHost.Core.Protocol;
 using ProfilerHost.Core.Store;
+using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using Xunit;
 
 namespace ProfilerHost.Tests;
@@ -260,9 +262,158 @@ public sealed class HeapSnapshotTests(Measurements measured) : IDisposable, ICla
         Assert.InRange(snapshot.AtMs!.Value, 5_000, 60_000);
         Assert.Equal([snapshot.SnapshotId], SessionStore.Open(_dir, "ws", "s1").SnapshotIds);
         Assert.Contains("\"snapshot\"", File.ReadAllText(Path.Combine(sessionDir, "markers.json")));
-        Assert.Equal("After", SnapshotService.Rename(About(snapshot.SnapshotId) with { Name = "After" }).Snapshot.Name);
+        Assert.Equal("After", service.Rename(About(snapshot.SnapshotId) with { Name = "After" }).Snapshot.Name);
         await service.DeleteAsync(About(snapshot.SnapshotId), default);
         Assert.Empty(SessionStore.Open(_dir, "ws", "s1").SnapshotIds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // markers.json written before markers carried the snapshot id
+    public async Task Rename_and_delete_follow_the_marker_of_the_snapshot(bool old)
+    {
+        var sessionDir = SessionStore.SessionDir(_dir, "ws", "s1");
+        Directory.CreateDirectory(sessionDir);
+        SnapshotInfo Put(string id, string name, long atMs)
+        {
+            var dir = Path.Combine(sessionDir, SnapshotStore.Folder, id);
+            Directory.CreateDirectory(dir);
+            var info = new SnapshotInfo { SnapshotId = id, SessionId = "s1", Name = name, AtMs = atMs, TakenUtc = id };
+            SnapshotStore.Write(dir, info);
+            return info;
+        }
+        Put("snap-a", "A", 100);
+        Put("snap-b", "B", 200);
+        SessionStore.Write(sessionDir, new SessionInfo { SessionId = "s1", State = "saved", SnapshotIds = ["snap-a", "snap-b"] });
+        var path = Path.Combine(sessionDir, "markers.json");
+        string Marker(string id, string label, int at) =>
+            $$"""{"kind":"snapshot","startMs":{{at}},"durationMs":0,"count":1,"label":"{{label}}"{{(old ? "" : $",\"snapshotId\":\"{id}\"")}}}""";
+        File.WriteAllText(path, $$"""[{"kind":"bookmark","startMs":100,"durationMs":0,"count":1,"label":"A"},{{Marker("snap-a", "A", 100)}},{{Marker("snap-b", "B", 200)}}]""");
+        using var service = Service();
+        (string?, string?)[] Read() => JsonNode.Parse(File.ReadAllText(path))!.AsArray().Select(m => ((string?)m!["kind"], (string?)m["label"])).ToArray();
+
+        service.Rename(About("snap-a") with { Name = "Renamed" });
+        Assert.Equal([("bookmark", "A"), ("snapshot", "Renamed"), ("snapshot", "B")], Read());
+
+        await service.DeleteAsync(About("snap-a"), default);
+        Assert.Equal([("bookmark", "A"), ("snapshot", "B")], Read());
+    }
+
+    [Fact]
+    public async Task A_snapshot_nobody_asks_about_is_released_and_loads_again()
+    {
+        var dir = Path.Combine(SnapshotStore.Parent(_dir, "ws", null), "snap-idle");
+        Directory.CreateDirectory(dir);
+        SnapshotBuilder.Build(SyntheticCapture.Small(), Path.Combine(dir, SnapshotStore.HeapFile), new BuildOptions(), null, default);
+        SnapshotStore.Write(dir, new SnapshotInfo { SnapshotId = "snap-idle" });
+        using var service = new SnapshotService(new HeavyWorkGate(), (_, _) => Task.CompletedTask, new HostLog()) { ViewIdleLimit = TimeSpan.FromMilliseconds(200) };
+
+        await service.QueryAsync("heap.types", About("snap-idle"), default);
+        Assert.Equal(1, service.LoadedViews);
+        for (var i = 0; i < 200 && service.LoadedViews > 0; i++) await Task.Delay(50);
+        Assert.Equal(0, service.LoadedViews);
+        await service.QueryAsync("heap.types", About("snap-idle"), default);
+        Assert.Equal(1, service.LoadedViews);
+    }
+
+    [Fact]
+    public void Value_heads_read_in_blocks_match_single_reads()
+    {
+        var path = Path.Combine(_dir, "values.kheap");
+        const int count = 3000;
+        var offsets = new uint[count + 1];
+        using (var writer = new KHeapWriter(path))
+        {
+            writer.Begin(KSection.Values);
+            uint at = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var record = new byte[ValueRecord.HeaderBytes + i % 90]; // some shorter than a hash, 140 KB in all
+                BitConverter.TryWriteBytes(record.AsSpan(0), (uint)i);
+                BitConverter.TryWriteBytes(record.AsSpan(4), (ushort)(i % 90));
+                if (i % 90 >= 8) BitConverter.TryWriteBytes(record.AsSpan(ValueRecord.HeaderBytes), (ulong)i * 31);
+                writer.Append(record);
+                offsets[i] = at;
+                at += (uint)record.Length;
+            }
+            writer.End();
+            writer.Complete(KFileFlags.None, 0, 0, 0, 0);
+        }
+        offsets[count] = KHeapFormat.NoValue;
+        using var reader = KHeapReader.Open(path);
+        var cursor = reader.ValueHeads();
+
+        foreach (var offset in offsets.Concat(offsets.Reverse()))
+        {
+            var single = reader.Value(offset);
+            Assert.Equal(single is not null, cursor.TryRead(offset, out var length, out var hash));
+            Assert.Equal((single?.Length ?? 0, single?.Hash ?? 0), (length, hash));
+        }
+    }
+
+    [Fact]
+    public void Abandoned_dumps_are_removed_but_not_the_one_a_running_host_writes()
+    {
+        var workspace = SessionStore.WorkspaceDir(_dir, "ws");
+        string Snapshot(string parent, string id, bool claimFile, TimeSpan age)
+        {
+            var dir = Path.Combine(parent, SnapshotStore.Folder, id);
+            Directory.CreateDirectory(dir);
+            var dump = Path.Combine(dir, DumpFiles.Dump);
+            File.WriteAllText(dump, "memory");
+            File.SetLastWriteTimeUtc(dump, DateTime.UtcNow - age);
+            if (claimFile) File.WriteAllText(Path.Combine(dir, DumpFiles.Lock), "");
+            return dir;
+        }
+        var killed = Snapshot(workspace, "snap-killed", true, TimeSpan.Zero);
+        var inSession = Snapshot(Path.Combine(_dir, "other", "s1"), "snap-session", true, TimeSpan.Zero);
+        var running = Snapshot(workspace, "snap-running", false, TimeSpan.FromHours(1));
+        var young = Snapshot(workspace, "snap-young", false, TimeSpan.Zero);
+        var old = Snapshot(workspace, "snap-old", false, TimeSpan.FromHours(1));
+        using (DumpFiles.Claim(running))
+        {
+            Assert.Equal(3, DumpFiles.RemoveAbandoned(_dir));
+            Assert.Equal([false, false, true, false], new[] { killed, inSession, young, old }.Select(d => File.Exists(Path.Combine(d, DumpFiles.Dump))));
+            SnapshotStore.RemoveLeftovers(_dir, "ws", TimeSpan.Zero);
+            Assert.True(File.Exists(Path.Combine(running, DumpFiles.Dump)));
+        }
+
+        Assert.Equal(1, DumpFiles.RemoveAbandoned(_dir)); // its host is gone now
+        Assert.False(File.Exists(Path.Combine(running, DumpFiles.Dump)));
+    }
+
+    [Fact]
+    public void Only_an_induced_gen2_collection_counts_as_the_forced_one()
+    {
+        var c = new InducedCollection();
+        c.Suspending(10);
+        c.Started(1, 2, GCReason.AllocLarge, GCType.BackgroundGC);
+        Assert.Null(c.Stopped(1, 11));
+        Assert.Null(c.Fallback); // a background collection never stands in
+
+        c.Suspending(20);
+        c.Started(2, 2, GCReason.AllocSmall, GCType.NonConcurrentGC);
+        Assert.Null(c.Stopped(2, 25));
+        Assert.Equal(5, c.Fallback!.Ms);
+
+        c.Suspending(30);
+        c.Started(3, 2, GCReason.Induced, GCType.NonConcurrentGC);
+        c.Started(4, 0, GCReason.AllocSmall, GCType.ForegroundGC);
+        Assert.Null(c.Stopped(4, 31));
+        Assert.Equal(12, c.Stopped(3, 42)!.Ms);
+    }
+
+    [Fact]
+    public async Task The_forced_collection_of_a_real_app_is_reported_as_induced()
+    {
+        await using var fixture = await RunningFixture.StartAsync("AllocCount", "net10.0", "--hold", "60");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        // With another reason it would only be accepted when this long timeout ran out.
+        var (collected, _) = await GcCollector.CollectAsync(fixture.Process.Id, default, timeoutMs: 60_000);
+
+        Assert.True(collected);
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 40);
     }
 
     private sealed class Broken(Func<CancellationToken, Task> act) : IHeapSource

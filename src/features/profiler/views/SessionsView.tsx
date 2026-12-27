@@ -13,13 +13,15 @@ import { Badge, EmptyState, InlineAlert, SectionCard, Skeleton, Delayed } from '
 export default function SessionsView() {
   const list = useSessions((s) => s.list);
   const loading = useSessions((s) => s.loading);
+  const total = useSessions((s) => s.total);
+  const usedBytes = useSessions((s) => s.usedBytes);
   const error = useSessions((s) => s.error);
   const selectedId = useSessions((s) => s.selected?.sessionId);
   const quotaMB = useSetting<number>('profiler.sessionQuotaMB');
   const [confirm, setConfirm] = useState<string | null>(null);
   const setView = useProfilerUi((s) => s.setView);
   useEffect(() => { void sessionsApi.refresh(profilerHost, getPaths); }, []);
-  const quota = quotaSummary(list, quotaMB || 2048);
+  const quota = quotaSummary(list, quotaMB || 2048, usedBytes);
 
   return (
     <div className="kp-scroll">
@@ -29,7 +31,7 @@ export default function SessionsView() {
       </div>
       <SectionCard title={UI.sessions.quota(formatMB(quota.usedBytes), formatMB(quota.quotaBytes))}>
         <div className="kp-quota" data-tone={quota.tone} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(quota.percent)} aria-label={quota.text}><span style={{ width: `${quota.percent}%` }} /></div>
-        {quota.tone !== 'ok' && <p className="kp-sub">{UI.sessions.quotaNear}</p>}
+        {quota.tone !== 'ok' && <p className="kp-sub">{quota.usedBytes > quota.quotaBytes ? UI.sessions.quotaOver : UI.sessions.quotaNear}</p>}
       </SectionCard>
       {error && <InlineAlert tone="bad" title={error.message}>{error.hint}</InlineAlert>}
       {loading && list.length === 0 && <Delayed><Skeleton rows={4} height={20} /></Delayed>}
@@ -43,17 +45,20 @@ export default function SessionsView() {
                   <div className="kp-list-title" dir="auto">{s.title}</div>
                   <div className="kp-sub">
                     {sessionDate(s.createdUtc)} · {formatClock(s.durationMs)} · {formatMB(s.fileBytes)} · {UI.sessions.states[s.state]}
+                    {s.pinned && <> · <Badge kind="info">{UI.sessions.pinned}</Badge></>}
                     {s.partial && <> · <Badge kind="warning">{UI.sessions.partial}</Badge></>}
                     {s.lostEvents ? <> · {UI.sessions.lost(s.lostEvents)}</> : null}
                   </div>
                 </div>
                 <Button size="sm" variant={s.sessionId === selectedId ? 'secondary' : 'default'} onClick={() => { useSessions.getState().select(s); setView('overview'); }}>{UI.sessions.open}</Button>
+                <Button size="sm" variant="ghost" aria-pressed={!!s.pinned} title={UI.sessions.pinHelp} onClick={() => void sessionsApi.pin(profilerHost, getPaths, s.sessionId, !s.pinned)}>{s.pinned ? UI.sessions.unpin : UI.sessions.pin}</Button>
                 {confirm === s.sessionId
                   ? <Button size="sm" variant="danger" onClick={() => { setConfirm(null); void sessionsApi.remove(profilerHost, getPaths, s.sessionId); }}>{UI.sessions.confirmDelete}</Button>
                   : <Button size="sm" variant="ghost" onClick={() => setConfirm(s.sessionId)}>{UI.sessions.delete}</Button>}
               </li>
             ))}
           </ul>
+          {list.length < total && <Button size="sm" variant="ghost" loading={loading} onClick={() => void sessionsApi.more(profilerHost, getPaths)}>{UI.sessions.loadMore} ({list.length} / {total})</Button>}
         </SectionCard>
       )}
     </div>

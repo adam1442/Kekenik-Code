@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useWorkspace } from '@/state/workspace.store';
 import { profilerHost } from '../host/client';
 import { HeapQueries } from '../host/heapQueries';
 import { LeakQueries } from '../host/leakQueries';
 import type { HeapFilter } from '../host/protocol';
 import { describeError, type FriendlyError } from '../model/errors';
 import { getPaths } from '../session/paths';
+import { useSnapshot } from '../session/snapshot';
 import { useRecording } from '../store/recordingStore';
 import { Delayed, InlineAlert, Skeleton } from '../ui/kit/kit';
 import { loadSnapshots } from './snapshotService';
@@ -19,7 +21,10 @@ export function useHeapCtx(): HeapCtx {
   return c;
 }
 
-/** Heap queries of this workspace (all snapshots, quick ones and those of sessions). Loads the snapshot list once and keeps it in `useMem`. */
+/**
+ * Heap queries of this workspace (all snapshots, quick ones and those of sessions). The list, the filters and a snapshot in
+ * flight live in `useMem` and survive leaving the page; a workspace switch clears them (`snapshotService`).
+ */
 export function HeapProvider({ children }: { children: ReactNode }) {
   const [queries, setQueries] = useState<{ heap: HeapQueries; leak: LeakQueries } | null>(null);
   const [error, setError] = useState<FriendlyError | null>(null);
@@ -29,9 +34,14 @@ export function HeapProvider({ children }: { children: ReactNode }) {
   const minCount = useMem((s) => s.minCount);
   const userModules = useRecording((s) => s.context?.userModules ?? null);
 
+  const root = useWorkspace((s) => s.root);
+  /** A snapshot taken on the Live page finished: list it too. */
+  const elsewhere = useSnapshot((s) => s.last);
+
   useEffect(() => {
     let dead = false;
-    useMem.getState().reset();
+    setQueries(null);
+    setError(null);
     void (async () => {
       try {
         const paths = await getPaths();
@@ -44,8 +54,12 @@ export function HeapProvider({ children }: { children: ReactNode }) {
         if (!dead) setError(describeError(e));
       }
     })();
-    return () => { dead = true; useMem.getState().reset(); };
-  }, []);
+    return () => { dead = true; };
+  }, [root]);
+  useEffect(() => {
+    if (queries && elsewhere) void loadSnapshots(queries.heap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [elsewhere]);
 
   const value = useMemo<HeapCtx | null>(
     () => (queries ? { ...queries, rev: revision, userModules, filter: { myCodeOnly: myCode, userModules: myCode ? userModules : null, namespacePrefix: namespace.trim() || null, minCount: minCount > 0 ? minCount : undefined } } : null),

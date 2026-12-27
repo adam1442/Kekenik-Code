@@ -2,8 +2,10 @@ using ProfilerHost.Core.Heap.Leaks;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Diagnostics.NETCore.Client;
 using Microsoft.Diagnostics.Tracing;
+using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Capture;
 using ProfilerHost.Core.Protocol;
@@ -55,19 +57,31 @@ public static class SnapshotStore
             .Select(TryRead).OfType<SnapshotInfo>()
             .OrderByDescending(s => s.TakenUtc, StringComparer.Ordinal).Take(200).ToList();
 
+    /// <summary>Half-written files a killed host can leave in a snapshot folder.</summary>
+    public static readonly string[] TempFiles =
+        [InfoFile + ".tmp", HeapFile + ".tmp", HeapFile + ".values.tmp", "heap.kdom.tmp", DumpFiles.Dump, DumpFiles.Lock];
+
+    public static bool IsSnapshotFolder(string dir) =>
+        Path.GetFileName(dir).StartsWith("snap-", StringComparison.Ordinal) || File.Exists(Path.Combine(dir, InfoFile));
+
     /// <summary>
     /// Folders without snapshot.json are what a killed host left behind; they can hold a memory dump of the app.
+    /// A folder with anything this store does not write is left alone.
     /// Only call while holding the heavy-work gate. `minAge` protects a second IDE window that is writing right now.
     /// </summary>
     public static void RemoveLeftovers(string sessionsDir, string workspaceKey, TimeSpan minAge)
     {
         foreach (var dir in Parents(sessionsDir, workspaceKey, null).Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories).ToList())
         {
-            if (File.Exists(Path.Combine(dir, InfoFile))) continue;
+            if (File.Exists(Path.Combine(dir, InfoFile)) || !IsSnapshotFolder(dir) || DumpFiles.IsClaimed(dir)) continue;
             try
             {
-                var newest = new DirectoryInfo(dir).EnumerateFiles().Select(f => f.LastWriteTimeUtc).Append(Directory.GetLastWriteTimeUtc(dir)).Max();
-                if (DateTime.UtcNow - newest >= minAge) Directory.Delete(dir, recursive: true);
+                var entries = new DirectoryInfo(dir).GetFileSystemInfos();
+                if (!entries.All(e => e is FileInfo && (TempFiles.Contains(e.Name) || e.Name is HeapFile or "heap.kdom"))) continue;
+                var newest = entries.Select(f => f.LastWriteTimeUtc).Append(Directory.GetLastWriteTimeUtc(dir)).Max();
+                if (DateTime.UtcNow - newest < minAge) continue;
+                foreach (var e in entries) e.Delete();
+                Directory.Delete(dir); // not recursive: whatever appeared meanwhile stays
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* in use: next time */ }
         }
@@ -82,9 +96,47 @@ public static class SnapshotStore
             var dir = Path.Combine(parent, snapshotId);
             if (!Directory.Exists(dir)) continue;
             var info = TryRead(dir) ?? throw new ProtocolException("E_SNAPSHOT_CORRUPT", $"Snapshot {snapshotId} has no readable {InfoFile}.");
+            // In use: the quick snapshot itself, or the session that owns it.
+            var owner = Path.GetDirectoryName(parent)!;
+            SessionStore.Touch(File.Exists(Path.Combine(owner, SessionStore.SessionFile)) ? owner : dir);
             return (dir, info);
         }
         throw new ProtocolException("E_SNAPSHOT_NOT_FOUND", $"Snapshot {snapshotId} does not exist.");
+    }
+}
+
+/// <summary>
+/// Picks the forced collection out of the GC events. A gen2 collection the app happens to start itself (its allocations,
+/// low memory) is not it. Should a runtime report the forced one with another reason, a finished blocking gen2 collection
+/// is still accepted, but only after waiting in vain for an induced one.
+/// </summary>
+public sealed class InducedCollection
+{
+    private double? _suspended;
+    private int _induced = -1, _other = -1;
+    private volatile Finished? _fallback;
+
+    public sealed record Finished(double? Ms);
+
+    public Finished? Fallback => _fallback;
+
+    public void Suspending(double atMs) => _suspended = atMs;
+
+    public void Started(int count, int depth, GCReason reason, GCType type)
+    {
+        if (depth != 2) return;
+        if (reason is GCReason.Induced or GCReason.InducedNotForced or GCReason.InducedLowMemory or GCReason.InducedCompacting) _induced = count;
+        else if (type != GCType.BackgroundGC) _other = count;
+    }
+
+    /// <summary>Not null when the induced collection has finished.</summary>
+    public Finished? Stopped(int count, double atMs)
+    {
+        if (count != _induced && count != _other) return null;
+        var finished = new Finished(_suspended is { } s ? Math.Round(atMs - s, 2) : null);
+        if (count == _induced) return finished;
+        _fallback = finished;
+        return null;
     }
 }
 
@@ -102,21 +154,17 @@ public static class GcCollector
         var providers = new[] { new EventPipeProvider("Microsoft-Windows-DotNETRuntime", EventLevel.Informational, GcKeyword | HeapCollectKeyword) };
         using var session = await new DiagnosticsClient(pid).StartEventPipeSessionAsync(providers, requestRundown: false, circularBufferMB: 16, ct).ConfigureAwait(false);
         var done = new TaskCompletionSource<double?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var collection = new InducedCollection();
         var reading = Task.Run(() =>
         {
             try
             {
                 using var source = new EventPipeEventSource(session.EventStream);
-                double? suspended = null;
-                var induced = -1;
-                source.Clr.GCSuspendEEStart += e => suspended = e.TimeStampRelativeMSec;
-                source.Clr.GCStart += e =>
-                {
-                    if (e.Depth == 2) induced = e.Count;
-                };
+                source.Clr.GCSuspendEEStart += e => collection.Suspending(e.TimeStampRelativeMSec);
+                source.Clr.GCStart += e => collection.Started(e.Count, e.Depth, e.Reason, e.Type);
                 source.Clr.GCStop += e =>
                 {
-                    if (e.Count == induced) done.TrySetResult(suspended is { } s ? Math.Round(e.TimeStampRelativeMSec - s, 2) : null);
+                    if (collection.Stopped(e.Count, e.TimeStampRelativeMSec) is { } finished) done.TrySetResult(finished.Ms);
                 };
                 source.Process();
             }
@@ -128,7 +176,11 @@ public static class GcCollector
         {
             result = (true, await done.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), ct).ConfigureAwait(false));
         }
-        catch (Exception e) when (e is not OperationCanceledException) { /* not confirmed: reported as such */ }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // No induced collection seen. Without any other full collection: not confirmed, reported as such.
+            if (collection.Fallback is { } other) result = (true, other.Ms);
+        }
         try
         {
             using var stopping = new CancellationTokenSource(5000);
@@ -146,7 +198,14 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
     private const long Mb = 1024 * 1024;
 
     private readonly SemaphoreSlim _lock = new(1, 1);
-    private readonly List<(string Path, HeapView View)> _views = [];
+    private readonly List<(string Path, HeapView View, long UsedAt)> _views = [];
+    private Timer? _idle;
+    private bool _disposed;
+
+    /// <summary>A loaded snapshot (columns, edges, dominators) that nothing asked about for this long is released.</summary>
+    public TimeSpan ViewIdleLimit { get; init; } = TimeSpan.FromMinutes(2);
+
+    public int LoadedViews => _views.Count;
 
     /// <summary>Test seam: replaces the source selection.</summary>
     public Func<string?, IHeapSource>? SourceFactory { get; init; }
@@ -194,9 +253,11 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         var session = string.IsNullOrEmpty(p.SessionId) ? null : SessionStore.Open(p.SessionsDir, p.WorkspaceKey, p.SessionId);
         var parent = SnapshotStore.Parent(p.SessionsDir, p.WorkspaceKey, p.SessionId);
 
-        using var heavy = gate.Enter("heap snapshot");
+        // Without a session id it is a quick snapshot, which is still fine next to the recording of the same process.
+        using var heavy = gate.EnterSnapshot(p.Pid);
         var (target, process) = await TargetInspector.AttachAsync(p.Pid, ct).ConfigureAwait(false);
         using var owned = process;
+        DumpFiles.RemoveAbandoned(p.SessionsDir);
         SnapshotStore.RemoveLeftovers(p.SessionsDir, p.WorkspaceKey, TimeSpan.FromMinutes(15));
 
         if (!p.Force)
@@ -270,10 +331,10 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
             {
                 var sessionDir = SessionStore.SessionDir(p.SessionsDir, p.WorkspaceKey, session.SessionId);
                 AddMarker(sessionDir, info);
-                SessionStore.Write(sessionDir, session with { SnapshotIds = [.. session.SnapshotIds, id] });
+                // Not `session`: it was read before the capture, and the recording may have ended since.
+                SessionStore.Update(sessionDir, s => s with { SnapshotIds = [.. s.SnapshotIds, id] });
             }
-            SessionStore.EnforceQuota(p.SessionsDir, (p.QuotaMB is > 0 and var q ? q : 2048) * Mb,
-                new HashSet<string> { id, session?.SessionId ?? id });
+            ApplyQuota(p, new HashSet<string> { id, session?.SessionId ?? id }, data => _ = emit("sessions.evicted", data));
             await emit("snapshot.saved", new SnapshotResult(info)).ConfigureAwait(false);
             return new(info);
         }
@@ -296,6 +357,12 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         }
     }
 
+    /// <summary>Only with the user's quota: deleting old sessions against a guessed limit would lose data.</summary>
+    public static void ApplyQuota(SnapshotTakeParams p, IReadOnlySet<string> keep, Action<SessionsEvictedData>? evicted = null)
+    {
+        if (p.QuotaMB is > 0 and var quota) SessionStore.EnforceQuota(p.SessionsDir, quota * Mb, keep, evicted);
+    }
+
     private static string Clip(string name) => name.Length > 120 ? name[..120] : name;
 
     private static bool Exited(Process process)
@@ -304,20 +371,54 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
     }
 
-    private static long? AtMs(SessionInfo? session, DateTime taken) =>
-        session is not null && DateTime.TryParse(session.CreatedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var start)
+    /// <summary>Position on the recording's timeline. Older sessions only know when they were created.</summary>
+    public static long? AtMs(SessionInfo? session, DateTime taken) =>
+        session is not null && DateTime.TryParse(session.RecordingStartedUtc ?? session.CreatedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var start)
             ? (long)Math.Max(0, (taken - start).TotalMilliseconds) : null;
 
-    private void AddMarker(string sessionDir, SnapshotInfo info)
+    // ---- markers.json: the snapshot points on the timeline of a session
+
+    private static readonly object MarkerGate = new();
+
+    /// <summary>Works on the raw JSON so that markers and properties this code does not know survive.</summary>
+    private void EditMarkers(string sessionDir, Func<JsonArray, bool> edit)
     {
         var path = Path.Combine(sessionDir, "markers.json");
-        try
+        lock (MarkerGate)
         {
-            var markers = File.Exists(path) ? JsonSerializer.Deserialize<List<MarkerRow>>(File.ReadAllBytes(path), Json.Options) ?? [] : [];
-            markers.Add(new MarkerRow("snapshot", info.AtMs ?? 0, 0, 1, info.Name));
-            File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(markers, Json.Options));
+            try
+            {
+                var markers = File.Exists(path) ? JsonNode.Parse(File.ReadAllBytes(path)) as JsonArray ?? [] : [];
+                if (!edit(markers)) return;
+                File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(markers, Json.Options));
+                File.Move(path + ".tmp", path, overwrite: true);
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { log.Warn("markers.json: " + e.Message); }
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { log.Warn("markers.json: " + e.Message); }
+    }
+
+    private void AddMarker(string sessionDir, SnapshotInfo info) => EditMarkers(sessionDir, markers =>
+    {
+        var marker = JsonSerializer.SerializeToNode(new MarkerRow("snapshot", info.AtMs ?? 0, 0, 1, info.Name), Json.Options)!.AsObject();
+        marker["snapshotId"] = info.SnapshotId;
+        markers.Add((JsonNode)marker);
+        return true;
+    });
+
+    /// <summary>
+    /// The marker of a snapshot. Markers written before they carried `snapshotId` are matched by time and name; by time
+    /// alone (renamed back then) only when no other snapshot and no other marker is at that time. Unsure: none.
+    /// </summary>
+    private static JsonObject? FindMarker(JsonArray markers, SnapshotInfo info, IReadOnlyList<SnapshotInfo> all)
+    {
+        static string? Text(JsonObject m, string name) => m[name] is JsonValue v && v.TryGetValue(out string? text) ? text : null;
+        var snapshots = markers.OfType<JsonObject>().Where(m => Text(m, "kind") == "snapshot").ToList();
+        if (snapshots.FirstOrDefault(m => Text(m, "snapshotId") == info.SnapshotId) is { } own) return own;
+
+        var at = (double)(info.AtMs ?? 0);
+        var old = snapshots.Where(m => Text(m, "snapshotId") is null && m["startMs"] is JsonValue v && v.TryGetValue(out double start) && start == at).ToList();
+        if (old.FirstOrDefault(m => Text(m, "label") == info.Name) is { } named) return named;
+        return old.Count == 1 && !all.Any(s => s.SnapshotId != info.SnapshotId && (s.AtMs ?? 0) == (info.AtMs ?? 0)) ? old[0] : null;
     }
 
     private void Remove(string dir)
@@ -334,25 +435,40 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         try
         {
             var (dir, info) = SnapshotStore.Find(p.SessionsDir, p.WorkspaceKey, p.SessionId, p.SnapshotId);
+            var siblings = info.SessionId is null ? [] : SnapshotStore.List(p.SessionsDir, p.WorkspaceKey, info.SessionId);
             Forget(Path.Combine(dir, SnapshotStore.HeapFile));
             Directory.Delete(dir, recursive: true);
             if (info.SessionId is { } owner)
             {
-                var session = SessionStore.Open(p.SessionsDir, p.WorkspaceKey, owner);
-                SessionStore.Write(SessionStore.SessionDir(p.SessionsDir, p.WorkspaceKey, owner),
-                    session with { SnapshotIds = [.. session.SnapshotIds.Where(s => s != info.SnapshotId)] });
+                _ = SessionStore.Open(p.SessionsDir, p.WorkspaceKey, owner); // fails for a missing session
+                var sessionDir = SessionStore.SessionDir(p.SessionsDir, p.WorkspaceKey, owner);
+                EditMarkers(sessionDir, markers => FindMarker(markers, info, siblings) is { } m && markers.Remove(m));
+                SessionStore.Update(sessionDir,
+                    s => s with { SnapshotIds = [.. s.SnapshotIds.Where(x => x != info.SnapshotId)] });
             }
             return new();
         }
         finally { _lock.Release(); }
     }
 
-    public static SnapshotResult Rename(HeapParams p)
+    public SnapshotResult Rename(HeapParams p)
     {
         if (string.IsNullOrWhiteSpace(p.Name)) throw new ProtocolException("E_BAD_REQUEST", "`name` is empty.");
-        var (dir, info) = SnapshotStore.Find(p.SessionsDir, p.WorkspaceKey, p.SessionId, p.SnapshotId);
-        info = info with { Name = Clip(p.Name.Trim()) };
+        var (dir, before) = SnapshotStore.Find(p.SessionsDir, p.WorkspaceKey, p.SessionId, p.SnapshotId);
+        var info = before with { Name = Clip(p.Name.Trim()) };
         SnapshotStore.Write(dir, info);
+        if (info.SessionId is { } owner)
+        {
+            var siblings = SnapshotStore.List(p.SessionsDir, p.WorkspaceKey, owner);
+            EditMarkers(SessionStore.SessionDir(p.SessionsDir, p.WorkspaceKey, owner), markers =>
+            {
+                // Found by its old name, which older markers are matched by.
+                if (FindMarker(markers, before, siblings) is not { } marker) return false;
+                marker["label"] = info.Name;
+                marker["snapshotId"] = info.SnapshotId;
+                return true;
+            });
+        }
         return new(info);
     }
 
@@ -469,13 +585,15 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         {
             var hit = _views[at];
             _views.RemoveAt(at);
-            _views.Add(hit);
+            _views.Add(hit with { UsedAt = Stopwatch.GetTimestamp() });
             return hit.View;
         }
         if (_views.Count >= 2) Forget(_views[0].Path);
         if (!File.Exists(path)) throw new ProtocolException("E_SNAPSHOT_CORRUPT", "The snapshot has no heap file.");
         var view = new HeapView(path);
-        _views.Add((path, view));
+        _views.Add((path, view, Stopwatch.GetTimestamp()));
+        var period = TimeSpan.FromMilliseconds(Math.Max(50, ViewIdleLimit.TotalMilliseconds / 4));
+        _idle ??= new Timer(_ => ReleaseIdle(), null, period, period);
         return view;
     }
 
@@ -487,9 +605,36 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         _views.RemoveAt(at);
     }
 
+    private void ReleaseIdle()
+    {
+        if (!_lock.Wait(0)) return; // a query is running: next time
+        var released = 0;
+        try
+        {
+            if (_disposed) return;
+            foreach (var v in _views.Where(v => Stopwatch.GetElapsedTime(v.UsedAt) >= ViewIdleLimit).ToList())
+            {
+                Forget(v.Path);
+                released++;
+            }
+            if (_views.Count == 0)
+            {
+                _idle?.Dispose();
+                _idle = null;
+            }
+        }
+        finally { _lock.Release(); }
+        if (released > 0) GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+    }
+
     public void Dispose()
     {
+        var locked = _lock.Wait(TimeSpan.FromSeconds(2));
+        _disposed = true;
+        _idle?.Dispose();
+        _idle = null;
         foreach (var v in _views) v.View.Dispose();
         _views.Clear();
+        if (locked) _lock.Release();
     }
 }

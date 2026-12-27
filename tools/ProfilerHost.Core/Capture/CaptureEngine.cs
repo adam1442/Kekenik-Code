@@ -3,24 +3,79 @@ using ProfilerHost.Core.Store;
 
 namespace ProfilerHost.Core.Capture;
 
-/// <summary>Recording, analysis and snapshots are mutually exclusive (weak PCs). Later agents use the same gate.</summary>
+/// <summary>
+/// Recording, analysis and snapshots are mutually exclusive (weak PCs). The one exception: a heap snapshot of the process
+/// that is being recorded may run next to its recording.
+/// </summary>
 public sealed class HeavyWorkGate
 {
-    private string? _owner;
+    private readonly object _sync = new();
+    private Slot? _owner;
+    private TaskCompletionSource? _companion; // the snapshot running next to the recording
 
-    public IDisposable Enter(string what)
+    public Slot Enter(string what)
     {
-        var current = Interlocked.CompareExchange(ref _owner, what, null);
-        if (current is not null) throw new ProtocolException("E_BUSY", $"A {current} is already running.");
-        return new Release(this);
+        lock (_sync)
+        {
+            var current = _owner?.What ?? (_companion is null ? null : SnapshotWork);
+            if (current is not null) throw Busy(current);
+            return _owner = new Slot(this, what);
+        }
     }
 
-    private sealed class Release(HeavyWorkGate gate) : IDisposable
+    /// <summary>Exclusive, or next to a recording that allowed snapshots of exactly this process.</summary>
+    public IDisposable EnterSnapshot(int pid)
+    {
+        lock (_sync)
+        {
+            if (_owner is null || _companion is not null || pid <= 0 || _owner.SnapshotPid != pid) return Enter(SnapshotWork);
+            _companion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            return new Companion(this);
+        }
+    }
+
+    private const string SnapshotWork = "heap snapshot";
+
+    private static ProtocolException Busy(string current) => new("E_BUSY", $"A {current} is already running.");
+
+    public sealed class Slot(HeavyWorkGate gate, string what) : IDisposable
+    {
+        internal string What => what;
+        internal int SnapshotPid { get; private set; }
+
+        public void AllowSnapshotOf(int pid)
+        {
+            lock (gate._sync) SnapshotPid = pid;
+        }
+
+        /// <summary>No new snapshot from now on; completes when a running one is done.</summary>
+        public Task CloseToSnapshotsAsync()
+        {
+            lock (gate._sync)
+            {
+                SnapshotPid = 0;
+                return gate._owner == this && gate._companion is { } running ? running.Task : Task.CompletedTask;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (gate._sync)
+            {
+                if (gate._owner == this) gate._owner = null;
+            }
+        }
+    }
+
+    private sealed class Companion(HeavyWorkGate gate) : IDisposable
     {
         private HeavyWorkGate? _gate = gate;
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _gate, null) is { } g) Volatile.Write(ref g._owner, null);
+            if (Interlocked.Exchange(ref _gate, null) is not { } g) return;
+            TaskCompletionSource? done;
+            lock (g._sync) (done, g._companion) = (g._companion, null);
+            done?.TrySetResult();
         }
     }
 }
@@ -28,6 +83,7 @@ public sealed class HeavyWorkGate
 public sealed record SessionStartResult(string SessionId, int Pid);
 public sealed record SessionRefParams(string SessionId, string? SessionsDir = null, string? WorkspaceKey = null);
 public sealed record SessionListParams(string SessionsDir, string WorkspaceKey, int Offset, int Limit);
+public sealed record SessionPinParams(string SessionsDir, string WorkspaceKey, string SessionId, bool Pinned);
 public sealed record SessionResult(SessionInfo Session);
 public sealed record LiveSubscribeParams(int Pid, int IntervalMs);
 public sealed record LiveSubscribeResult(string SubscriptionId);
@@ -64,7 +120,8 @@ public sealed class CaptureEngine(Func<string, object, Task> emit, HostLog log, 
 
     public async Task<Recording> StartAsync(SessionStartParams p, CancellationToken ct)
     {
-        var slot = _gate.Enter("recording");
+        var gateSlot = _gate.Enter("recording");
+        IDisposable slot = gateSlot;
         // One recording per user, also across IDE windows (each window has its own host).
         try { slot = new Both(RecordingLock.Acquire(), slot); }
         catch { slot.Dispose(); throw; }
@@ -78,10 +135,11 @@ public sealed class CaptureEngine(Func<string, object, Task> emit, HostLog log, 
                     _ended = done.SessionId;
                     _active = null;
                 }
-                try { SessionStore.EnforceQuota(p.SessionsDir, done.Settings.QuotaMB * 1024L * 1024, new HashSet<string> { done.SessionId }); }
+                try { SessionStore.EnforceQuota(p.SessionsDir, done.Settings.QuotaMB * 1024L * 1024, new HashSet<string> { done.SessionId },
+                    data => _ = emit("sessions.evicted", data)); }
                 catch (Exception e) { log.Warn("quota: " + e.Message); }
                 slot.Dispose();
-            }, ct).ConfigureAwait(false);
+            }, ct, gateSlot).ConfigureAwait(false);
         }
         catch { slot.Dispose(); throw; }
         lock (_finished)
@@ -128,7 +186,8 @@ public sealed class CaptureEngine(Func<string, object, Task> emit, HostLog log, 
             // One subscription: a new one replaces the old one.
             if (_live is not null) await _live.DisposeAsync().ConfigureAwait(false);
             _live = null;
-            _live = await LiveMonitor.StartAsync(p.Pid, p.IntervalMs, emit, ct).ConfigureAwait(false);
+            // Not awaited on the reader's thread: disposing waits for that thread. The lock orders it after this method.
+            _live = await LiveMonitor.StartAsync(p.Pid, p.IntervalMs, emit, ct, id => _ = Task.Run(() => UnsubscribeAsync(id))).ConfigureAwait(false);
             return _live.Id;
         }
         finally { _liveLock.Release(); }

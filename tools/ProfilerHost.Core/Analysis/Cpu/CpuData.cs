@@ -43,7 +43,7 @@ public sealed record Gap(double FromMs, double ToMs);
 
 public sealed record CpuMeta(
     double DurationMs, double MedianIntervalMs, long SampleCount, long LostEvents, long TruncatedStacks, bool Capped,
-    Gap[] Gaps, ThreadRecord[] Threads, double BuildMs, long PeakWorkingSetBytes);
+    Gap[] Gaps, ThreadRecord[] Threads, double BuildMs, long PeakWorkingSetBytes, double? CappedAtMs = null);
 
 /// <summary>
 /// The analysis cache of one session. Method and stack-node tables are held in memory; samples stay on disk and are

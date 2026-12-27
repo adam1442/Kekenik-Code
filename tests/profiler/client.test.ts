@@ -13,6 +13,7 @@ class Fake implements HostTransport {
   pid = 1;
   sent: any[] = [];
   killed = false;
+  grace: number | undefined;
   autoHello = true;
   private msg: (l: string) => void = () => undefined;
   private exitCb: (c: number | null) => void = () => undefined;
@@ -28,7 +29,7 @@ class Fake implements HostTransport {
   onMessage(cb: (l: string) => void): void { this.msg = cb; }
   onStderr(): void { /* unused */ }
   onExit(cb: (c: number | null) => void): void { this.exitCb = cb; }
-  async kill(): Promise<void> { this.killed = true; }
+  async kill(graceMs?: number): Promise<void> { this.killed = true; this.grace = graceMs; }
   of(type: string): any[] { return this.sent.filter((m) => m.type === type); }
 }
 
@@ -153,6 +154,7 @@ describe('ProfilerHostClient', () => {
     expect(c.running).toBe(false);
     expect(last().of('shutdown')).toHaveLength(1);
     expect(last().killed).toBe(true);
+    expect(last().grace).toBeGreaterThan(0); // the host gets time to exit by itself (P-10)
     expect(useProfilerHost.getState().status).toBe('stopped');
   });
 
@@ -222,5 +224,39 @@ describe('findHost', () => {
     expect(await find('', [bundled, built], true)).toMatchObject({ command: bundled, args: ['serve'] });
     expect(await find('', [built], true)).toMatchObject({ path: built });
     expect(await find('', [built], false)).toBeNull();
+  });
+});
+
+describe('background requests give way to the user (N-08)', () => {
+  const ref = { sessionId: 's1', sessionsDir: 'd', workspaceKey: 'w' };
+
+  it('is cancelled when a user request arrives, and refused while one is open', async () => {
+    const c = make();
+    await c.ensureStarted();
+    const background = c.request('insights.list', ref, { background: true });
+    const gone = expect(background).rejects.toMatchObject({ code: 'E_CANCELLED' });
+    await flush();
+    const user = c.request('host.log', { limit: 1 });
+    await gone;
+    const f = last();
+    expect(f.of('cancel')[0].params.targetId).toBe(f.of('insights.list')[0].id);
+    await expect(c.request('insights.list', ref, { background: true })).rejects.toMatchObject({ code: 'E_CANCELLED' });
+    expect(f.of('insights.list')).toHaveLength(1);
+    f.reply(f.of('host.log')[0].id, { lines: [], dropped: 0 });
+    await user;
+  });
+
+  it('announces an analysis the user opened, not one made in the background', async () => {
+    const c = make();
+    await c.ensureStarted();
+    const seen: unknown[] = [];
+    c.on('client.analyzed', (id) => seen.push(id));
+    for (const background of [true, false]) {
+      const p = c.request('insights.list', { ...ref, sessionId: background ? 'bg' : 'user' }, { background });
+      await flush();
+      last().reply(last().of('insights.list').at(-1).id, {});
+      await p;
+    }
+    expect(seen).toEqual(['user']);
   });
 });

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 using Microsoft.Diagnostics.NETCore.Client;
 using Microsoft.Diagnostics.Tracing;
 using ProfilerHost.Core.Protocol;
@@ -18,9 +19,14 @@ public sealed record SessionStartParams
     public string[]? Args { get; init; }
     public string? Cwd { get; init; }
     public Dictionary<string, string>? Env { get; init; }
+    /// <summary>The arguments may be secrets: <c>target.commandLine</c> in session.json names the program only.</summary>
+    public bool HideArgs { get; init; }
     public bool SuspendOnStartup { get; init; } = true;
     /// <summary>Launch only: "port" (default) or "env" (DOTNET_EnableEventPipe fallback).</summary>
     public string? Method { get; init; }
+    /// <summary>Attach only: the caller has just started the app, so its runtime may not be listening yet.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WaitForRuntime { get; init; }
     public RecordingSettings? Settings { get; init; }
     public string SessionsDir { get; init; } = "";
     public string WorkspaceKey { get; init; } = "";
@@ -32,7 +38,10 @@ public sealed record SessionStartParams
 /// </summary>
 public sealed class Recording
 {
+    private static readonly TimeSpan RuntimeStartTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>How long a launched app has to connect. Test seam.</summary>
+    public static TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(30);
     private readonly Func<string, object, Task> _emit;
     private readonly HostLog _log;
     private readonly TaskCompletionSource _stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -41,6 +50,7 @@ public sealed class Recording
     private readonly Stopwatch _clock = new();
     private long _bytes;
     private Action<SessionInfo>? _completed;
+    private HeavyWorkGate.Slot? _slot;
 
     private readonly string _dir;
     private SessionInfo _session;
@@ -49,6 +59,10 @@ public sealed class Recording
     private LaunchedTarget? _launched;
     private DiagnosticsClientConnector? _connector;
     private EventPipeSession? _pipe;
+    private long _fileCapBytes;
+    private readonly CancellationTokenSource _copyCancel = new();
+    private Task? _ended;   // the trace has ended (or, without a pipe, the app)
+    private bool _running;  // RunAsync owns the recording; before that a failed start kills the launched app
 
     public string SessionId => _session.SessionId;
     public int Pid => _session.Target.Pid;
@@ -63,7 +77,8 @@ public sealed class Recording
     private string TracePath => Path.Combine(_dir, SessionStore.TraceFile);
 
     /// <param name="completed">Runs once, before the final state is announced: whoever hears "saved" may start again.</param>
-    public static async Task<Recording> StartAsync(SessionStartParams p, Func<string, object, Task> emit, HostLog log, Action<SessionInfo> completed, CancellationToken ct)
+    public static async Task<Recording> StartAsync(SessionStartParams p, Func<string, object, Task> emit, HostLog log, Action<SessionInfo> completed, CancellationToken ct,
+        HeavyWorkGate.Slot? slot = null)
     {
         ct.ThrowIfCancellationRequested();
         var settings = (p.Settings ?? RecordingSettings.Default).Normalize();
@@ -77,17 +92,20 @@ public sealed class Recording
         Heap.SnapshotStore.RemoveLeftovers(p.SessionsDir, p.WorkspaceKey, TimeSpan.FromMinutes(15));
         var (warnings, fileCapBytes) = CheckResources(p.SessionsDir, settings);
         const long Mb = 1024 * 1024;
-        SessionStore.EnforceQuota(p.SessionsDir, settings.QuotaMB * Mb - Math.Min(fileCapBytes, Math.Min(256, settings.QuotaMB / 2) * Mb));
+        SessionStore.EnforceQuota(p.SessionsDir, settings.QuotaMB * Mb - Math.Min(fileCapBytes, Math.Min(256, settings.QuotaMB / 2) * Mb),
+            evicted: data => _ = emit("sessions.evicted", data));
 
         var id = SessionStore.NewSessionId();
         var dir = Path.Combine(root, id);
         Directory.CreateDirectory(dir);
         var recording = new Recording(dir, new SessionInfo
         {
-            SessionId = id, CreatedUtc = DateTime.UtcNow.ToString("O"), Mode = p.Mode, Profile = profileId,
+            SessionId = id, CreatedUtc = DateTime.UtcNow.ToString("O"), Mode = p.Mode, Profile = profileId, ProcessorCount = Environment.ProcessorCount,
             Settings = settings, Warnings = warnings, Goals = settings.Goals ?? [],
         }, emit, log);
         recording._completed = completed;
+        recording._slot = slot;
+        recording._fileCapBytes = fileCapBytes;
         recording._lock = SessionStore.Lock(dir);
         try
         {
@@ -105,8 +123,9 @@ public sealed class Recording
             if (e is OperationCanceledException && ct.IsCancellationRequested) throw;
             throw new ProtocolException(error.Code, error.Message);
         }
+        slot?.AllowSnapshotOf(recording.Pid); // before anyone hears "recording"
         await recording.EmitStateAsync("recording", null).ConfigureAwait(false);
-        _ = Task.Run(() => recording.RunAsync(p, fileCapBytes), CancellationToken.None);
+        _ = Task.Run(() => recording.RunAsync(fileCapBytes), CancellationToken.None);
         return recording;
     }
 
@@ -145,13 +164,51 @@ public sealed class Recording
         _pipe = await client.StartEventPipeSessionAsync(configuration, timeout.Token).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Starts the clock and drains the events. Called as soon as events can flow (before a suspended app is resumed):
+    /// until somebody reads, the runtime only has its buffer.
+    /// </summary>
+    private void BeginRecording()
+    {
+        _clock.Start();
+        _session = _session with { RecordingStartedUtc = DateTime.UtcNow.ToString("O") };
+        _ended = _pipe is null ? _process!.WaitForExitAsync(_copyCancel.Token) : CopyAsync(_pipe.EventStream, _fileCapBytes, _copyCancel.Token);
+    }
+
     private async Task AttachAsync(SessionStartParams p, CancellationToken ct)
     {
         if (p.Pid is not > 0) throw new ProtocolException("E_BAD_REQUEST", "`pid` is required.");
-        var (target, process) = await TargetInspector.AttachAsync(p.Pid.Value, ct).ConfigureAwait(false);
+        var (target, process) = await FindTargetAsync(p.Pid.Value, p.WaitForRuntime, ct).ConfigureAwait(false);
         _process = process;
+        if (p.HideArgs) target = target with { CommandLine = target.ExePath };
         _session = _session with { Target = target, Title = target.Name };
         await StartPipeAsync(new DiagnosticsClient(target.Pid), ProfileFor(TargetInspector.Major(target.RuntimeVersion) ?? 10), ct).ConfigureAwait(false);
+        BeginRecording();
+    }
+
+    private static async Task<(TargetInfo, Process)> FindTargetAsync(int pid, bool waitForRuntime, CancellationToken ct)
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try { return await TargetInspector.AttachAsync(pid, ct).ConfigureAwait(false); }
+            // No port yet, or a port that does not answer yet. Only worth another try while the app lives.
+            catch (ProtocolException e) when (waitForRuntime && e.Code is "E_NOT_DOTNET" or "E_TARGET_NOT_FOUND"
+                && waited.Elapsed < RuntimeStartTimeout && IsAlive(pid))
+            {
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool IsAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     private int PrepareLaunch(SessionStartParams p)
@@ -165,7 +222,7 @@ public sealed class Recording
         _session = _session with
         {
             Title = name,
-            Target = new TargetInfo(0, name, string.Join(' ', new[] { p.ExePath }.Concat(p.Args ?? [])), p.ExePath.Replace('\\', '/'),
+            Target = new TargetInfo(0, name, string.Join(' ', new[] { p.ExePath }.Concat((p.HideArgs ? null : p.Args) ?? [])), p.ExePath.Replace('\\', '/'),
                 facts.Arch ?? TargetInspector.HostArch, facts.Tfm, null, facts.Configuration),
         };
         return major ?? 10;
@@ -176,7 +233,7 @@ public sealed class Recording
         var major = PrepareLaunch(p);
         var port = LaunchedTarget.NewPort();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        timeout.CancelAfter(ConnectTimeout);
         // Listen first, then start the app: the runtime connects to us and (with `suspend`) waits for ResumeRuntime.
         var connecting = DiagnosticsClientConnector.FromDiagnosticPort(port + ",listen", timeout.Token);
         var environment = new Dictionary<string, string>
@@ -186,7 +243,8 @@ public sealed class Recording
         _launched = LaunchedTarget.Start(p, environment, Path.Combine(_dir, "app-output.log"));
         _process = _launched.Process;
         var exited = _process.WaitForExitAsync(timeout.Token);
-        if (await Task.WhenAny(connecting, exited).ConfigureAwait(false) == exited && !connecting.IsCompleted)
+        // A cancelled `exited` also completes: only a real exit counts, a timeout is reported below.
+        if (await Task.WhenAny(connecting, exited).ConfigureAwait(false) == exited && exited.IsCompletedSuccessfully && !connecting.IsCompleted)
         {
             timeout.Cancel();
             await exited.ConfigureAwait(false);
@@ -195,14 +253,15 @@ public sealed class Recording
         try { _connector = await connecting.ConfigureAwait(false); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ProtocolException("E_NOT_DOTNET", "The app did not connect to the profiler within 30 s. Is it a .NET app with diagnostics enabled?");
+            throw new ProtocolException("E_NOT_DOTNET", $"The app did not connect to the profiler within {ConnectTimeout.TotalSeconds:0} s. Is it a .NET app with diagnostics enabled?");
         }
         // The library returns null instead of throwing when the wait is cancelled.
         ct.ThrowIfCancellationRequested();
-        if (_connector is null) throw new ProtocolException("E_NOT_DOTNET", "The app did not connect to the profiler within 30 s. Is it a .NET app with diagnostics enabled?");
+        if (_connector is null) throw new ProtocolException("E_NOT_DOTNET", $"The app did not connect to the profiler within {ConnectTimeout.TotalSeconds:0} s. Is it a .NET app with diagnostics enabled?");
         await StartPipeAsync(_connector.Instance, ProfileFor(major), ct).ConfigureAwait(false);
-        if (p.SuspendOnStartup) _connector.Instance.ResumeRuntime();
         _session = _session with { Target = _session.Target with { Pid = _process.Id } };
+        BeginRecording();
+        if (p.SuspendOnStartup) _connector.Instance.ResumeRuntime();
         try
         {
             var info = await DiagnosticsIpc.GetProcessInfoAsync(_process.Id, ct).ConfigureAwait(false);
@@ -229,23 +288,25 @@ public sealed class Recording
         _launched = LaunchedTarget.Start(p, environment, Path.Combine(_dir, "app-output.log"));
         _process = _launched.Process;
         _session = _session with { Target = _session.Target with { Pid = _process.Id } };
+        BeginRecording();
     }
 
     public void RequestStop() => _stop.TrySetResult();
 
-    private async Task RunAsync(SessionStartParams p, long fileCapBytes)
+    private async Task RunAsync(long fileCapBytes)
     {
-        _clock.Start();
+        _running = true;
         string? limit = null;
         ErrorInfo? reason = null;
         var aborted = false;
         try
         {
-            using var copyCancel = new CancellationTokenSource();
-            var ended = _pipe is null ? _process!.WaitForExitAsync(copyCancel.Token) : CopyAsync(_pipe.EventStream, fileCapBytes, copyCancel.Token);
+            var copyCancel = _copyCancel;
+            var ended = _ended!;
             var s = _session.Settings;
             var requested = s.DurationSeconds == 0 ? s.MaxDurationSeconds : Math.Min(s.DurationSeconds, s.MaxDurationSeconds);
-            var duration = Task.Delay(TimeSpan.FromSeconds(requested), copyCancel.Token);
+            var left = TimeSpan.FromSeconds(requested) - _clock.Elapsed;
+            var duration = Task.Delay(left > TimeSpan.Zero ? left : TimeSpan.Zero, copyCancel.Token);
             Task first;
             while (true)
             {
@@ -313,6 +374,8 @@ public sealed class Recording
     private async Task CopyAsync(Stream source, long capBytes, CancellationToken ct)
     {
         await using var file = OpenTrace(TracePath);
+        // Leave the caller (session.start): reads of a busy app complete synchronously and would keep it here.
+        await Task.Yield();
         var buffer = new byte[1 << 16];
         // Ask for the stop early enough to leave room for the rundown; give up only far beyond the cap.
         var soft = capBytes - capBytes / 10;
@@ -385,9 +448,16 @@ public sealed class Recording
 
     private async Task AbortAsync(ErrorInfo error)
     {
+        _copyCancel.Cancel();
         _pipe?.Dispose();
-        // An app we started and never let run must not stay behind, suspended.
-        if (_launched is not null && _clock.ElapsedMilliseconds == 0) _launched.Kill();
+        // An app we started and whose recording never began must not stay behind, maybe suspended.
+        if (_launched is not null && !_running) _launched.Kill();
+        // The trace file must be closed before its size is read.
+        if (_ended is not null)
+        {
+            try { await _ended.WaitAsync(StopTimeout).ConfigureAwait(false); }
+            catch (Exception e) { _log.Warn("cleanup: " + e.Message); } // whatever it is: the session must still complete
+        }
         var trace = new FileInfo(TracePath);
         _session = _session with { State = "failed", Reason = error, Partial = true, FileBytes = trace.Exists ? trace.Length : 0 };
         await CompleteAsync().ConfigureAwait(false);
@@ -402,14 +472,37 @@ public sealed class Recording
         }
         catch (Exception e) { _log.Warn("cleanup: " + e.Message); }
         _launched?.CloseLog();
-        try { SessionStore.Write(_dir, _session); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log.Error("could not write session.json: " + e.Message); }
+        SaveSession();
+        // A snapshot of the app may still be running: keep the session and the gate until it is done, so that no
+        // analysis starts next to it and "saved" lists its id. The recording itself is already on disk.
+        if (_slot?.CloseToSnapshotsAsync() is { IsCompleted: false } snapshot)
+        {
+            await snapshot.ConfigureAwait(false);
+            SaveSession();
+        }
         _lock?.Dispose();
         _lock = null;
         _completed?.Invoke(_session);
         try { await EmitStateAsync(_session.State, _session.Reason).ConfigureAwait(false); }
         catch (IOException e) { _log.Warn(e.Message); }
         _done.TrySetResult(_session);
+    }
+
+    /// <summary>`SnapshotIds` belong to the snapshot service: what is on disk wins over our copy.</summary>
+    private void SaveSession()
+    {
+        try
+        {
+            _session = SessionStore.Update(_dir, disk => _session with { SnapshotIds = disk.SnapshotIds })
+                ?? Written(_session); // nothing readable on disk yet (the start failed)
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log.Error("could not write session.json: " + e.Message); }
+
+        SessionInfo Written(SessionInfo session)
+        {
+            SessionStore.Write(_dir, session);
+            return session;
+        }
     }
 
     private Task EmitStateAsync(string state, ErrorInfo? reason) => _emit("session.state",

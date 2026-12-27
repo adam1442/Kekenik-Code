@@ -10,6 +10,8 @@
     "cwd": null,
     "env": null,
     "suspendOnStartup": true,
+    "waitForRuntime": true,
+    "hideArgs": true,
     "method": null,
     "settings": {
       "durationSeconds": 30,

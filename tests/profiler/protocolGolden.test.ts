@@ -54,6 +54,9 @@ describe('protocol golden files', () => {
     const session = load('session.stop.response.json').result.session;
     sameKeys(session, PROTOCOL_KEYS.session);
     sameKeys(session.target, PROTOCOL_KEYS.targetInfo);
+    const evicted = load('sessions.evicted.event.json');
+    sameKeys(evicted.data.sessions[0], PROTOCOL_KEYS.evictedSession);
+    expect(parseHostLine(JSON.stringify(evicted))).toMatchObject({ kind: 'event', event: 'sessions.evicted' });
     for (const [name, keys] of [['session.state', PROTOCOL_KEYS.sessionState], ['session.progress', PROTOCOL_KEYS.sessionProgress], ['live.sample', PROTOCOL_KEYS.liveSample], ['live.ended', PROTOCOL_KEYS.liveEnded]] as const) {
       const line = load(`${name}.event.json`);
       sameKeys(line.data, keys);

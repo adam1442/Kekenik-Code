@@ -29,17 +29,19 @@ public sealed class DumpHeapSource : IHeapSource
 
     public async Task<IHeapCapture> CaptureAsync(int pid, string workDir, CancellationToken ct)
     {
-        var path = Path.Combine(Path.GetFullPath(workDir), "capture.dmp.tmp");
+        var dir = Path.GetFullPath(workDir);
+        var path = Path.Combine(dir, DumpFiles.Dump);
+        var claim = DumpFiles.Claim(dir); // before the dump exists: from then on it is known to be ours
         try
         {
             var clock = Stopwatch.StartNew();
             await new DiagnosticsClient(pid).WriteDumpAsync(DumpType.WithHeap, path.Replace("%", "%%"), logDumpGeneration: false, ct).ConfigureAwait(false); // createdump expands %
             var pause = clock.Elapsed.TotalMilliseconds;
-            return ClrMdCapture.Open(DataTarget.LoadDump(path, ClrMdCapture.Options()), pause, consistentStacks: true, path);
+            return ClrMdCapture.Open(DataTarget.LoadDump(path, ClrMdCapture.Options()), pause, consistentStacks: true, path, claim);
         }
         catch
         {
-            ClrMdCapture.TryDelete(path); // a dump holds the whole memory of the app: never leave it behind
+            DumpFiles.Release(dir, claim); // a dump holds the whole memory of the app: never leave it behind
             throw;
         }
     }
@@ -51,6 +53,7 @@ internal sealed class ClrMdCapture : IHeapCapture
     private readonly ClrRuntime _runtime;
     private readonly ClrHeap _heap;
     private readonly string? _dumpPath;
+    private FileStream? _claim;
     private readonly List<HeapTypeDef> _types = [];
     private readonly List<ClrType> _clrTypes = [];
     private readonly Dictionary<ulong, int> _typeIds = [];
@@ -83,9 +86,9 @@ internal sealed class ClrMdCapture : IHeapCapture
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* removed with the folder */ }
     }
 
-    public static ClrMdCapture Open(DataTarget target, double pauseMs, bool consistentStacks, string? dumpPath)
+    public static ClrMdCapture Open(DataTarget target, double pauseMs, bool consistentStacks, string? dumpPath, FileStream? claim = null)
     {
-        try { return new ClrMdCapture(target, pauseMs, consistentStacks, dumpPath); }
+        try { return new ClrMdCapture(target, pauseMs, consistentStacks, dumpPath) { _claim = claim }; }
         catch
         {
             target.Dispose();
@@ -394,6 +397,8 @@ internal sealed class ClrMdCapture : IHeapCapture
     {
         _runtime.Dispose();
         _target.Dispose();
-        if (_dumpPath is not null) TryDelete(_dumpPath);
+        if (_claim is { } claim) DumpFiles.Release(Path.GetDirectoryName(_dumpPath)!, claim);
+        else if (_dumpPath is not null) TryDelete(_dumpPath);
+        _claim = null;
     }
 }

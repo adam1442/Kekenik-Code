@@ -372,6 +372,38 @@ public sealed class KHeapReader : IDisposable
         return new ValueRecord(length, payload);
     }
 
+    /// <summary>For a pass over many values: length and content hash only, read in blocks.</summary>
+    public ValueCursor ValueHeads() => new(this);
+
+    /// <summary>Records lie in object order, so a pass over the objects reads the section once. Any order is correct.</summary>
+    public sealed class ValueCursor(KHeapReader reader)
+    {
+        private const int Head = ValueRecord.HeaderBytes + 8;
+        private readonly byte[] _block = new byte[1 << 16];
+        private long _from;
+        private int _count;
+
+        /// <summary>Same answers as <see cref="Value"/>'s <c>Length</c> and <c>Hash</c>.</summary>
+        public bool TryRead(uint offset, out uint length, out ulong hash)
+        {
+            (length, hash) = (0, 0);
+            if (offset == KHeapFormat.NoValue || !reader._sections.TryGetValue(KSection.Values, out var s) || offset + (long)ValueRecord.HeaderBytes > s.Length) return false;
+            var need = (int)Math.Min(Head, s.Length - offset);
+            if (offset < _from || offset + need > _from + _count)
+            {
+                _from = offset;
+                _count = (int)Math.Min(_block.Length, s.Length - offset);
+                reader.ReadAt(s.Offset + offset, _block.AsSpan(0, _count));
+            }
+            var head = _block.AsSpan((int)(offset - _from), need);
+            length = BinaryPrimitives.ReadUInt32LittleEndian(head);
+            var bytes = BinaryPrimitives.ReadUInt16LittleEndian(head[4..]);
+            if (offset + (long)ValueRecord.HeaderBytes + bytes > s.Length) throw Corrupt("value record");
+            if (bytes >= 8) hash = BinaryPrimitives.ReadUInt64LittleEndian(head[ValueRecord.HeaderBytes..]);
+            return true;
+        }
+    }
+
     public void Dispose() => _file.Dispose();
 }
 

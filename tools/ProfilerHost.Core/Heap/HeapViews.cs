@@ -118,6 +118,7 @@ public sealed partial class HeapView : IDisposable
         var bytes = new long[KGen.Count];
         long strings = 0, stringBytes = 0;
         var offsets = ValueOffsets;
+        var values = _reader.ValueHeads();
         // hash + length → (copies, bytes of one copy, first object)
         var copies = new Dictionary<(ulong, uint), (long Count, uint Size, int First)>();
         for (var i = 0; i < _typeIds.Length; i++)
@@ -128,8 +129,8 @@ public sealed partial class HeapView : IDisposable
             if (!Is((int)_typeIds[i], KTypeFlags.String)) continue;
             strings++;
             stringBytes += _sizes[i];
-            if (offsets.Length == 0 || _reader.Value(offsets[i]) is not { } v) continue;
-            var key = (v.Hash, v.Length);
+            if (offsets.Length == 0 || !values.TryRead(offsets[i], out var length, out var hash)) continue;
+            var key = (hash, length);
             copies[key] = copies.TryGetValue(key, out var c) ? (c.Count + 1, c.Size, c.First) : (1, _sizes[i], i);
         }
         var duplicates = copies.Where(c => c.Value.Count > 1)

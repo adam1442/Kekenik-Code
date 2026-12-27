@@ -7,7 +7,7 @@ namespace ProfilerHost.Core.Capture;
 
 /// <summary>
 /// An app started by the profiler. Its output must never reach our stdout (that is the protocol), so it is captured into
-/// `app-output.log` (first 1 MB, while the recording runs). The app belongs to the user: it is not killed when a recording ends.
+/// `app-output.log` (first 1 MB, while the recording runs). Its input is at end-of-file. The app belongs to the user: it is not killed when a recording ends.
 /// </summary>
 public sealed class LaunchedTarget
 {
@@ -46,6 +46,29 @@ public sealed class LaunchedTarget
             : exe;
     }
 
+    /// <summary>
+    /// What the IDE (SPAWN_ENV, DOTNET_DEFAULTS in process.rs) and the profiler add for their own processes. The app
+    /// must behave as when started without them, or e.g. a net8 app would run on the newest installed runtime.
+    /// </summary>
+    private static readonly string[] Injected =
+    [
+        "DOTNET_DiagnosticPorts", "DOTNET_EnableEventPipe", "DOTNET_GCConserveMemory", "DOTNET_ROLL_FORWARD",
+        "DOTNET_DISABLE_GUI_ERRORS", "DOTNET_NOLOGO", "DOTNET_CLI_TELEMETRY_OPTOUT", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+        "MSBUILDDISABLENODEREUSE", "DOTNET_CLI_UI_LANGUAGE",
+    ];
+
+    /// <summary>Inherited environment minus ours, then the user's variables, then what this recording needs.</summary>
+    public static void ApplyEnvironment(IDictionary<string, string?> environment, IReadOnlyDictionary<string, string>? user,
+        IReadOnlyDictionary<string, string> extra)
+    {
+        foreach (var k in Injected) environment.Remove(k);
+        foreach (var (k, v) in user ?? new Dictionary<string, string>()) environment[k] = v;
+        // These two would take the diagnostics connection away from the recording.
+        environment.Remove("DOTNET_DiagnosticPorts");
+        environment.Remove("DOTNET_EnableEventPipe");
+        foreach (var (k, v) in extra) environment[k] = v;
+    }
+
     /// <summary>Runs the built dll or apphost directly (never `dotnet run`), so the process we profile is the app.</summary>
     public static LaunchedTarget Start(SessionStartParams p, IReadOnlyDictionary<string, string> extraEnvironment, string logPath)
     {
@@ -63,10 +86,7 @@ public sealed class LaunchedTarget
         };
         if (isDll) info.ArgumentList.Add(Path.GetFullPath(exe));
         foreach (var a in p.Args ?? []) info.ArgumentList.Add(a);
-        foreach (var (k, v) in p.Env ?? []) info.Environment[k] = v;
-        // Ours must not leak from the IDE's environment or be overridden by the user's.
-        foreach (var k in new[] { "DOTNET_DiagnosticPorts", "DOTNET_EnableEventPipe", "DOTNET_GCConserveMemory" }) info.Environment.Remove(k);
-        foreach (var (k, v) in extraEnvironment) info.Environment[k] = v;
+        ApplyEnvironment(info.Environment, p.Env, extraEnvironment);
 
         var process = new Process { StartInfo = info };
         try { process.Start(); }
@@ -74,6 +94,9 @@ public sealed class LaunchedTarget
         var target = new LaunchedTarget(process, logPath);
         process.OutputDataReceived += (_, e) => target.Add(e.Data);
         process.ErrorDataReceived += (_, e) => target.Add(e.Data);
+        // Nobody can type into it: end the input, so that ReadLine returns null instead of waiting forever.
+        try { process.StandardInput.Close(); }
+        catch (IOException) { /* the app is already gone */ }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return target;

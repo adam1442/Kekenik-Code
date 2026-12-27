@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "event": "sessions.evicted",
+  "data": {
+    "sessions": [
+      {
+        "id": "20251201-090000-d4e5f6",
+        "kind": "session",
+        "title": "Shop",
+        "workspaceKey": "shop-1a2b",
+        "createdUtc": "2025-12-01T09:00:00.0000000Z",
+        "bytes": 2621440
+      }
+    ]
+  }
+}

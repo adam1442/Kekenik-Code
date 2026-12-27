@@ -36,6 +36,11 @@ public sealed record ProviderSpec(string Name, EventLevel Level, long Keywords, 
         $"{Name}:0x{Keywords:X}:{(int)Level}" + (Arguments is null ? "" : ":" + string.Join(';', Arguments.Select(p => $"{p.Key}={p.Value}")));
 }
 
+/// <summary>
+/// `NetworkEvents` and `GcSurvival` are accepted (old settings and sessions carry them) but enable nothing: no view
+/// reads those events yet, so recording them only adds overhead, file size and lost events. The same holds for the
+/// `WaitHandle` keyword of .NET 9+.
+/// </summary>
 public sealed record CaptureOptions(int RuntimeMajor = 10, int CounterIntervalSeconds = 1, bool NetworkEvents = false, bool GcSurvival = false);
 
 public sealed record CaptureProfile(string Id, IReadOnlyList<ProviderSpec> Providers, bool Rundown);
@@ -48,8 +53,6 @@ public static class CaptureProfiles
     public const string Counters = "System.Runtime";
 
     public static readonly string[] Ids = ["quick", "cpu", "memory", "startup", "full"];
-
-    private static readonly string[] Network = ["System.Net.Http", "System.Net.NameResolution", "System.Net.Security", "System.Net.Sockets"];
 
     public static ProviderSpec CounterProvider(int intervalSeconds) =>
         new(Counters, EventLevel.Informational, -1, new Dictionary<string, string> { ["EventCounterIntervalSec"] = Math.Clamp(intervalSeconds, 1, 60).ToString() });
@@ -64,20 +67,34 @@ public static class CaptureProfiles
         return (cpu, memory) switch { (true, true) => "full", (true, false) => "cpu", (false, true) => "memory", _ => "quick" };
     }
 
+    /// <summary>
+    /// Were the thread-pool events (`Threading` keyword) recorded? Read from the providers of the session; a session
+    /// without that list is judged by its profile.
+    /// </summary>
+    public static bool RecordsThreadPool(string profile, IReadOnlyList<string> providers)
+    {
+        foreach (var provider in providers)
+        {
+            var parts = provider.Split(':');
+            if (parts.Length > 1 && parts[0] == Runtime && parts[1].StartsWith("0x", StringComparison.Ordinal)
+                && long.TryParse(parts[1].AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var keywords))
+                return (keywords & RuntimeKeywords.Threading) != 0;
+        }
+        return profile is "cpu" or "full";
+    }
+
     public static CaptureProfile Get(string id, CaptureOptions options)
     {
         var sampling = new ProviderSpec(SampleProfiler, EventLevel.Informational, 0x0000F00000000000);
         // .NET 10+ has randomized allocation sampling (Informational); older runtimes only have AllocationTick (GC keyword, Verbose).
         var newAllocations = options.RuntimeMajor >= 10;
-        var waitHandle = options.RuntimeMajor >= 9 ? RuntimeKeywords.WaitHandle : 0;
         const long Basic = RuntimeKeywords.GC | RuntimeKeywords.Exception | RuntimeKeywords.Stack
             // Cheap, and without it the Lock waits page stays empty while freezes report a lock.
             | RuntimeKeywords.Contention;
         const long Symbols = RuntimeKeywords.Loader | RuntimeKeywords.Jit | RuntimeKeywords.NGen | RuntimeKeywords.JittedMethodILToNativeMap;
         const long Waits = RuntimeKeywords.Contention | RuntimeKeywords.Threading;
-        var survival = options.GcSurvival ? RuntimeKeywords.GCHeapSurvivalAndMovement : 0;
         var memoryLevel = newAllocations ? EventLevel.Informational : EventLevel.Verbose;
-        var memoryKeywords = Basic | RuntimeKeywords.GCHandle | RuntimeKeywords.Type | survival
+        var memoryKeywords = Basic | RuntimeKeywords.GCHandle | RuntimeKeywords.Type
             | (newAllocations ? RuntimeKeywords.AllocationSampling : 0);
         const long Startup = Basic | Symbols | RuntimeKeywords.AssemblyLoader | RuntimeKeywords.Compilation
             | RuntimeKeywords.CompilationDiagnostic;
@@ -89,7 +106,7 @@ public static class CaptureProfiles
             "memory" => (new ProviderSpec(Runtime, memoryLevel, memoryKeywords), false),
             // Verbose: MethodJittingStarted and the loader details are Verbose events.
             "startup" => (new ProviderSpec(Runtime, EventLevel.Verbose, Startup), true),
-            "full" => (new ProviderSpec(Runtime, EventLevel.Verbose, Startup | Waits | memoryKeywords | waitHandle), true),
+            "full" => (new ProviderSpec(Runtime, EventLevel.Verbose, Startup | Waits | memoryKeywords), true),
             _ => throw new ProtocolException("E_BAD_REQUEST", $"Unknown capture profile '{id}'."),
         };
 
@@ -97,7 +114,6 @@ public static class CaptureProfiles
         if (sample) providers.Add(sampling);
         providers.Add(runtime);
         providers.Add(CounterProvider(options.CounterIntervalSeconds));
-        if (options.NetworkEvents) providers.AddRange(Network.Select(n => new ProviderSpec(n, EventLevel.Informational, -1)));
         // Rundown (method names for stacks) is needed by every profile: allocation and exception stacks use it too.
         return new CaptureProfile(id, providers, Rundown: true);
     }

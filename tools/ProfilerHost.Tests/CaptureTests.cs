@@ -22,6 +22,7 @@ public class CaptureTests(ITestOutputHelper output)
         var s = await bench.Engine.StopAsync(recording.SessionId, default);
 
         Assert.Equal("saved", s.State);
+        Assert.Equal(Environment.ProcessorCount, s.ProcessorCount);
         Assert.Equal(["starting", "recording", "stopping", "saved"], bench.States);
         Assert.Null(s.LimitHit);
         Assert.False(s.Partial);
@@ -40,6 +41,27 @@ public class CaptureTests(ITestOutputHelper output)
         Assert.Contains(bench.Events, e => e.Name == "session.progress");
         Assert.False(app.Process.HasExited); // stopping a recording never touches the app
         Assert.Equal(s.SessionId, SessionStore.Open(bench.Dir, "ws", s.SessionId).SessionId);
+    }
+
+    [SkippableFact]
+    public async Task A_recording_that_makes_room_says_what_it_deleted_and_spares_the_pinned_one()
+    {
+        await using var bench = new Bench(); // the engine of the IDE and of `collect` on the command line
+        foreach (var id in new[] { "old", "baseline" })
+        {
+            var dir = SessionStore.SessionDir(bench.Dir, "ws", id);
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, SessionStore.TraceFile), new byte[3 * 1024 * 1024]);
+            SessionStore.Write(dir, new SessionInfo { SessionId = id, CreatedUtc = "2026-01-01T00:00:00Z", State = "saved" });
+        }
+        File.Create(Path.Combine(SessionStore.SessionDir(bench.Dir, "ws", "baseline"), ".pinned")).Dispose();
+
+        var s = await bench.RunAsync(bench.Launch(Fixtures.Dll("Startup", "net10.0"), Bench.Settings("startup") with { QuotaMB = 2 }));
+
+        var report = bench.Events.Where(e => e.Name == "sessions.evicted").Select(e => (SessionsEvictedData)e.Data).SelectMany(d => d.Sessions);
+        Assert.Equal("old", Assert.Single(report).Id);
+        Assert.True(Directory.Exists(SessionStore.SessionDir(bench.Dir, "ws", "baseline")));
+        Assert.True(Directory.Exists(SessionStore.SessionDir(bench.Dir, "ws", s.SessionId)));
     }
 
     [SkippableFact]
@@ -97,6 +119,37 @@ public class CaptureTests(ITestOutputHelper output)
         Assert.Equal("E_LIMIT_REACHED", s.Reason!.Code);
         Assert.InRange(s.DurationMs, 1900, 6000);
         Assert.False(app.Process.HasExited);
+    }
+
+    [Fact]
+    public async Task Hidden_arguments_and_the_environment_are_not_written_to_the_session()
+    {
+        await using var bench = new Bench();
+        var p = bench.Launch(Fixtures.Dll("SleepWait"), null, null, "--ms", "1", "--hold", "1", "--token", "s3cret-arg")
+            with { HideArgs = true, Env = new() { ["KK_TOKEN"] = "s3cret-env" } };
+        var s = await bench.RunAsync(p);
+        Assert.Equal(p.ExePath!.Replace('\\', '/'), s.Target.CommandLine!.Replace('\\', '/'));
+        var json = File.ReadAllText(Path.Combine(bench.Dir, "ws", s.SessionId, "session.json"));
+        Assert.DoesNotContain("s3cret", json);
+
+        await using var app = await RunningFixture.StartAsync("SleepWait", "net10.0", "--ms", "1", "--hold", "60");
+        var recording = await bench.Engine.StartAsync(bench.Attach(app.Process.Id) with { HideArgs = true }, default);
+        var attached = await bench.Engine.StopAsync(recording.SessionId, default);
+        Assert.DoesNotContain("--hold", attached.Target.CommandLine ?? "");
+    }
+
+    [Fact]
+    public async Task Shutting_the_host_down_leaves_the_launched_app_running()
+    {
+        await using var bench = new Bench();
+        var recording = await bench.Engine.StartAsync(bench.Launch(Fixtures.Dll("GcPressure"), null, null, "--hold", "30"), CancellationToken.None);
+        using var app = Process.GetProcessById(recording.Pid);
+        try
+        {
+            await bench.Engine.DisposeAsync(); // what `shutdown` runs
+            Assert.False(app.WaitForExit(1000), "the app was closed with the host");
+        }
+        finally { app.Kill(entireProcessTree: true); }
     }
 
     [Fact]

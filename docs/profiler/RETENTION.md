@@ -61,8 +61,9 @@ force definition on 300 random graphs and on a 2 000 000-node chain).
   rows together**.
 * In `heap.dominators`, a type group sums siblings; siblings never overlap, so that sum is exact.
 * `percent` is of the reachable bytes of the snapshot.
-* Budget: if `objects × 70 + edges × 8` bytes exceeds 400 MB the tree is not built; views say `partial` with the reason
-  and show own sizes. Paths still work.
+* Budget: if `objects × 70 + edges × 8` bytes exceeds half of the free memory (never below 150 MB nor above 1 GB;
+  400 MB when unknown) the tree is not built; views say `partial` with the reason and show own sizes. Paths still work.
+  A tree already cached on disk is loaded regardless. Loaded snapshots are released after 2 minutes without a query.
 
 ## Leak candidates (trend)
 A type is a candidate when it grows in **every** step and, in total, by ≥ 10 objects **and** ≥ 4 KB, or by ≥ 1 MB.

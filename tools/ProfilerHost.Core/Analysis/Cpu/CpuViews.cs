@@ -10,7 +10,6 @@ public sealed class CpuViews(CpuData data, SymbolResolver symbols)
     public const int MaxFlameRows = 5000;
     private const int DefaultFlameRows = 2000;
     private const int MaxFlameBytes = 850_000;
-    private const int MaxSeriesPoints = 2000;
 
     private readonly record struct Filter(long FromUs, long ToUs, string Threads, bool Running, bool IncludeIdle);
 
@@ -97,12 +96,11 @@ public sealed class CpuViews(CpuData data, SymbolResolver symbols)
             case "cpu.flame": rows = Flame(q, tree); total = rows.Count; offset = 0; break;
             case "cpu.threads": rows = Threads(q, ct); total = rows.Count; offset = 0; break;
             case "cpu.lines": rows = Lines(q, ct); total = rows.Count; offset = 0; break;
-            case "timeline.series": series = Timeline(q, ct); rows = []; total = 0; break;
             default: throw new ProtocolException("E_NOT_IMPLEMENTED", $"View `{q.View}` is not implemented.");
         }
         var meta = data.Meta;
         var summary = new CpuSummary(q.Samples ?? "all", Ms(tree.Total.Us), tree.Total.Count, sum.Running, sum.Waiting, sum.Native,
-            sum.IdleHidden, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped);
+            sum.IdleHidden, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped, meta.CappedAtMs);
         return new(q.View, total, offset, rows, series, Wall, meta.LostEvents, meta.LostEvents > 0 || meta.Capped, summary);
     }
 
@@ -366,56 +364,5 @@ public sealed class CpuViews(CpuData data, SymbolResolver symbols)
         var total = lines.Values.Sum(s => s.Us);
         return lines.OrderByDescending(l => l.Value.Us).Take(500)
             .Select(object (l) => new LineRow(l.Key.Item1, l.Key.Item2, l.Value.Count, Ms(l.Value.Us), Percent(l.Value.Us, total))).ToList();
-    }
-
-    /// <summary>
-    /// Running samples per second for the UI thread, pool threads and the rest. Counted in small buckets, then reduced
-    /// to at most 2 000 points keeping each group's minimum and maximum.
-    /// </summary>
-    private List<Series> Timeline(QueryParams q, CancellationToken ct)
-    {
-        var f = FilterOf(q);
-        var from = f.FromUs / 1000.0;
-        var to = Math.Min(q.Range?.ToMs ?? data.Meta.DurationMs, data.Meta.DurationMs);
-        var width = Math.Max(100.0, (to - from) / 20_000);
-        var count = Math.Max(1, (int)Math.Ceiling((to - from) / width));
-        double[][] buckets = [new double[count], new double[count], new double[count]];
-        ForEach(q with { Samples = "running" }, (in SampleRecord s) =>
-        {
-            var t = data.Meta.Threads[s.Thread];
-            var i = Math.Clamp((int)((s.TimeUs / 1000.0 - from) / width), 0, count - 1);
-            buckets[t.IsUi ? 0 : t.IsThreadPool ? 1 : 2][i] += 1000.0 / width;
-        }, null, ct);
-        string[] ids = ["cpu.ui", "cpu.pool", "cpu.other"], names = ["UI thread", "Thread pool", "Other threads"];
-        return buckets.Select((values, k) =>
-        {
-            var (index, v) = Downsample.MinMax(values, MaxSeriesPoints);
-            return new Series(ids[k], "count/s", $"{names[k]}: running samples per second", true,
-                index.Select(i => Math.Round(from + i * width, 3)).ToArray(), v.Select(double? (x) => Math.Round(x, 2)).ToArray());
-        }).ToList();
-    }
-}
-
-public static class Downsample
-{
-    /// <summary>At most `max` points; every group contributes its minimum and maximum in time order.</summary>
-    public static (int[] Index, double[] Values) MinMax(IReadOnlyList<double> values, int max)
-    {
-        if (values.Count <= max) return (Enumerable.Range(0, values.Count).ToArray(), values.ToArray());
-        var groups = max / 2;
-        var index = new List<int>(max);
-        for (var g = 0; g < groups; g++)
-        {
-            int start = (int)((long)g * values.Count / groups), end = (int)((long)(g + 1) * values.Count / groups);
-            int low = start, high = start;
-            for (var i = start + 1; i < end; i++)
-            {
-                if (values[i] < values[low]) low = i;
-                if (values[i] > values[high]) high = i;
-            }
-            index.Add(Math.Min(low, high));
-            if (low != high) index.Add(Math.Max(low, high));
-        }
-        return ([.. index], index.Select(i => values[i]).ToArray());
     }
 }

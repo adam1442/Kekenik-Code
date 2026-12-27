@@ -1,12 +1,14 @@
 using System.Text.Json;
 using ProfilerHost.Core.Analysis.Cpu;
 using ProfilerHost.Core.Analysis.Symbols;
+using ProfilerHost.Core.Capture;
 using ProfilerHost.Core.Protocol;
+using ProfilerHost.Core.Store;
 
 namespace ProfilerHost.Core.Analysis.Events;
 
 /// <summary>Answers the non-CPU views of `query`. Not thread safe: the service serialises calls.</summary>
-public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver symbols, string? sessionDir = null, int? processorCount = null)
+public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver symbols, string? sessionDir = null, int? processorCount = null, SessionInfo? session = null)
 {
     private const int MaxPoints = 2000, MaxStack = 20, MaxMarkersPerKind = 500;
     private CpuData Data => cpu.Data;
@@ -59,7 +61,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                 var all = events.Allocations.Where(a => a.TimeMs >= from && a.TimeMs <= to && Wanted(q, a.ThreadId)).ToList();
                 var bytes = all.Sum(a => a.Bytes);
                 info = new AllocInfo(H.AllocationSource, true, (long)bytes, all.Count,
-                    to > from ? Math.Round(bytes / ((to - from) / 1000)) : null, H.Capped);
+                    to > from ? Math.Round(bytes / ((to - from) / 1000)) : null, H.AllocationsCutMs is not null, H.AllocationsCutMs);
                 if (q.View == "alloc.types")
                 {
                     var types = all.GroupBy(a => a.Type).Select(g => (g.Key, Bytes: g.Sum(a => a.Bytes), Items: g.ToList()))
@@ -92,9 +94,10 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
             {
                 var all = events.Exceptions.Where(e => e.TimeMs >= from && e.TimeMs <= to && Wanted(q, e.ThreadId) && Matches(q, events.Text(e.Type))).ToList();
                 var groups = all.GroupBy(e => (e.Type, Site: Site(q, e.Node))).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Type).ToList();
-                info = new ExceptionInfo(q.Range is null && q.Threads is null && q.Filter is null ? H.ExceptionTotal : all.Count, all.Count, groups.Count, true, H.Capped);
+                info = new ExceptionInfo(q.Range is null && q.Threads is null && q.Filter is null ? H.ExceptionTotal : all.Count, all.Count, groups.Count, true, H.ExceptionsCutMs is not null, H.ExceptionsCutMs);
                 if (q.View == "exceptions.group")
-                    rows = Page(groups, (g, i) =>
+                    // "My code only" is applied before paging: a client cannot filter pages it has not read.
+                    rows = Page(q.MyCodeOnly ? groups.Where(g => IsUser(g.Key.Site, q)).ToList() : groups, (g, i) =>
                     {
                         var first = g.First();
                         var method = Method(q, g.Key.Site);
@@ -118,7 +121,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                 var all = events.Contentions.Where(c => c.StartMs + c.DurationMs >= from && c.StartMs <= to && Wanted(q, c.ThreadId)).ToList();
                 var sites = all.GroupBy(c => Site(q, c.Node)).OrderByDescending(g => g.Sum(c => c.DurationMs)).ToList();
                 info = new LockInfo(all.Count, R(all.Sum(c => c.DurationMs)), all.GroupBy(c => c.ThreadId)
-                    .Select(g => new LockThread(g.Key, g.Count(), R(g.Sum(c => c.DurationMs)))).OrderByDescending(t => t.WaitMs).Take(100).ToList(), H.Capped);
+                    .Select(g => new LockThread(g.Key, g.Count(), R(g.Sum(c => c.DurationMs)))).OrderByDescending(t => t.WaitMs).Take(100).ToList(), H.ContentionsCutMs is not null, H.ContentionsCutMs);
                 var measured = sites.Select(g =>
                 {
                     var first = g.First();
@@ -128,7 +131,9 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                     return new LockRow(0, g.Count(), R(g.Sum(c => c.DurationMs)), R(g.Max(c => c.DurationMs)), method, file, line, owner,
                         g.Select(c => c.ThreadId).Distinct().Count());
                 });
-                var lockRows = measured.Concat(SampledLockWaits(q, from, to, ct)).ToList();
+                var lockRows = measured.Concat(SampledLockWaits(q, from, to, ct))
+                    .Where(r => Matches(q, $"{r.Method?.Namespace}.{r.Method?.TypeName}.{r.Method?.Name} {r.File}"))
+                    .OrderByDescending(r => r.TotalWaitMs).ToList();
                 rows = Page(lockRows, (r, i) => r with { Id = i + 1 });
                 break;
             }
@@ -204,9 +209,17 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
         }
 
         var meta = Data.Meta;
-        var summary = new CpuSummary(q.Samples ?? "all", 0, 0, 0, 0, 0, 0, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped);
+        var summary = new CpuSummary(q.Samples ?? "all", 0, 0, 0, 0, 0, 0, meta.TruncatedStacks, meta.MedianIntervalMs, meta.DurationMs, meta.Gaps, meta.Capped, meta.CappedAtMs);
         return new(q.View, total ?? rows.Count, total is null ? 0 : offset, rows, series, "wall", meta.LostEvents,
             meta.LostEvents > 0 || meta.Capped || H.Capped, summary) { Info = info };
+    }
+
+    /// <summary>Totals over every large allocation of the recording: `alloc.large` is paged in time order, so a page is not a sum.</summary>
+    public LargeAllocTotals LargeAllocations(QueryParams q)
+    {
+        var all = events.Allocations.Where(a => a.Large != 0 && a.TimeMs >= 0 && a.TimeMs <= Data.Meta.DurationMs).ToList();
+        var top = all.GroupBy(a => Site(q, a.Node)).MaxBy(g => g.Sum(a => (long)a.ObjectSize))?.Key;
+        return new(all.Count, all.Sum(a => (long)a.ObjectSize), Method(q, top), H.AllocationsCutMs);
     }
 
     // ---- stacks and methods
@@ -440,22 +453,46 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
 
     public Starvation FindStarvation()
     {
-        var cores = processorCount ?? Environment.ProcessorCount;
+        // The machine that recorded; only sessions of older versions fall back to the one that analyses.
+        var cores = processorCount ?? session?.ProcessorCount ?? Environment.ProcessorCount;
         // HillClimbing reasons: 6 = Starvation, 8 = CooperativeBlocking (a pool thread blocked on a Task).
         var starved = H.PoolAdjustments.Where(a => a.Reason == 6).ToList();
         var blocking = H.PoolAdjustments.Where(a => a.Reason == 8 && a.Threads >= Math.Max(cores * 2, cores + 3)).ToList();
         var queue = H.Counters.FirstOrDefault(c => c.Name == "threadpool-queue-length")?.Points;
         var suspected = starved.Count > 0 || blocking.Count > 0;
+        // No events because none happened and no events because none were asked for are different answers.
+        var measured = H.PoolAdjustments.Count > 0 || session is null || CaptureProfiles.RecordsThreadPool(session.Profile, session.Providers);
         double? first = suspected ? starved.Concat(blocking).Min(a => a.TMs) : null;
         return new(suspected, starved.Count, blocking.Count,
             H.PoolAdjustments.Count > 0 ? H.PoolAdjustments.Max(a => a.Threads) : null,
             queue is { Count: > 0 } ? (int)queue.Max(p => p.Value) : null, first,
             starved.Count > 0 ? "The runtime added threads because queued work was not starting."
             : blocking.Count > 0 ? "Pool threads blocked on tasks and the pool had to grow far beyond the number of processors."
-            : "No sign of starvation in this recording.");
+            : measured ? "No sign of starvation in this recording."
+            : "Thread-pool events were not recorded, so starvation was not measured. Record again with the CPU profile.", measured);
     }
 
+    /// <summary>
+    /// Freeze detection reads every sample, and the freeze list, its further pages and the timeline markers all need it.
+    /// The last few answers are kept; this object serves one session, and a few list entries are all an answer holds.
+    /// </summary>
+    private const int MaxFreezeResults = 4;
+    private readonly List<(string Key, (List<(DetectedFreeze Freeze, int ThreadId)> Found, double StartupBusyMs, int[] Threads) Result)> _freezes = [];
+
     private (List<(DetectedFreeze Freeze, int ThreadId)> Found, double StartupBusyMs, int[] Threads) Freezes(QueryParams q, double threshold, CancellationToken ct)
+    {
+        // Everything of the query the detection depends on: a new dependency has to go into this key.
+        var key = JsonSerializer.Serialize(new { threshold, Threads = q.Threads?.Order().ToArray() ?? [], UserModules = q.UserModules ?? [] });
+        var at = _freezes.FindIndex(f => f.Key == key);
+        var entry = at >= 0 ? _freezes[at] : (key, DetectFreezes(q, threshold, ct));
+        // Most recently used last; the first is dropped.
+        if (at >= 0) _freezes.RemoveAt(at);
+        else if (_freezes.Count >= MaxFreezeResults) _freezes.RemoveAt(0);
+        _freezes.Add(entry);
+        return entry.Item2;
+    }
+
+    private (List<(DetectedFreeze Freeze, int ThreadId)> Found, double StartupBusyMs, int[] Threads) DetectFreezes(QueryParams q, double threshold, CancellationToken ct)
     {
         var meta = Data.Meta.Threads;
         var watched = meta.Select((t, i) => (t, i))
@@ -471,8 +508,81 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                     list.Add(new(s.TimeUs / 1000.0, s.Node, s.Kind == SampleKind.Running, (s.Flags & SampleRecord.Idle) != 0));
             });
         }
+        var frames = FrameReader(q);
+        var pauses = H.Pauses.Select(p => new FreezeWindow(p.StartMs, p.DurationMs)).ToList();
+        var found = new List<(DetectedFreeze, int)>();
+        double startup = 0;
+        foreach (var index in watched)
+        {
+            var thread = meta[index];
+            var locks = events.Contentions.Where(c => c.ThreadId == thread.ThreadId).Select(c => new FreezeWindow(c.StartMs, c.DurationMs)).ToList();
+            var result = FreezeDetector.Detect(perThread[index], frames, Data.Meta.MedianIntervalMs, pauses, locks, thread.IsUi, Data.Meta.DurationMs, threshold);
+            found.AddRange(result.Freezes.Select(f => (f, thread.ThreadId)));
+            startup = Math.Max(startup, result.StartupBusyMs);
+        }
+        return ([.. found.OrderBy(f => f.Item1.StartMs)], startup, watched.Select(i => meta[i].ThreadId).ToArray());
+    }
+
+    /// <summary>A sampled wait shorter than this in total is noise, not a lock wait site.</summary>
+    private const double MinSampledWaitMs = 10;
+
+    /// <summary>
+    /// SemaphoreSlim, ReaderWriterLockSlim, Mutex, wait handles and others raise no contention event, so they are found
+    /// from the stacks of every thread and listed as estimates. A stretch of samples in the same wait counts as one
+    /// wait. Skipped: parked runtime threads, stacks without any code of the user (a library thread waiting for work), and
+    /// a stretch that contention events already measured.
+    /// </summary>
+    private IEnumerable<LockRow> SampledLockWaits(QueryParams q, double from, double to, CancellationToken ct)
+    {
+        var threads = Data.Meta.Threads;
+        var interval = Data.Meta.MedianIntervalMs;
+        var maxGap = Math.Max(20, 5 * interval);
+        var frames = FrameReader(q);
+        var sites = new Dictionary<int, int?>(); // node → blamed method, null = not a lock wait
+        var open = new (int Site, double First, double Last)?[threads.Length];
+        var measured = events.Contentions.ToLookup(c => c.ThreadId);
+        var waits = new List<(int Site, int ThreadId, double Ms)>();
+
+        void Close(int thread)
+        {
+            if (open[thread] is not { } w) return;
+            open[thread] = null;
+            var (start, end, id) = (w.First - interval / 2, w.Last + interval / 2, threads[thread].ThreadId);
+            var covered = measured[id].Sum(c => Math.Max(0, Math.Min(end, c.StartMs + c.DurationMs) - Math.Max(start, c.StartMs)));
+            if (covered < (end - start) / 2) waits.Add((w.Site, id, end - start));
+        }
+
+        var seen = 0;
+        Data.ForEachSample((long)(from * 1000), (long)(to * 1000), (in SampleRecord s) =>
+        {
+            if ((++seen & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+            if (!Wanted(q, threads[s.Thread].ThreadId)) return;
+            int? site = null;
+            if (s.Kind != SampleKind.Running && (s.Flags & SampleRecord.Idle) == 0 && !sites.TryGetValue(s.Node, out site))
+                sites[s.Node] = site = frames(s.Node) is var stack && stack.Any(f => f.IsUser) && FreezeDetector.Classify(stack, false) == "lock" ? Site(q, s.Node) : null;
+            var t = s.TimeUs / 1000.0;
+            if (open[s.Thread] is { } w && site == w.Site && t - w.Last <= maxGap) open[s.Thread] = w with { Last = t };
+            else
+            {
+                Close(s.Thread);
+                if (site is { } m) open[s.Thread] = (m, t, t);
+            }
+        });
+        for (var i = 0; i < threads.Length; i++) Close(i);
+
+        return waits.GroupBy(w => w.Site).Where(g => g.Sum(w => w.Ms) >= MinSampledWaitMs).Select(g =>
+        {
+            var method = Method(q, g.Key);
+            return new LockRow(0, g.Count(), R(g.Sum(w => w.Ms)), R(g.Max(w => w.Ms)), method, method?.File, method?.Line, null,
+                g.Select(w => w.ThreadId).Distinct().Count(), Estimated: true);
+        });
+    }
+
+    /// <summary>Stacks as the freeze detector reads them, leaf first, built once per node.</summary>
+    private Func<int, IReadOnlyList<Frame>> FrameReader(QueryParams q)
+    {
         var cache = new Dictionary<int, Frame[]>();
-        IReadOnlyList<Frame> Frames(int node)
+        return node =>
         {
             if (cache.TryGetValue(node, out var frames)) return frames;
             var list = new List<Frame>();
@@ -482,37 +592,8 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
                 list.Add(new(m, MethodNames.Key(Data.Methods[m].RawName), IsUser(m, q)));
             }
             return cache[node] = [.. list];
-        }
-        var pauses = H.Pauses.Select(p => new FreezeWindow(p.StartMs, p.DurationMs)).ToList();
-        var found = new List<(DetectedFreeze, int)>();
-        double startup = 0;
-        foreach (var index in watched)
-        {
-            var thread = meta[index];
-            var locks = events.Contentions.Where(c => c.ThreadId == thread.ThreadId).Select(c => new FreezeWindow(c.StartMs, c.DurationMs)).ToList();
-            var result = FreezeDetector.Detect(perThread[index], Frames, Data.Meta.MedianIntervalMs, pauses, locks, thread.IsUi, Data.Meta.DurationMs, threshold);
-            found.AddRange(result.Freezes.Select(f => (f, thread.ThreadId)));
-            startup = Math.Max(startup, result.StartupBusyMs);
-        }
-        return ([.. found.OrderBy(f => f.Item1.StartMs)], startup, watched.Select(i => meta[i].ThreadId).ToArray());
+        };
     }
-
-    /// <summary>
-    /// SemaphoreSlim, ReaderWriterLockSlim, Mutex, wait handles and others raise no contention event, so the freeze
-    /// detector finds them from stacks only. They are listed here too, marked as estimates, so both pages agree.
-    /// </summary>
-    private IEnumerable<LockRow> SampledLockWaits(QueryParams q, double from, double to, CancellationToken ct) =>
-        Freezes(q, FreezeDetector.DefaultThresholdMs, ct).Found
-            .Where(x => x.Freeze.Kind == "lock" && x.Freeze.LockWaitMs < x.Freeze.DurationMs / 2
-                && x.Freeze.StartMs + x.Freeze.DurationMs >= from && x.Freeze.StartMs <= to && Wanted(q, x.ThreadId))
-            .GroupBy(x => x.Freeze.CulpritMethod ?? x.Freeze.LeafMethod)
-            .Select(g =>
-            {
-                var method = Method(q, g.Key);
-                return new LockRow(0, g.Count(), R(g.Sum(x => x.Freeze.DurationMs)), R(g.Max(x => x.Freeze.DurationMs)), method,
-                    method?.File, method?.Line, null, g.Select(x => x.ThreadId).Distinct().Count(), Estimated: true);
-            })
-            .OrderByDescending(r => r.TotalWaitMs);
 
     // ---- GC
 
@@ -531,7 +612,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
             gcs.Count(g => g.Reason.StartsWith("Induced", StringComparison.Ordinal)), R(pauses.Sum()), At(0.5), At(0.95), At(1),
             to > from ? Percent(pauses.Sum(), to - from) : 0,
             gcs.Select(g => Math.Max(g.HeapAfterBytes ?? 0, g.HeapBeforeBytes ?? 0)).Where(b => b > 0).DefaultIfEmpty().Max() is > 0 and var max ? max : null,
-            committed is { Count: > 0 } ? (long)committed.Max(p => p.Value) : null, histogram);
+            committed is { Count: > 0 } ? (long)committed.Max(p => p.Value) : null, histogram, H.GcsCutMs);
     }
 
     private List<Series> GcSeries(List<GcRecord> gcs, double from, double to)

@@ -23,7 +23,7 @@ public class GoldenTests
         ["hello"] = typeof(HelloParams), ["env.check"] = typeof(EnvCheckParams), ["listProcesses"] = null,
         ["host.log"] = typeof(HostLogParams), ["cancel"] = typeof(CancelParams), ["shutdown"] = null,
         ["session.start"] = typeof(SessionStartParams), ["session.stop"] = typeof(SessionRefParams), ["session.list"] = typeof(SessionListParams),
-        ["session.open"] = typeof(SessionRefParams), ["session.delete"] = typeof(SessionRefParams),
+        ["session.open"] = typeof(SessionRefParams), ["session.delete"] = typeof(SessionRefParams), ["session.pin"] = typeof(SessionPinParams),
         ["live.subscribe"] = typeof(LiveSubscribeParams), ["live.unsubscribe"] = typeof(LiveUnsubscribeParams),
         ["analyze.start"] = typeof(SessionRefParams), ["query"] = typeof(QueryParams), ["symbols.resolve"] = typeof(SymbolsParams),
     };
@@ -33,7 +33,7 @@ public class GoldenTests
         ["hello"] = typeof(HelloResult), ["env.check"] = typeof(EnvCheckResult), ["listProcesses"] = typeof(ListProcessesResult),
         ["host.log"] = typeof(HostLogResult), ["cancel"] = typeof(CancelResult), ["shutdown"] = typeof(EmptyResult),
         ["session.start"] = typeof(SessionStartResult), ["session.stop"] = typeof(SessionResult), ["session.list"] = typeof(SessionList),
-        ["session.open"] = typeof(SessionResult), ["session.delete"] = typeof(EmptyResult),
+        ["session.open"] = typeof(SessionResult), ["session.delete"] = typeof(EmptyResult), ["session.pin"] = typeof(SessionResult),
         ["live.subscribe"] = typeof(LiveSubscribeResult), ["live.unsubscribe"] = typeof(EmptyResult),
         ["analyze.start"] = typeof(AnalyzeResult), ["query"] = typeof(QueryResult), ["symbols.resolve"] = typeof(SymbolsResult),
     };
@@ -59,6 +59,7 @@ public class GoldenTests
     [InlineData("session.list")]
     [InlineData("session.open")]
     [InlineData("session.delete")]
+    [InlineData("session.pin")]
     [InlineData("live.subscribe")]
     [InlineData("live.unsubscribe")]
     [InlineData("analyze.start")]
@@ -80,6 +81,7 @@ public class GoldenTests
     [InlineData("live.sample", typeof(LiveSample))]
     [InlineData("live.ended", typeof(LiveEnded))]
     [InlineData("analyze.progress", typeof(AnalyzeProgressData))]
+    [InlineData("sessions.evicted", typeof(SessionsEvictedData))]
     public void Events_match_the_DTOs(string name, Type type)
     {
         var line = Load(name + ".event.json");
@@ -93,7 +95,6 @@ public class GoldenTests
     [InlineData("flame", typeof(FlameRow))]
     [InlineData("threads", typeof(ThreadRow))]
     [InlineData("lines", typeof(LineRow))]
-    [InlineData("timeline", null)]
     public void View_rows_match_the_DTOs(string name, Type? row)
     {
         var result = Load($"cpu-view.{name}.json");

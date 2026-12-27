@@ -1,3 +1,4 @@
+import { stacksSampled } from './sampling';
 import type { ProfilerHostClient } from '../host/client';
 import { CpuQueries, type SessionRef } from '../host/cpuQueries';
 import { RuntimeQueries } from '../host/runtimeQueries';
@@ -76,7 +77,8 @@ function insightsHealth(r: InsightsResult, estimate: HealthSummary): HealthSumma
 export function buildOverview(d: OverviewData): OverviewModel {
   const o = UI.overview;
   const dur = d.session.durationMs;
-  const fr = d.freezes?.info;
+  // Without samples the answer is empty, which is "not measured" and not "no freezes".
+  const fr = stacksSampled(d.session) ? d.freezes?.info : undefined;
   const longestFreeze = d.freezes?.rows.reduce((m, r) => Math.max(m, r.durationMs), 0) ?? 0;
   const estimate = healthSummarizer.current({
     durationMs: dur,

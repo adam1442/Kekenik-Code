@@ -16,6 +16,10 @@
 ## Notes
 * A DLL search-order or binary-planting attack on `tools\profiler-host` needs write access to the install folder, which
   already allows replacing the IDE itself. The binaries are not signed.
-* `session.json` stores the target's command line, which may contain secrets passed as arguments.
+* `session.json` stores the target's command line, which may contain secrets passed as arguments. Exception: arguments
+  from the Advanced launch options (typed or from a launch profile) are left out (`hideArgs`). The trace can still hold
+  them.
+* Advanced launch options: typed arguments and variables are kept as plain text in the IDE's local storage. Of a launch
+  profile only the name is kept; its values are read from `launchSettings.json` at each recording and are not logged.
 * Before sharing a session folder, remember it contains: method and type names, file paths, the command line, exception
   messages, the app's output (`app-output.log`, first 1 MB) and, for snapshots, **string contents**.

@@ -37,7 +37,9 @@ bumps the version. Unknown fields are ignored by receivers.
 ## Cancellation, concurrency, back-pressure
 * `cancel {targetId}` is answered immediately with `{cancelled}`; the cancelled request then fails with `E_CANCELLED`.
   A client that times out or aborts sends `cancel` and ignores the late answer.
-* ≤ 16 requests in flight (`E_BUSY`). Recording, analysis and snapshot are mutually exclusive.
+* ≤ 16 requests in flight (`E_BUSY`). Recording, analysis and snapshot are mutually exclusive, except
+  `snapshot.take` for the process that is being recorded. A recording that ends during such a snapshot is saved at once,
+  but `saved` (and the answer to `session.stop`) comes after the snapshot.
 * `live.sample`: the host sends at most one per second and skips a tick while stdout is blocked; the client keeps only
   the newest undelivered sample. Gaps are normal; each sample carries `tMs` and `droppedSamples`.
 
@@ -53,7 +55,7 @@ record HelloParams(int ProtocolMin, int ProtocolMax, ClientInfo Client);
 record HelloResult(string HostVersion, int ProtocolVersion, string RuntimeVersion, string Arch, string Os, int Pid, string[] Capabilities);
 ```
 Current capabilities: `cancel`, `env.check`, `listProcesses`, `host.log`, `session.start`, `session.stop`,
-`session.list`, `session.open`, `session.delete`, `live.subscribe`, `live.unsubscribe`, `analyze.start`, `query`, `symbols.resolve`.
+`session.list`, `session.open`, `session.delete`, `session.pin`, `live.subscribe`, `live.unsubscribe`, `analyze.start`, `analyze.cancel`, `query`, `symbols.resolve`.
 
 ### env.check  [built]
 ```ts
@@ -83,14 +85,19 @@ Ring buffer of 500 lines.
 ### Recording and sessions  [built]
 ```ts
 'session.start':  { params: SessionStartParams; result: { sessionId: string; pid: number } };   // answers once events are flowing
+// SessionStartParams.waitForRuntime? (attach; default false): the caller has just started the app. The host retries for
+// about 5 s, while the process is alive, before it answers E_NOT_DOTNET / E_TARGET_NOT_FOUND.
+// SessionStartParams.hideArgs? (default false): the arguments may be secrets, so `session.json` gets the program's path
+// only as `target.commandLine`. The trace itself still holds what the runtime records about the process.
 type SessionStartParams = { mode: 'attach'|'launch'; pid: number|null; exePath: string|null; args: string[]|null; cwd: string|null;
   env: Record<string,string>|null; suspendOnStartup: boolean; method: 'port'|'env'|null; settings: RecordingSettings;
   sessionsDir: string /* <data>/profiler */; workspaceKey: string };
 type RecordingSettings = { durationSeconds: number; maxDurationSeconds: number; bufferMB: number; maxFileMB: number; quotaMB: number;
   goals: ('cpu'|'memory'|'freeze'|'exceptions'|'startup')[]; profile: 'quick'|'cpu'|'memory'|'startup'|'full'|null;
-  counterIntervalSeconds: number; networkEvents: boolean; gcSurvival: boolean };    // 0 / null = default
+  counterIntervalSeconds: number; networkEvents: boolean; gcSurvival: boolean };    // 0 / null = default; the two booleans are accepted and ignored
 'session.stop':   { params: { sessionId; sessionsDir: null; workspaceKey: null }; result: { session: Session } };
-'session.list':   { params: { sessionsDir; workspaceKey; offset; limit /* ≤ 200 */ }; result: { total: number; sessions: Session[] } };
+'session.list':   { params: { sessionsDir; workspaceKey; offset; limit /* ≤ 200 */ }; result: { total: number; sessions: Session[]; usedBytes?: number } };
+'session.pin':    { params: { sessionsDir; workspaceKey; sessionId; pinned: boolean }; result: { session: Session } };
 'session.open':   { params: { sessionsDir; workspaceKey; sessionId }; result: { session: Session } };
 'session.delete': { params: { sessionsDir; workspaceKey; sessionId }; result: {} };
 ```
@@ -102,6 +109,12 @@ Events:
   lostEvents: number|null, reason: ErrorInfo|null }`. `lostEvents` is `null` until the trace was read after the stop.
   A safety limit reports `E_LIMIT_REACHED` in `reason`, an app that exits `E_TARGET_EXITED`; the data is kept.
 * `session.progress { sessionId, elapsedMs, fileBytes, lostEvents: null }`, once per second while recording.
+* `sessions.evicted { sessions: { id, kind: 'session'|'snapshot', title, workspaceKey, createdUtc, bytes }[] }`: what the
+  disk quota just deleted (at `session.start`, after a recording, after `snapshot.take`). Not sent when nothing was.
+
+Quota: oldest first over all workspaces. Never deleted: pinned (`Session.pinned`, a `.pinned` marker file), locked by a
+recording or analysis, or read by any host in the last 30 minutes (`.used` mark). `usedBytes` is the disk use of all
+workspaces, so it can be above the quota.
 
 Deviations from the version 1 plan (Agent 02; no client had used them): final state is `saved` (was `recorded`);
 `session.start` has one flat shape; `lostEvents` is nullable; the settings gained four optional fields.
@@ -119,8 +132,11 @@ without `unsubscribe`.
 `analyze.progress { requestId, phase: 'converting'|'readingMethods'|'readingSamples'|'writing', percent|null, eventsRead }`
 (at most two per second). Builds `cache/cpu.kca` once; answers at once when it is current. Sets `state: 'analyzed'`
 (an `incomplete` session stays `incomplete`), `sampleCount`, `sampleIntervalMsMedian`, `lostEvents`.
-Cancel with `cancel {targetId}`: the request fails at once, but the trace conversion step cannot be interrupted, so the
-next heavy request can get `E_BUSY` until it returns. `analyze.cancel` stays a reserved name; clients use `cancel`.
+`cancel {targetId}` fails the request at once but only stops **waiting**: there is one build per session folder, it keeps
+running, and the next request for that session waits for the same build. `analyze.cancel {sessionId, sessionsDir,
+workspaceKey} → {cancelled}` stops the build itself. The trace conversion step cannot be interrupted, so a stopped build
+ends when that step returns; a request made meanwhile waits for it and then builds again. A request for **another**
+session that needs a build gets `E_BUSY` while a build runs.
 Errors: `E_BUSY` (recording or another analysis), `E_LOW_MEMORY` (< 450 MB free), `E_LOW_DISK` (< 14 × trace size),
 `E_SESSION_CORRUPT` (no, cut-off or unreadable trace).
 
@@ -164,6 +180,8 @@ the Overview score both use this call (`host/insightsQueries.ts` ▸ `loadInsigh
 
 ### Runtime views  [built, Agent 04]
 Same `query` message. `result.info` is the view's summary (absent for CPU views); `result.summary` carries only
+Record limits: `summary.cappedAtMs` (CPU samples) and `info.cutOffMs` (`alloc.*`, `exceptions.*`, `locks.list`,
+`gc.events`) are the time the limit was reached; they are left out while the list is complete.
 `durationMs`, `medianIntervalMs`, `gaps`, `capped` (its sample counts are 0). `partial` is also true when an event cap
 was hit. Row and `info` types: `host/protocol.ts`; one golden file per view: `golden/runtime-view.<view>.json`.
 Wrappers: `host/runtimeQueries.ts`. Meaning of the numbers: GC_ANALYSIS.md, UI_FREEZE.md.
@@ -174,15 +192,18 @@ Wrappers: `host/runtimeQueries.ts`. Meaning of the numbers: GC_ANALYSIS.md, UI_F
 | `alloc.types` | `AllocTypeRow` / `AllocInfo` | `alloc.rate` | `range`, `threads`, `filter` (type) |
 | `alloc.callsites` | `AllocSiteRow` (with stack) / `AllocInfo` | `alloc.rate` | `range`, `threads` |
 | `alloc.large` | `LargeAllocRow` / `AllocInfo` | `alloc.rate` | `range`, `threads` |
-| `exceptions.group` / `.list` | `ExceptionGroupRow` / `ExceptionRow`; `ExceptionInfo` | `exceptions` | `range`, `threads`, `filter` (type) |
-| `locks.list` | `LockRow` (by call site) / `LockInfo` (per thread) | | `range`, `threads` |
-| `threads.list` | `ThreadListRow` / `PoolInfo` (starvation) | `pool.threads`, `pool.active`, `pool.queue` | `range`, `threads` |
+| `exceptions.group` / `.list` | `ExceptionGroupRow` / `ExceptionRow`; `ExceptionInfo` | `exceptions` | `range`, `threads`, `filter` (type); `exceptions.group` also `myCodeOnly` (throw site in user code; applied before paging, `total` counts the matching groups, `info` stays unfiltered) |
+| `locks.list` | `LockRow` (by call site, measured and `estimated` rows sorted together) / `LockInfo` (per thread, measured only) | | `range`, `threads`, `filter` (method or file, rows only) |
+| `threads.list` | `ThreadListRow` / `PoolInfo` (starvation; `measured: false` = thread-pool events were not recorded) | `pool.threads`, `pool.active`, `pool.queue` | `range`, `threads` |
 | `startup.summary` | `JitRow` (≤ 50 slowest) / `StartupInfo` | | |
 | `counters.list` | `CounterRow` | | `range` |
 | `counters.series` | none | one per name | `filter` = 1–16 counter names, comma separated; `range`, `points` |
 | `ui.freezes` | `FreezeRow` / `FreezeInfo` | | `range`, `threads` (default: UI threads), `thresholdMs` (≥ 50) |
 | `timeline.series` | none | `cpu.ui`, `cpu.pool`, `cpu.other` (running samples/s), `cpu`, `workingSet`, `gcHeap`, `gcCommitted`, `threads` (pool), `allocRate`, `exceptions`, `contentions` | `range`, `threads` (cpu.* only), `points` |
 | `timeline.markers` | `MarkerRow`: `gc` (pauses), `exception`, `contention`, `freeze`, `bookmark`, `snapshot` | | `range`, paging |
+
+`ui.freezes` and `alloc.callsites` rows carry stacks (`exceptions.group` and `locks.list` pages can be long), so the host ends a page before the line limit (about 800 KB of rows,
+at least one row): a page may hold fewer than `limit` rows although `total` is larger. Ask again with a higher `offset`.
 
 All series of one answer share `t` (bucket start, ms). `v` is the largest value in the bucket; level series also have
 `min`; `null` = no data. Rate series are sums per bucket ÷ bucket width.
@@ -200,7 +221,7 @@ only narrows the search. Refs below mean `{ sessionsDir, workspaceKey, sessionId
 
 | Type | Params (besides refs) | Result |
 |---|---|---|
-| `snapshot.take` | `pid`, `name?`, `collectFirst?` (true), `mode?` full\|types, `source?` auto\|pss\|dump, `force?`, `maxObjects?`, `maxFileMB?`, `quotaMB?`; `sessionId` attaches it to that session | `{ snapshot: SnapshotInfo }` |
+| `snapshot.take` | `pid`, `name?`, `collectFirst?` (true), `mode?` full\|types, `source?` auto\|pss\|dump, `force?`, `maxObjects?`, `maxFileMB?`, `quotaMB?` (the user's disk quota; missing: no old session is deleted); `sessionId` attaches it to that session | `{ snapshot: SnapshotInfo }` |
 | `snapshot.list` / `delete` / `rename` | — / `snapshotId` / `snapshotId, name` | `{ snapshots }` / `{}` / `{ snapshot }` |
 | `heap.summary` | `snapshotId`, filters | snapshot, generations, root counts, string stats + top duplicates, top types |
 | `heap.types` | `snapshotId`, `sort` bytes\|count\|name, `filter`, `namespacePrefix`, `myCodeOnly`, `userModules`, `minCount`, `includeGarbage`, page | `{ total, rows, totalCount, totalBytes, partial }` |
@@ -229,6 +250,9 @@ Event: `heap.progress { requestId, phase: dominators\|rules, percent }`. These q
 (`E_BUSY` during a recording, snapshot or CPU analysis) and can be cancelled. There is no `E_PARTIAL` error: a result
 that had to be cut says `partial` + `partialReason`. A type-only snapshot answers `E_BAD_REQUEST`.
 
+`query` and `insights.list` take an optional `cachedOnly: true`: the answer comes from an existing analysis cache of
+the current version, or is `E_NOT_ANALYZED`; no build is started. The editor overlay uses it.
+
 ## Errors
 Codes and hints: `golden/errors.json` (= `Errors.cs` = `ERROR_HINTS`; tests keep them equal).
 
@@ -239,7 +263,7 @@ Codes and hints: `golden/errors.json` (= `Errors.cs` = `ERROR_HINTS`; tests keep
 | `E_DISABLED` `E_NOT_TRUSTED` `E_HOST_MISSING` `E_HOST_EXITED` | raised by the client |
 | `E_TARGET_NOT_FOUND` `E_TARGET_EXITED` `E_NOT_DOTNET` `E_ACCESS_DENIED` `E_ARCH_MISMATCH` `E_UNSUPPORTED_RUNTIME` | target |
 | `E_LOW_MEMORY` `E_LOW_DISK` `E_LIMIT_REACHED` | resources |
-| `E_SESSION_NOT_FOUND` `E_SESSION_CORRUPT` `E_PARTIAL` | data |
+| `E_SESSION_NOT_FOUND` `E_SESSION_CORRUPT` `E_NOT_ANALYZED` `E_PARTIAL` | data |
 
 `E_PARTIAL` is for a request that cannot return anything useful. A usable but incomplete result is `ok: true` with
 `partial: true`.

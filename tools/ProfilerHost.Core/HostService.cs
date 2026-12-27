@@ -18,6 +18,8 @@ public static class HostService
         server.Register("env.check", async (p, ct) =>
         {
             var q = p is null ? null : Read<EnvCheckParams>(p);
+            // The first thing the IDE asks when the profiler opens: a host has no data folder before that.
+            DumpFiles.RemoveAbandoned(q?.DataDir);
             var result = await EnvCheck.RunAsync(q?.DataDir, ct).ConfigureAwait(false);
             return q?.Pid is { } pid ? result with { Warnings = [.. result.Warnings, .. SnapshotWarnings(pid, result)] } : result;
         });
@@ -26,9 +28,9 @@ public static class HostService
         // One gate: recording, analysis and (later) snapshots never run at the same time.
         var gate = new HeavyWorkGate();
         var engine = new CaptureEngine(server.EmitAsync, log, gate);
-        server.BusyWhen(() => engine.Busy);
         RegisterCapture(server, engine);
         var cpuService = new CpuService(gate, server.EmitAsync, log);
+        server.BusyWhen(() => engine.Busy || cpuService.Building);
         var heapService = new SnapshotService(gate, server.EmitAsync, log);
         RegisterAnalysis(server, cpuService);
         RegisterHeap(server, heapService);
@@ -54,6 +56,7 @@ public static class HostService
         server.Register("session.list", (p, _) =>
         {
             var q = Read<SessionListParams>(p);
+            DumpFiles.RemoveAbandoned(q.SessionsDir);
             return Task.FromResult<object>(SessionStore.List(q.SessionsDir, q.WorkspaceKey, q.Offset, q.Limit));
         });
         server.Register("session.open", (p, _) =>
@@ -65,6 +68,11 @@ public static class HostService
         {
             engine.Delete(Read<SessionRefParams>(p));
             return Task.FromResult<object>(new EmptyResult());
+        });
+        server.Register("session.pin", (p, _) =>
+        {
+            var q = Read<SessionPinParams>(p);
+            return Task.FromResult<object>(new SessionResult(SessionStore.Pin(q.SessionsDir, q.WorkspaceKey, q.SessionId, q.Pinned)));
         });
         server.Register("live.subscribe", async (p, ct) => new LiveSubscribeResult(await engine.SubscribeAsync(Read<LiveSubscribeParams>(p), ct).ConfigureAwait(false)));
         server.Register("live.unsubscribe", async (p, _) =>
@@ -82,6 +90,7 @@ public static class HostService
             return Task.CompletedTask;
         });
         server.Register("analyze.start", async (p, ct) => await cpu.AnalyzeAsync(Read<SessionRefParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
+        server.Register("analyze.cancel", (p, _) => Task.FromResult<object>(new CancelResult(cpu.CancelAnalysis(Read<SessionRefParams>(p)))));
         server.Register("query", async (p, ct) => await cpu.QueryAsync(Read<QueryParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
         server.Register("symbols.resolve", async (p, ct) => await cpu.ResolveAsync(Read<SymbolsParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
     }
@@ -109,9 +118,14 @@ public static class HostService
             return Task.CompletedTask;
         });
         server.Register("snapshot.take", async (p, ct) => await heap.TakeAsync(Read<SnapshotTakeParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
-        server.Register("snapshot.list", (p, _) => Task.FromResult<object>(SnapshotService.List(Read<HeapParams>(p))));
+        server.Register("snapshot.list", (p, _) =>
+        {
+            var q = Read<HeapParams>(p);
+            DumpFiles.RemoveAbandoned(q.SessionsDir);
+            return Task.FromResult<object>(SnapshotService.List(q));
+        });
         server.Register("snapshot.delete", async (p, ct) => await heap.DeleteAsync(Read<HeapParams>(p), ct).ConfigureAwait(false));
-        server.Register("snapshot.rename", (p, _) => Task.FromResult<object>(SnapshotService.Rename(Read<HeapParams>(p))));
+        server.Register("snapshot.rename", (p, _) => Task.FromResult<object>(heap.Rename(Read<HeapParams>(p))));
         foreach (var type in new[] { "heap.summary", "heap.types", "heap.instances", "heap.object", "heap.diff", "heap.trend",
                      "heap.paths", "heap.dominators", "heap.retainedByType", "heap.topRetained", "heap.findings", "heap.leakCandidates" })
             server.Register(type, (p, ct) => heap.QueryAsync(type, Read<HeapParams>(p), ct, ProtocolServer.CurrentRequestId));

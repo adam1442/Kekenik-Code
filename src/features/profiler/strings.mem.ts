@@ -15,6 +15,7 @@ export const MEM = {
   snap: {
     take: 'Take snapshot',
     taking: 'Taking snapshot…',
+    inProgress: 'Another snapshot is already being taken. Wait for it to finish.',
     cancel: 'Cancel',
     collect: 'Collect garbage first',
     collectHint: 'Removes objects nobody uses any more, so you only see what your app is really keeping. Your app pauses for a moment.',
@@ -136,6 +137,7 @@ export const GCS = {
     filterGen: 'Generation', all: 'All', genN: (n: number) => `Gen ${n}`, blocking: 'Blocking only', blockingTip: 'Show only collections that stopped the app for the whole time',
     slowest: 'Slowest first', search: 'Search reason', empty: 'No collections match', range: (n: string) => `${n} collections in the selected time range`,
     dash: '—', induced: 'Forced by code',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: collections after that are not listed.`,
   },
   explain: {
     title: 'GC in plain words',
@@ -151,6 +153,7 @@ export const GCS = {
     types: 'Types that allocate the most', sites: 'Where they are allocated', large: 'Large allocations (≥ 85 KB)',
     type: 'Type', bytes: 'Estimated bytes', share: 'Share', where: 'Where in your code', goto: 'Go to code', none: 'No allocation data', noneText: 'The recording did not include allocation events. Record again with the Memory preset.',
     rate: (r: string) => `About ${r} per second (estimated)`, capped: 'Only the biggest entries are shown.',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: allocations after that are not included.`,
     time: 'Time', size: 'Size', noSource: 'No source information', sampleCount: (n: string) => `${n} samples`,
   },
   lost: (n: string) => `${n} events were lost while recording, so numbers may be a little too low.`,
@@ -161,6 +164,7 @@ export const EVT = {
   title: 'Events',
   tabs: { exceptions: 'Exceptions', locks: 'Lock waits', pool: 'Thread pool', startup: 'Startup', log: 'Event log' },
   noSession: 'Open a recording first', noSessionText: 'Events come from a recording.',
+  more: { shown: (n: string, total: string) => `Only ${n} of ${total} rows are shown.`, load: 'Load more' },
   exc: {
     aria: 'Exception groups', type: 'Exception', count: 'Times', last: 'Last', where: 'Thrown at', myCode: 'Show only exceptions thrown in my code',
     rate: 'Exceptions per second', rateSummary: 'Chart: how many exceptions were thrown per second.', none: 'No exceptions were recorded', noneText: 'Nothing was thrown during this recording. 🎉',
@@ -169,17 +173,19 @@ export const EVT = {
     stackNote: 'The profiler records where an exception was thrown (the top frame), not the whole stack.',
     firstChance: 'This includes exceptions that were caught. Many caught exceptions are slow: each one costs microseconds to milliseconds.',
     total: (n: string) => `${n} exceptions in total`, capped: 'Only part of the exceptions is listed.',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: exceptions after that are not listed.`,
     tip: 'Throwing and catching exceptions for normal control flow is slow. Check the value before the call (for example int.TryParse).',
   },
   locks: {
     aria: 'Lock wait sites', site: 'Where', waits: 'Waits', total: 'Total wait', max: 'Longest', threads: 'Threads', perThread: 'Waiting by thread', none: 'No lock waits were recorded', noneText: 'Threads never had to wait for a lock. 🎉',
     totalTip: 'Time threads spent waiting for a lock that another thread held (measured).', thread: (id: number) => `Thread ${id}`,
     help: 'When two threads want the same lock, one has to wait. Long or frequent waits slow your app down.', unknownSite: 'Unknown place', goto: 'Go to code',
-    estimated: 'Estimated', estimatedHelp: 'Rows marked Estimated are UI-thread waits found in the stack samples (for example SemaphoreSlim or WaitOne). The runtime sends no event for them, so their times are approximate.',
+    cappedAt: (t: string) => `The recording limit was reached at ${t}: lock waits measured after that are not included.`,
+    estimated: 'Estimated', estimatedHelp: 'Rows marked Estimated are waits found in the stack samples of any thread (for example SemaphoreSlim or WaitOne). The runtime sends no event for them, so their times are approximate.',
   },
   pool: {
     threads: 'Thread-pool threads', queue: 'Waiting work items', active: 'Busy threads', summary: 'Chart: thread-pool threads, busy threads and queued work items over time.',
-    healthy: 'The thread pool looks healthy.', starving: 'The thread pool may be starving (Suspected).', starvingText: 'Work waits for a free thread. Often caused by blocking calls like .Result or .Wait() inside async code.',
+    healthy: 'The thread pool looks healthy.', notMeasured: 'Thread pool starvation was not measured.', starving: 'The thread pool may be starving (Suspected).', starvingText: 'Work waits for a free thread. Often caused by blocking calls like .Result or .Wait() inside async code.',
     maxQueue: (n: string) => `Longest queue: ${n} items`, maxThreads: (n: string) => `Most worker threads: ${n}`, adjustments: (n: string) => `${n} thread-count adjustments because of blocking`,
     threadList: 'Threads', thread: 'Thread', role: 'Role', running: 'Running', waiting: 'Waiting', native: 'Native', aria: 'Threads of the app', none: 'No thread-pool data',
     noneText: 'The recording has no thread-pool events.',
@@ -201,6 +207,7 @@ export const EVT = {
 export const FRZ = {
   title: 'UI freezes',
   noSession: 'Open a recording first', noSessionText: 'Freezes are found in a recording.',
+  notRecorded: 'Freezes were not recorded', notRecordedText: 'This recording has no call-stack samples (Memory profile), so freezes cannot be found. Record again with the CPU profile.',
   healthy: 'No freezes longer than 100 ms. 🎉', healthyText: 'The UI thread always answered quickly during this recording.',
   noThreads: 'No UI thread was found', noThreadsText: 'This is normal for console apps. Freezes are detected for WPF and other apps with a window.',
   suspected: 'Suspected', suspectedHelp: 'Freezes are worked out from stack samples. They show where time was spent, but the exact length has a small error (see “resolution”).',

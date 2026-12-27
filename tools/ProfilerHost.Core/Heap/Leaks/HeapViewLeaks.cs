@@ -48,7 +48,7 @@ public sealed partial class HeapView
         // Builds the retained sizes first when they fit, so evidence can carry them.
         var notes = new List<string> { "Every finding is Suspected: check the evidence before changing code." };
         var tree = Dominators();
-        if (tree is null) notes.Add(Unavailable!);
+        if (tree is null) notes.Add(_unavailable!);
         if (Partial) notes.Add("This snapshot is partial: some references are missing, so findings may be incomplete or wrong.");
         var context = new RuleContext(this, baseline, p.UserModules);
         var findings = new List<HeapFinding>();

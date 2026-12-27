@@ -33,16 +33,15 @@ everything on the stacks, written when the session stops) and stacks.
 | `cpu` | yes | Informational | quick + Loader, Jit, NGen, JittedMethodILToNativeMap, Contention, Threading |
 | `memory` | no | .NET 10+: Informational; older: **Verbose** | GC, Exception, Stack, GCHandle, Type; .NET 10+: AllocationSampling |
 | `startup` | yes | Verbose | GC, Exception, Stack, Contention, Loader, Jit, NGen, ILToNativeMap, AssemblyLoader, Compilation |
-| `full` | yes | Verbose | union of the above; .NET 9+: WaitHandle |
+| `full` | yes | Verbose | union of the above |
 
 Providers:
 * `Microsoft-DotNETCore-SampleProfiler`, keywords `0xF00000000000`. Samples managed threads **running or waiting**:
   *wall-clock sample time*, not CPU time. No sampling rate is assumed anywhere; raw timestamps are stored.
 * `Microsoft-Windows-DotNETRuntime` (name used on every OS).
 * `System.Runtime`, argument `EventCounterIntervalSec` (setting `counterIntervalSeconds`, default 1).
-* Optional (`networkEvents`, off): `System.Net.Http`, `System.Net.NameResolution`, `System.Net.Security`,
-  `System.Net.Sockets`.
-* Optional (`gcSurvival`, off, expensive): keyword `GCHeapSurvivalAndMovement`.
+* Not enabled: the `System.Net.*` providers, `GCHeapSurvivalAndMovement` and the .NET 9+ `WaitHandle` keyword, because no
+  view reads their events yet. The settings `networkEvents` and `gcSurvival` are still accepted and have no effect.
 
 Keywords (from [`ClrEtwAll.man`](https://github.com/dotnet/runtime/blob/main/src/coreclr/vm/ClrEtwAll.man)): GC `0x1`,
 GCHandle `0x2`, AssemblyLoader `0x4`, Loader `0x8`, Jit `0x10`, NGen `0x20`, Contention `0x4000`, Exception `0x8000`,

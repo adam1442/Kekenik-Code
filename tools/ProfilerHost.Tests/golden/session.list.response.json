@@ -58,7 +58,8 @@
         ],
         "snapshotIds": []
       }
-    ]
+    ],
+    "usedBytes": 5242880
   },
   "error": null
 }

@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": 15,
+  "type": "session.pin",
+  "params": {
+    "sessionsDir": "C:/Users/سارا/AppData/kekenik/profiler",
+    "workspaceKey": "shop-1a2b",
+    "sessionId": "20260101-120000-a1b2c3",
+    "pinned": true
+  }
+}

@@ -296,7 +296,8 @@ describe('Events page', () => {
     const mod = await import('@/features/profiler/views/events/EventsView');
     const Shell = (mod as unknown as { EventsShell: () => ReactNode }).EventsShell;
     const g = (id: number, mine: boolean): ExceptionGroupRow => ({ id, typeName: mine ? 'My.App.BadInput' : 'System.IO.IOException', message: 'm', count: 7, firstMs: 10, lastMs: 900, topMethod: method('Parse', { isUserCode: mine }), file: null, line: null });
-    await mount(withRt({ exceptionGroups: async () => rt([g(1, true), g(2, false)], { total: 14, listed: 14, groups: 2, firstChance: true, capped: false }) }, createElement(Shell as never)));
+    // The host applies "my code only" (P-20).
+    await mount(withRt({ exceptionGroups: async (o: { myCodeOnly?: boolean }) => rt(o.myCodeOnly ? [g(1, true)] : [g(1, true), g(2, false)], { total: 14, listed: 14, groups: 2, firstChance: true, capped: false }) }, createElement(Shell as never)));
     await until(() => text().includes('BadInput'));
     expect(text()).toContain('IOException');
     expect(text()).toContain('14 exceptions in total');

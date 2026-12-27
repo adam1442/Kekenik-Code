@@ -17,6 +17,8 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const CRASH_WINDOW_MS = 5 * 60_000;
 const MAX_CRASHES = 3;
 const MAX_BAD_LINES = 10;
+/** How long a host that accepted `shutdown` may take to exit before it is killed. */
+const EXIT_GRACE_MS = 10_000;
 const STDERR_KEEP = 4096;
 
 export class ProfilerError extends Error {
@@ -45,9 +47,17 @@ const defaultDeps: ClientDeps = {
   now: () => performance.now(),
 };
 
-interface Pending { resolve(v: unknown): void; reject(e: Error): void; cleanup(): void }
+interface Pending { resolve(v: unknown): void; reject(e: Error): void; cleanup(): void; /** Set on background requests. */ giveWay?: (() => void) | undefined }
 
-export interface RequestOptions { timeoutMs?: number; signal?: AbortSignal }
+export interface RequestOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  /** Work nobody is waiting for: fails with `E_CANCELLED` while another request is open, and as soon as one arrives. */
+  background?: boolean;
+}
+
+/** Requests that analyse a recording: once one the user asked for succeeds, `client.analyzed` carries the session id. */
+const ANALYSING: ReadonlySet<RequestType> = new Set<RequestType>(['query', 'insights.list', 'analyze.start']);
 
 /** Single-instance client of ProfilerHost: lifecycle, request correlation, cancellation, live samples, restarts, idle stop. */
 export class ProfilerHostClient {
@@ -231,6 +241,9 @@ export class ProfilerHostClient {
     const id = this.nextId++;
     const line = JSON.stringify({ v: PROTOCOL_VERSION, id, type, params });
     if (line.length * 3 > MAX_LINE_BYTES && new TextEncoder().encode(line).length > MAX_LINE_BYTES) return Promise.reject(new ProfilerError('E_TOO_LARGE', `${type}: request is larger than 1 MB.`));
+    const open = [...this.pending.values()];
+    if (o.background && open.some((p) => !p.giveWay)) return Promise.reject(new ProfilerError('E_CANCELLED', STRINGS.host.cancelled));
+    if (!o.background) for (const p of open) p.giveWay?.();
     return new Promise((resolve, reject) => {
       const give = (error: ProfilerError): void => {
         if (!this.pending.delete(id)) return;
@@ -244,7 +257,7 @@ export class ProfilerHostClient {
       const timer = setTimeout(() => give(new ProfilerError('E_TIMEOUT', `${type} timed out.`)), o.timeoutMs ?? DEFAULT_TIMEOUT_MS);
       const cleanup = (): void => { clearTimeout(timer); o.signal?.removeEventListener('abort', onAbort); };
       o.signal?.addEventListener('abort', onAbort);
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, cleanup });
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, cleanup, giveWay: o.background ? onAbort : undefined });
       t.send(line);
     });
   }
@@ -252,7 +265,10 @@ export class ProfilerHostClient {
   /** Starts the host if needed, then sends one request. */
   async request<K extends RequestType>(type: K, params: Requests[K]['params'], o: RequestOptions = {}): Promise<Requests[K]['result']> {
     await this.ensureStarted();
-    return this.send(type, params, o);
+    if (o.background || !ANALYSING.has(type)) return this.send(type, params, o);
+    const result = await this.send(type, params, o);
+    this.dispatch('client.analyzed', (params as { sessionId?: string }).sessionId);
+    return result;
   }
 
   on(event: string, cb: (data: unknown) => void): () => void {
@@ -317,22 +333,24 @@ export class ProfilerHostClient {
     }
   }
 
-  /** Graceful stop: `shutdown`, then kill. */
+  /** Graceful stop: `shutdown`, wait for the host to exit, kill only the host if it does not. */
   async stop(reason = 'stop'): Promise<void> {
     this.generation++;
     this.starting = null;
     const t = this.t;
+    let acknowledged = false;
     if (t) {
       log.info(`stopping the profiler host (${reason})`);
       if (this.hello) {
-        try { await this.send('shutdown', undefined, { timeoutMs: 800 }); } catch { /* killed below */ }
+        try { await this.send('shutdown', undefined, { timeoutMs: 800 }); acknowledged = true; } catch { /* killed below */ }
       }
       if (this.t === t) this.drop();
       this.failPending(new ProfilerError('E_HOST_EXITED', STRINGS.host.stopped));
-      await t.kill();
     }
+    // Before waiting for the old process: a request made meanwhile starts a new host with its own status.
     const status = useProfilerHost.getState().status;
     if (status === 'ready' || status === 'starting') patchHostState({ status: 'stopped', hello: undefined });
+    await t?.kill(acknowledged ? EXIT_GRACE_MS : 0);
   }
 
   /** User-triggered: forgets earlier crashes and starts a fresh host. */

@@ -7,6 +7,7 @@ import type { HotSpotRow, Session } from '../host/protocol';
 import { getPaths } from '../session/paths';
 import { useSessions } from '../store/sessionsStore';
 import { getSetting } from '@/features/settings/api';
+import { isCancelled } from '../cpu/asyncUtil';
 import { buildOverlay } from './overlayModel';
 import { feedControl, useOverlay } from './overlayStore';
 import { fileKey } from './pathKey';
@@ -21,23 +22,53 @@ import { resolveSource } from './resolverService';
  */
 let seq = 0;
 const IGNORE_KEY = 'kekenik.profiler.ignored:';
+/** The folder `ignored` was loaded for: the list is only ever saved back under this one. */
+let ignoredRoot = '';
+/** Sessions whose analysis the user opened: analysing them again costs nothing the user did not ask for. */
+const opened = new Set<string>();
+/** Sessions the host had no current analysis for (never built, or built by an older version): loaded once one exists. */
+const uncached = new Set<string>();
+/** The overlay gives way to every user request; it tries again after this long. */
+const RETRY_MS = 1500;
+let running: AbortController | null = null;
+let retry: ReturnType<typeof setTimeout> | undefined;
+
+function stopLoading(): void {
+  running?.abort();
+  running = null;
+  if (retry) clearTimeout(retry);
+}
+
+/** Only a recording that was analysed already: selecting one must not start heavy CPU work by itself. */
+const canLoad = (s: Session): boolean => s.state === 'analyzed' || ((s.state === 'saved' || s.state === 'incomplete') && opened.has(s.sessionId));
+
+const isUncached = (e: unknown): boolean => (e as { code?: string } | null)?.code === 'E_NOT_ANALYZED';
 
 function loadIgnored(): void {
-  try { const raw = localStorage.getItem(IGNORE_KEY + (useWorkspace.getState().root ?? '')); useOverlay.getState().setIgnored(raw ? (JSON.parse(raw) as string[]) : []); } catch { /* not remembered */ }
+  ignoredRoot = useWorkspace.getState().root ?? '';
+  let list: string[] = [];
+  try { const raw = localStorage.getItem(IGNORE_KEY + ignoredRoot); if (raw) list = JSON.parse(raw) as string[]; } catch { /* not remembered */ }
+  useOverlay.getState().setIgnored(list);
 }
 
 export async function loadOverlay(session: Session | null): Promise<void> {
   const my = ++seq;
-  if (!session || (session.state !== 'saved' && session.state !== 'analyzed' && session.state !== 'incomplete')) { useOverlay.getState().clear(); syncProblems(); return; }
+  stopLoading();
+  if (!session || !canLoad(session)) { useOverlay.getState().clear(); syncProblems(); return; }
   if (getSetting<boolean>('profiler.editor.overlay') === false && getSetting<boolean>('profiler.problems.show') === false) return;
   try {
     const paths = await getPaths();
     const ref = { sessionId: session.sessionId, ...paths };
-    const q = new CpuQueries(profilerHost, ref);
-    const hot = await q.hotSpots({ limit: 400, myCodeOnly: true, sort: { key: 'inclusive', desc: true } }).catch(() => null);
+    if (my !== seq) return;
+    const abort = (running = new AbortController());
+    const q = new CpuQueries({ on: (e, cb) => profilerHost.on(e, cb), request: (type, params, o) => profilerHost.request(type, { ...(params as object), cachedOnly: true } as typeof params, { ...o, background: true }) }, ref);
+    abort.signal.addEventListener('abort', () => q.cancel());
+    /** Failures leave a part of the overlay empty; giving way to the user restarts the whole load. */
+    const optional = (e: unknown): null => { if (isCancelled(e) || isUncached(e)) throw e; return null; };
+    const hot = await q.hotSpots({ limit: 400, myCodeOnly: true, sort: { key: 'inclusive', desc: true } }).catch(optional);
     const rows: HotSpotRow[] = hot?.rows ?? [];
     let findings: Finding[] = [];
-    try { findings = (await profilerHost.request('insights.list', { ...ref, level: 'advanced', suppressed: useOverlay.getState().ignored }, { timeoutMs: 120_000 })).findings; } catch { /* the overlay still works with the hot spots only */ }
+    try { findings = (await profilerHost.request('insights.list', { ...ref, level: 'advanced', suppressed: useOverlay.getState().ignored, cachedOnly: true }, { timeoutMs: 120_000, signal: abort.signal, background: true })).findings; } catch (e) { optional(e); /* the overlay still works with the hot spots only */ }
     if (my !== seq) return;
 
     // Resolve every host path once (cache inside the resolver); findings without a file are located by type / member.
@@ -64,8 +95,11 @@ export async function loadOverlay(session: Session | null): Promise<void> {
       lostEvents: session.lostEvents, rows, findings: enriched, resolved, mtimes,
     }));
     syncProblems();
-  } catch {
-    if (my === seq) { useOverlay.getState().clear(); syncProblems(); }
+  } catch (e) {
+    if (my !== seq) return;
+    if (isCancelled(e)) { retry = setTimeout(() => void loadOverlay(session), RETRY_MS); return; }
+    if (isUncached(e)) uncached.add(session.sessionId);
+    useOverlay.getState().clear(); syncProblems();
   }
 }
 
@@ -74,14 +108,38 @@ export function ensureOverlayFeed(): void {
   if (feedControl.stop) return;
   loadIgnored();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const unsubSessions = useSessions.subscribe((s, p) => {
-    if (s.selected?.sessionId === p.selected?.sessionId && s.selected?.state === p.selected?.state) return;
+  const schedule = (): void => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void loadOverlay(useSessions.getState().selected), 300);
+  };
+  const unsubSessions = useSessions.subscribe((s, p) => {
+    if (s.selected?.sessionId === p.selected?.sessionId && s.selected?.state === p.selected?.state) return;
+    schedule();
+  });
+  const unsubAnalyzed = profilerHost.on('client.analyzed', (id) => {
+    if (typeof id !== 'string') return;
+    const missed = uncached.delete(id);
+    if (!missed && opened.has(id)) return;
+    opened.add(id);
+    const selected = useSessions.getState().selected;
+    // An `analyzed` session is loaded on selection already, unless its cache was missing or old then.
+    if (selected?.sessionId === id && (missed || selected.state !== 'analyzed')) schedule();
   });
   const unsubIgnored = useOverlay.subscribe((s, p) => {
     if (s.ignored === p.ignored) return;
-    try { localStorage.setItem(IGNORE_KEY + (useWorkspace.getState().root ?? ''), JSON.stringify(s.ignored)); } catch { /* ignore */ }
+    try { localStorage.setItem(IGNORE_KEY + ignoredRoot, JSON.stringify(s.ignored)); } catch { /* ignore */ }
+    syncProblems();
+  });
+  // Another folder: its own ignore list, and nothing of the old recording stays in the editor.
+  const unsubWorkspace = useWorkspace.subscribe((s, p) => {
+    if (s.root === p.root) return;
+    seq++;
+    stopLoading();
+    opened.clear();
+    uncached.clear();
+    if (timer) clearTimeout(timer);
+    loadIgnored();
+    useOverlay.getState().clear();
     syncProblems();
   });
   void loadOverlay(useSessions.getState().selected);
@@ -98,5 +156,5 @@ export function ensureOverlayFeed(): void {
       publishGauge({ live: true, cpu: s.latest.cpuPercent, mb: s.latest.workingSetBytes === null ? null : s.latest.workingSetBytes / 1048576 });
     });
   });
-  feedControl.stop = () => { seq++; gaugeOff?.(); publishGauge({ live: false }); if (timer) clearTimeout(timer); unsubSessions(); unsubIgnored(); feedControl.stop = null; };
+  feedControl.stop = () => { seq++; stopLoading(); unsubAnalyzed(); gaugeOff?.(); publishGauge({ live: false }); if (timer) clearTimeout(timer); unsubSessions(); unsubIgnored(); unsubWorkspace(); feedControl.stop = null; };
 }

@@ -174,27 +174,49 @@ public sealed class CpuAccuracyTests(ITestOutputHelper output, Measurements meas
         Assert.Equal([CpuService.CacheFile, CpuService.EventCacheFile], Directory.GetFiles(cache).Select(f => Path.GetFileName(f)).Order()); // no .etlx left
     }
 
-    [Fact]
-    public async Task Cancelling_during_the_analysis_answers_at_once_and_frees_the_gate_later()
+    [Theory]
+    [InlineData(false)] // `cancel` of the request: the build goes on and the retry waits for it
+    [InlineData(true)] // `analyze.cancel`: the build stops and the retry starts a new one once it has
+    public async Task A_cancelled_analysis_can_be_retried_at_once(bool stopTheWork)
     {
         var session = await Record("CpuRatio", "net10.0", "--seconds", "1");
         var reference = new SessionRefParams(session.SessionId, _bench.Dir, "ws");
         using var cancel = new CancellationTokenSource();
-        using var cpu = new CpuService(new HeavyWorkGate(), (name, _) =>
+        CpuService? service = null;
+        var builds = 0;
+        var stopped = false;
+        using var cpu = service = new CpuService(new HeavyWorkGate(), (name, data) =>
         {
-            if (name == "analyze.progress") cancel.Cancel();
+            if (data is not AnalyzeProgressData { Phase: "converting" }) return Task.CompletedTask;
+            builds++;
+            if (builds > 1) return Task.CompletedTask;
+            if (stopTheWork) stopped = service!.CancelAnalysis(reference);
+            cancel.Cancel();
             return Task.CompletedTask;
         }, new HostLog());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cpu.AnalyzeAsync(reference, 1, cancel.Token));
-        for (var attempt = 0; ; attempt++)
+        Assert.Equal("analyzed", (await cpu.AnalyzeAsync(reference, 2, default)).Summary.State); // no E_BUSY
+        Assert.Equal((stopTheWork, stopTheWork ? 2 : 1), (stopped, builds));
+        Assert.False(cpu.Building);
+        Assert.False(cpu.CancelAnalysis(reference));
+    }
+
+    [Fact]
+    public async Task A_cached_only_query_never_builds_a_cache()
+    {
+        var session = await Record("CpuRatio", "net10.0", "--seconds", "1");
+        var builds = 0;
+        using var cpu = new CpuService(new HeavyWorkGate(), (_, data) =>
         {
-            try
-            {
-                Assert.Equal("analyzed", (await cpu.AnalyzeAsync(reference, 2, default)).Summary.State);
-                return;
-            }
-            catch (ProtocolException e) when (e.Code == "E_BUSY" && attempt < 200) { await Task.Delay(100); }
-        }
+            if (data is AnalyzeProgressData { Phase: "converting" }) builds++;
+            return Task.CompletedTask;
+        }, new HostLog());
+        var query = new QueryParams { View = "cpu.hotspots", SessionId = session.SessionId, SessionsDir = _bench.Dir, WorkspaceKey = "ws", CachedOnly = true };
+        Assert.Equal("E_NOT_ANALYZED", (await Assert.ThrowsAsync<ProtocolException>(() => cpu.QueryAsync(query, 1, default))).Code);
+        Assert.Equal((0, false), (builds, cpu.Building));
+        await cpu.AnalyzeAsync(new SessionRefParams(session.SessionId, _bench.Dir, "ws"), 2, default);
+        Assert.NotNull(await cpu.QueryAsync(query, 3, default));
+        Assert.Equal(1, builds);
     }
 
     [Fact]

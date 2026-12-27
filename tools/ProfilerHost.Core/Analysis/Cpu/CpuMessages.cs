@@ -26,6 +26,9 @@ public sealed record QueryParams
     public bool IncludeIdle { get; init; }
     public bool MyCodeOnly { get; init; }
     public bool CollapseExternal { get; init; }
+    /// <summary>Answer from an existing analysis cache only (`E_NOT_ANALYZED` otherwise): never starts a build.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CachedOnly { get; init; }
     /// <summary>Assembly names of the user's projects; without them everything outside the .NET framework counts.</summary>
     public string[]? UserModules { get; init; }
     public string[]? OutputDirs { get; init; }
@@ -48,7 +51,9 @@ public sealed record Series(string Id, string Unit, string Label, bool Estimate,
 
 public sealed record CpuSummary(
     string Samples, double TotalMs, long TotalSamples, long RunningSamples, long WaitingSamples, long NativeSamples,
-    long IdleSamplesHidden, long TruncatedStacks, double MedianIntervalMs, double DurationMs, Gap[] Gaps, bool Capped);
+    long IdleSamplesHidden, long TruncatedStacks, double MedianIntervalMs, double DurationMs, Gap[] Gaps, bool Capped,
+    /// <summary>Time of the first sample dropped at the sample limit.</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? CappedAtMs = null);
 
 public sealed record QueryResult(
     string View, int Total, int Offset, IReadOnlyList<object> Rows, IReadOnlyList<Series>? Series, string TimeKind,

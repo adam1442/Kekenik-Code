@@ -21,6 +21,8 @@ export interface Finding {
 export interface InsightsParams {
   sessionId: string; sessionsDir: string; workspaceKey: string; level?: 'beginner' | 'advanced'; snapshotId?: string;
   userModules?: string[]; outputDirs?: string[]; suppressed?: string[];
+  /** Never build an analysis cache for this request (`E_NOT_ANALYZED` when there is none). */
+  cachedOnly?: boolean;
 }
 
 export interface InsightsResult {

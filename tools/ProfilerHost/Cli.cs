@@ -9,6 +9,7 @@ using ProfilerHost.Core.Store;
 /// Headless commands for CI and debugging. stdout = JSON lines (the same events and session.json as the protocol).
 /// collect  (--pid N | --launch app [-- args…]) [--profile cpu] [--seconds 10] [--method port|env] (--out dir | --data-dir dir)
 /// sessions list (--out dir | --data-dir dir) [--workspace key]
+/// sessions pin|unpin --session id (--out dir | --data-dir dir) [--workspace key]   (pinned = never deleted for the quota)
 /// analyze  --session id (--out dir | --data-dir dir) [--view cpu.hotspots] [--filter x] [--limit n] [--samples running]
 /// </summary>
 internal static class Cli
@@ -17,6 +18,7 @@ internal static class Cli
         "  ProfilerHost collect (--pid N | --launch <exe|dll> [-- args]) [--profile quick|cpu|memory|startup|full]\n" +
         "                       [--seconds 30] [--max-file-mb 1024] [--method port|env] --out <dir> [--workspace cli]\n" +
         "  ProfilerHost sessions list --out <dir> [--workspace cli]\n" +
+        "  ProfilerHost sessions pin|unpin --session <id> --out <dir> [--workspace cli]\n" +
         "  ProfilerHost analyze --session <id> --out <dir> [--view cpu.hotspots] [--filter text] [--limit 30] [--samples running]";
 
     public static async Task<int> RunAsync(string[] args)
@@ -40,6 +42,11 @@ internal static class Cli
         {
             if (args[0] == "sessions")
             {
+                if (args.Length >= 2 && args[1] is "pin" or "unpin")
+                {
+                    Write(SessionStore.Pin(dir, workspace, Option("--session") ?? "", args[1] == "pin"));
+                    return 0;
+                }
                 if (args.Length < 2 || args[1] != "list") return Fail(Usage);
                 foreach (var s in SessionStore.List(dir, workspace, 0, 200).Sessions) Write(s);
                 return 0;

@@ -11,13 +11,16 @@ public sealed partial class HeapView
     private DominatorTree? _dominators;
     private ulong[]? _retainedByType;
 
-    /// <summary>Above this estimate the tree is not built and the views say so (no out-of-memory crash).</summary>
-    public long DominatorBudgetBytes { get; set; } = 400L * 1024 * 1024;
-    public Action<string, int>? Progress { get; set; }
+    private long? _budget;
+    private string? _unavailable;
 
-    private string? Unavailable => DominatorTree.EstimateBytes(Objects, _reader.EdgeCount) > DominatorBudgetBytes
-        ? $"Retained sizes are not computed for a heap this large ({Objects} objects, {_reader.EdgeCount} references); sizes shown are the objects' own sizes."
-        : null;
+    /// <summary>Above this estimate the tree is not built and the views say so (no out-of-memory crash).</summary>
+    public long DominatorBudgetBytes { get => _budget ?? BudgetFor(EnvCheck.ReadRam().AvailableBytes); set => _budget = value; }
+
+    /// <summary>Half of the free memory, never below 150 MB (small heaps always work) nor above 1 GB; 400 MB when unknown.</summary>
+    public static long BudgetFor(long availableBytes) =>
+        availableBytes > 0 ? Math.Clamp(availableBytes / 2, 150L * 1024 * 1024, 1024L * 1024 * 1024) : 400L * 1024 * 1024;
+    public Action<string, int>? Progress { get; set; }
 
     /// <summary>Already computed or cached on disk; never builds.</summary>
     internal DominatorTree? CachedDominators => _dominators ??= DominatorCache.TryLoad(_path, Objects);
@@ -26,8 +29,12 @@ public sealed partial class HeapView
     public DominatorTree? Dominators()
     {
         if (CachedDominators is { } cached) return cached;
+        // Decided once per attempt: free memory changes, and the message must match the decision.
+        _unavailable = DominatorTree.EstimateBytes(Objects, _reader.EdgeCount) > DominatorBudgetBytes
+            ? $"Retained sizes are not computed for a heap this large ({Objects} objects, {_reader.EdgeCount} references) with the memory free now; sizes shown are the objects' own sizes."
+            : null;
+        if (_unavailable is not null) return null;
         var edges = Edges;
-        if (Unavailable is not null) return null;
         Progress?.Invoke("dominators", 0);
         var tree = DominatorTree.Compute(FirstEdge, edges, _sizes, Roots.Select(r => (int)r.Object), x => Progress?.Invoke("dominators", x), Cancel);
         DominatorCache.Save(_path, tree);
@@ -62,21 +69,21 @@ public sealed partial class HeapView
 
     public HeapDominatorResult DominatorRows(HeapParams p)
     {
-        if (Dominators() is not { } tree) return new(0, [], 0, true, Unavailable);
+        if (Dominators() is not { } tree) return new(0, [], 0, true, _unavailable);
         var parent = p.Parent ?? (string.IsNullOrEmpty(p.Address) ? DominatorTree.SuperRoot : Find(p.Address));
         if (p.Parent is null && !string.IsNullOrEmpty(p.Address) && Find(p.Address) < 0) throw new ProtocolException("E_BAD_REQUEST", "Unknown `address`.");
         if (parent < DominatorTree.SuperRoot || parent >= Objects) throw new ProtocolException("E_BAD_REQUEST", "Unknown `parent` object.");
         var total = ReachableBytes(tree, _sizes);
         var children = new List<int>();
-        var hasChildren = new HashSet<int>();
+        var hasChildren = new bool[Objects];
         for (var i = 0; i < Objects; i++)
         {
             if (tree.Idom[i] == parent) children.Add(i);
-            if (tree.Idom[i] >= 0) hasChildren.Add(tree.Idom[i]);
+            if (tree.Idom[i] >= 0) hasChildren[tree.Idom[i]] = true;
         }
 
         HeapDominatorRow Object(int i) => new("object", i, Hex(Addresses[i]), TypeOf(i), TypeName(TypeOf(i)), 1, _sizes[i], (long)tree.Retained[i],
-            Percent((long)tree.Retained[i], total), hasChildren.Contains(i), Freed(1, (long)tree.Retained[i]));
+            Percent((long)tree.Retained[i], total), hasChildren[i], Freed(1, (long)tree.Retained[i]));
 
         List<HeapDominatorRow> rows;
         if (p.TypeId is { } type)
@@ -100,19 +107,19 @@ public sealed partial class HeapView
     public HeapRetainedTypesResult RetainedByType(HeapParams p)
     {
         var tree = Dominators();
-        var retained = RetainedPerType();
+        var retained = tree is null ? null : RetainedPerType();
         var rows = Rows(p with { Sort = "bytes", IncludeGarbage = false }, out _, out var bytes);
         var total = tree is null ? bytes : ReachableBytes(tree, _sizes);
         var result = rows.Select(r => new HeapRetainedTypeRow(r.TypeId, r.Type, r.Module, r.Count, r.Bytes,
                 retained is null ? null : (long)retained[r.TypeId], retained is null ? null : Percent((long)retained[r.TypeId], total), r.IsUserType))
             .OrderByDescending(r => r.RetainedBytes ?? r.Bytes).ThenBy(r => r.Type, StringComparer.Ordinal).ToList();
         return new(result.Count, result.Skip(Math.Max(0, p.Offset)).Take(Page(p.Limit)).ToList(), total, Partial || tree is null,
-            tree is null ? Unavailable : Partial ? "The snapshot is partial: some references are missing." : null);
+            tree is null ? _unavailable : Partial ? "The snapshot is partial: some references are missing." : null);
     }
 
     public HeapDominatorResult TopRetained(HeapParams p)
     {
-        if (Dominators() is not { } tree) return new(0, [], 0, true, Unavailable);
+        if (Dominators() is not { } tree) return new(0, [], 0, true, _unavailable);
         var total = ReachableBytes(tree, _sizes);
         var limit = Page(p.Limit);
         var keep = Math.Max(0, p.Offset) + limit;
@@ -126,12 +133,14 @@ public sealed partial class HeapView
             top.Enqueue(i, tree.Retained[i]);
             if (top.Count > keep) top.Dequeue();
         }
-        var parents = tree.Idom.Where(d => d >= 0).ToHashSet();
+        var parents = new bool[Objects];
+        foreach (var d in tree.Idom)
+            if (d >= 0) parents[d] = true;
         var best = new List<int>();
         while (top.TryDequeue(out var i, out _)) best.Add(i);
         best.Reverse();
         var rows = best.Skip(Math.Max(0, p.Offset)).Select(i => new HeapDominatorRow("object", i, Hex(Addresses[i]), TypeOf(i), TypeName(TypeOf(i)), 1,
-            _sizes[i], (long)tree.Retained[i], Percent((long)tree.Retained[i], total), parents.Contains(i), Freed(1, (long)tree.Retained[i]))).ToList();
+            _sizes[i], (long)tree.Retained[i], Percent((long)tree.Retained[i], total), parents[i], Freed(1, (long)tree.Retained[i]))).ToList();
         return new(count, rows, total, Partial, Partial ? "The snapshot is partial: some references are missing." : null);
     }
 }

@@ -12,12 +12,14 @@ export const CPU = {
   },
   loading: 'Reading the recording…',
   analyzing: 'First look at this recording: building the call tree. This only happens once.',
+  notRecorded: { title: 'CPU time was not recorded', text: 'This recording has no call-stack samples (Memory profile). Record again with the CPU profile.' },
   empty: { title: 'No samples here', text: 'Nothing was sampled for this selection. Clear the time range, show idle threads, or pick “All samples”.' },
   noSession: { title: 'Open a recording first', text: 'Record your app, or open a recording from Sessions.', action: 'Go to Sessions' },
   retry: 'Try again',
   quality: {
     lost: (n: number) => `${n.toLocaleString('en-US')} events were lost while recording. Numbers are close, but not exact.`,
     partial: 'This recording is incomplete (it was cut off or hit a limit). Numbers cover only what was recorded.',
+    cappedAt: (t: string) => `The sample limit was reached at ${t}: nothing the CPU did after that is included.`,
     hidden: (n: number) => `${n.toLocaleString('en-US')} samples from idle runtime threads are hidden.`,
   },
   takeaway: {

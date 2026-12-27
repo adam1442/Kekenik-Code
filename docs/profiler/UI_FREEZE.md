@@ -34,9 +34,9 @@ Each sample votes with its duration. Within a stack the **outermost** matching f
 | `kind` | Frame name starts with | Plain words |
 |---|---|---|
 | `sleep` | `System.Threading.Thread.Sleep` | `Thread.Sleep` on the UI thread |
-| `syncOverAsync` | `Task.Wait`, `Task.InternalWait`, `Task.SpinThenBlockingWait`, `Task<…>` / ``Task`1.get_Result``, `TaskAwaiter` | waiting for a task (`.Result`, `.Wait()`, `GetResult()`) |
+| `syncOverAsync` | `Task.Wait`, `Task.InternalWait`, `Task.SpinThenBlockingWait`; only while the thread is not running: `Task.get_Result` / `GetResultCore`, `TaskAwaiter.GetResult` (table: `WaitClassifier.cs`) | waiting for a task (`.Result`, `.Wait()`, `GetResult()`) |
 | `lock` | `Monitor.Enter/ReliableEnter/TryEnter`, `Lock.Enter/TryEnter`, `SemaphoreSlim.Wait`, `ReaderWriterLockSlim.`, `Mutex.` | waiting for a lock |
-| `syncIo` | `System.IO.File.*`, `FileStream`, `RandomAccess`, `StreamReader.Read`, `StreamWriter`, `Directory`, `Socket.Receive/Send/Connect`, `NetworkStream.Read`, `HttpClient.Send`, `Dns.GetHost`, `SqlClient` | disk or network on the UI thread |
+| `syncIo` | `System.IO.File.*`, `FileStream`, `RandomAccess`, `StreamReader.Read`, `StreamWriter`, `Directory`, `Socket.Receive/Send/Connect/Accept/Poll/Select`, pipe reads, `NetworkStream.Read`, `HttpClient.Send`, `Dns.GetHost`, `SqlClient` | disk or network on the UI thread |
 | `busy` | none of the above, running managed code | the UI thread is computing |
 | `unknown` | none of the above, outside managed code | native work or an unrecognised wait |
 
@@ -61,5 +61,7 @@ actually on top. `stack` = the most frequent stack (leaf first, ≤ 20).
 
 - Message boxes, file dialogs, drag-and-drop and `Window.DragMove` run their own message loop and are not reported.
 - A gap of more than 1 s between samples that a GC pause does not explain ends the stretch: missing data is not a freeze.
-- Waits that raise no contention event appear in **Lock waits** as *Estimated* rows.
+- Waits that raise no contention event appear in **Lock waits** as *Estimated* rows. They come from the samples of
+  every thread (not only the UI thread), skip parked runtime threads and stacks without user code, and need 10 ms or
+  more at one site.
 - Limit: dragging a window by its title bar stays in native code and can still be reported as `unknown`.

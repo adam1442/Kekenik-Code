@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using ProfilerHost.Core.Capture;
+using ProfilerHost.Core.Heap;
 using ProfilerHost.Core.Protocol;
 using ProfilerHost.Core.Store;
 using Xunit;
@@ -65,6 +66,124 @@ public sealed class StoreTests : IDisposable
         Assert.Single(SessionStore.List(_root, "ws", 0, 50).Sessions);
     }
 
+    private string QuickSnapshot(string id, int day, int bytes)
+    {
+        var dir = Path.Combine(SessionStore.WorkspaceDir(_root, "ws"), SnapshotStore.Folder, id);
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, SnapshotStore.HeapFile), new byte[bytes]);
+        SnapshotStore.Write(dir, new SnapshotInfo { SnapshotId = id, Name = "quick one", TakenUtc = $"2026-01-{day:00}T00:00:00Z" });
+        return dir;
+    }
+
+    [Fact]
+    public void Quota_goes_by_age_across_workspaces_and_snapshots_and_reports_it_once()
+    {
+        Add("third", 3, 5000);
+        Add("first", 1, 5000, workspace: "other");
+        QuickSnapshot("snap-second", 2, 5000);
+        Add("newest", 4, 5000);
+
+        var events = new List<SessionsEvictedData>();
+        var deleted = SessionStore.EnforceQuota(_root, 7_000, evicted: events.Add);
+
+        Assert.Equal(["first", "snap-second", "third"], deleted);
+        var report = Assert.Single(events).Sessions;
+        Assert.Equal(deleted, report.Select(r => r.Id));
+        Assert.Equal(("session", "other"), (report[0].Kind, report[0].WorkspaceKey));
+        Assert.Equal(("snapshot", "ws", "quick one"), (report[1].Kind, report[1].WorkspaceKey, report[1].Title));
+        Assert.All(report, r => Assert.True(r.Bytes >= 5000));
+
+        SessionStore.EnforceQuota(_root, long.MaxValue, evicted: events.Add);
+        Assert.Single(events); // nothing deleted, nothing said
+    }
+
+    [Fact]
+    public void Pinned_sessions_are_never_evicted_and_the_pin_survives_a_rewrite()
+    {
+        var dir = Add("baseline", 1, 5000);
+        Add("later", 2, 5000);
+        Assert.True(SessionStore.Pin(_root, "ws", "baseline", true).Pinned);
+        Expire(dir);
+        // A recording or analysis writes its own copy, which knows nothing of the pin.
+        SessionStore.Write(dir, new SessionInfo { SessionId = "baseline", CreatedUtc = "2026-01-01T00:00:00Z", State = "analyzed" });
+        Assert.True(SessionStore.List(_root, "ws", 0, 50).Sessions.Single(s => s.SessionId == "baseline").Pinned);
+
+        Assert.Equal(["later"], SessionStore.EnforceQuota(_root, 0));
+
+        Assert.False(SessionStore.Pin(_root, "ws", "baseline", false).Pinned);
+        Expire(dir);
+        Assert.Equal(["baseline"], SessionStore.EnforceQuota(_root, 0));
+        Assert.Equal("E_SESSION_NOT_FOUND", Assert.Throws<ProtocolException>(() => SessionStore.Pin(_root, "ws", "gone", true)).Code);
+    }
+
+    /// <summary>Makes the last read older than the protection time.</summary>
+    private static void Expire(string dir, TimeSpan? age = null) =>
+        File.SetLastWriteTimeUtc(Path.Combine(dir, ".used"), DateTime.UtcNow - (age ?? SessionStore.InUseFor + TimeSpan.FromMinutes(1)));
+
+    [Fact]
+    public void A_session_read_lately_by_any_window_is_not_evicted_until_the_mark_expires()
+    {
+        var shown = Add("shown", 1, 5000);
+        Add("idle", 2, 5000);
+        _ = SessionStore.Open(_root, "ws", "shown"); // what session.open, queries and analysis go through
+
+        Assert.Equal(["idle"], SessionStore.EnforceQuota(_root, 0));
+
+        // No process holds anything: after a crash the mark just runs out.
+        Expire(shown);
+        Assert.Equal(["shown"], SessionStore.EnforceQuota(_root, 0));
+    }
+
+    [Fact]
+    public void Reading_a_snapshot_protects_it_or_the_session_that_owns_it()
+    {
+        var quick = QuickSnapshot("snap-quick", 1, 5000);
+        var owner = Add("owner", 2, 5000);
+        var owned = Path.Combine(owner, SnapshotStore.Folder, "snap-owned");
+        Directory.CreateDirectory(owned);
+        SnapshotStore.Write(owned, new SnapshotInfo { SnapshotId = "snap-owned", SessionId = "owner", TakenUtc = "2026-01-02T00:00:00Z" });
+        _ = SnapshotStore.Find(_root, "ws", null, "snap-quick");
+        _ = SnapshotStore.Find(_root, "ws", "owner", "snap-owned");
+
+        Assert.Empty(SessionStore.EnforceQuota(_root, 0));
+
+        Expire(quick);
+        Expire(owner);
+        Assert.Equal(["snap-quick", "owner"], SessionStore.EnforceQuota(_root, 0));
+    }
+
+    [Fact]
+    public void An_unreadable_session_json_is_dated_by_its_folder()
+    {
+        Add("old", 1, 5000); // January 2026, older than the folder below
+        var broken = Add("broken", 2, 5000);
+        File.WriteAllText(Path.Combine(broken, SessionStore.SessionFile), "{ not json");
+
+        Assert.Equal(["old"], SessionStore.EnforceQuota(_root, 7_000)); // an empty date would have made `broken` go first
+        Assert.Equal(["broken"], SessionStore.EnforceQuota(_root, 0));
+    }
+
+    [Fact]
+    public void A_session_json_of_something_else_is_left_alone()
+    {
+        var dir = Path.Combine(_root, "project", "config");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, SessionStore.SessionFile), "{ \"user\": 1 }");
+
+        Assert.Empty(SessionStore.EnforceQuota(_root, 0));
+        Assert.True(File.Exists(Path.Combine(dir, SessionStore.SessionFile)));
+    }
+
+    [Fact]
+    public void The_list_says_how_much_disk_all_workspaces_use()
+    {
+        Add("a", 1, 5000);
+        Add("b", 2, 5000, workspace: "other");
+        QuickSnapshot("snap-c", 3, 5000);
+        Assert.True(SessionStore.List(_root, "ws", 0, 1).UsedBytes >= 15_000);
+        Assert.True(SessionStore.List(_root, "empty", 0, 1).UsedBytes >= 15_000);
+    }
+
     [Theory]
     [InlineData("..", "s")]
     [InlineData("ws", "../x")]
@@ -85,8 +204,15 @@ public class CaptureUnitTests
         Assert.Equal(0, Runtime(8).Keywords & RuntimeKeywords.AllocationSampling);
         Assert.Equal(System.Diagnostics.Tracing.EventLevel.Verbose, Runtime(8).Level);
         foreach (var id in CaptureProfiles.Ids) Assert.Contains(CaptureProfiles.Get(id, new CaptureOptions()).Providers, p => p.Name == CaptureProfiles.Counters);
-        Assert.DoesNotContain(CaptureProfiles.Get("cpu", new CaptureOptions()).Providers, p => p.Name.StartsWith("System.Net"));
-        Assert.Contains(CaptureProfiles.Get("cpu", new CaptureOptions(NetworkEvents: true)).Providers, p => p.Name == "System.Net.Http");
+        // Nothing reads network, GC survival or wait-handle events, so no setting or runtime may turn them on.
+        foreach (var id in CaptureProfiles.Ids)
+            foreach (var major in new[] { 8, 9, 10 })
+            {
+                var providers = CaptureProfiles.Get(id, new CaptureOptions(major, NetworkEvents: true, GcSurvival: true)).Providers;
+                Assert.DoesNotContain(providers, p => p.Name.StartsWith("System.Net", StringComparison.Ordinal));
+                var keywords = providers.Single(p => p.Name == CaptureProfiles.Runtime).Keywords;
+                Assert.Equal(0, keywords & (RuntimeKeywords.GCHeapSurvivalAndMovement | RuntimeKeywords.WaitHandle));
+            }
         Assert.Throws<ProtocolException>(() => CaptureProfiles.Get("nope", new CaptureOptions()));
     }
 

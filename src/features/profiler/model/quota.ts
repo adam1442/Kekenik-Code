@@ -3,9 +3,9 @@ import { formatMB } from '../ui/kit/chartMath';
 
 export interface QuotaSummary { usedBytes: number; quotaBytes: number; percent: number; tone: 'ok' | 'warn' | 'bad'; text: string }
 
-/** Disk use of the listed sessions against the quota (UI display only; the host enforces the quota). */
-export function quotaSummary(sessions: readonly Pick<Session, 'fileBytes'>[], quotaMB: number): QuotaSummary {
-  const usedBytes = sessions.reduce((s, x) => s + (x.fileBytes || 0), 0);
+/** Disk use against the quota (UI display only; the host enforces it). Without the host's figure: the listed traces. */
+export function quotaSummary(sessions: readonly Pick<Session, 'fileBytes'>[], quotaMB: number, measuredBytes?: number | null): QuotaSummary {
+  const usedBytes = measuredBytes ?? sessions.reduce((s, x) => s + (x.fileBytes || 0), 0);
   const quotaBytes = Math.max(1, quotaMB) * 1024 * 1024;
   const percent = Math.min(100, (usedBytes / quotaBytes) * 100);
   return { usedBytes, quotaBytes, percent, tone: percent >= 95 ? 'bad' : percent >= 80 ? 'warn' : 'ok', text: `${formatMB(usedBytes)} of ${formatMB(quotaBytes)} used` };
