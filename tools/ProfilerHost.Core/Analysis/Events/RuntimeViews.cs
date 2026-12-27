@@ -500,7 +500,8 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
     /// <summary>
     /// SemaphoreSlim, ReaderWriterLockSlim, Mutex, wait handles and others raise no contention event, so they are found
     /// from the stacks of every thread and listed as estimates. A stretch of samples in the same wait counts as one
-    /// wait. Parked runtime threads are skipped, and so is a stretch that contention events already measured.
+    /// wait. Skipped: parked runtime threads, stacks without any code of the user (a library thread waiting for work), and
+    /// a stretch that contention events already measured.
     /// </summary>
     private IEnumerable<LockRow> SampledLockWaits(QueryParams q, double from, double to, CancellationToken ct)
     {
@@ -529,7 +530,7 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
             if (!Wanted(q, threads[s.Thread].ThreadId)) return;
             int? site = null;
             if (s.Kind != SampleKind.Running && (s.Flags & SampleRecord.Idle) == 0 && !sites.TryGetValue(s.Node, out site))
-                sites[s.Node] = site = FreezeDetector.Classify(frames(s.Node), false) == "lock" ? Site(q, s.Node) : null;
+                sites[s.Node] = site = frames(s.Node) is var stack && stack.Any(f => f.IsUser) && FreezeDetector.Classify(stack, false) == "lock" ? Site(q, s.Node) : null;
             var t = s.TimeUs / 1000.0;
             if (open[s.Thread] is { } w && site == w.Site && t - w.Last <= maxGap) open[s.Thread] = w with { Last = t };
             else

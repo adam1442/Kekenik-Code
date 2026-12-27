@@ -126,11 +126,13 @@ public sealed class RuntimeViewTests : IDisposable
         var mutex = Stack("System.Threading.WaitHandle.WaitOne()", "System.Threading.Mutex.WaitOne()", "App.Files.Save()");
         var parked = Stack("System.Threading.LowLevelLifoSemaphore.WaitForSignal()", "System.Threading.PortableThreadPool+WorkerThread.WorkerThreadStart()");
         var monitor = Stack("System.Threading.Monitor.Enter(class System.Object)", "App.Cache.Get()");
+        var logger = Stack("System.Threading.SemaphoreSlim.Wait()", "System.Collections.Concurrent.BlockingCollection`1[System.__Canon].Take()");
         for (var t = 0; t < 1000; t += 10)
         {
             if (t < 500) cpu.Add(5, t, true, semaphore); // no window thread: a console app or a server
             if (t < 200) cpu.Add(6, t, true, mutex);
             cpu.Add(7, t, true, parked);
+            cpu.Add(9, t, true, logger);
             if (t < 300) cpu.Add(8, t, true, monitor);
         }
         var events = new EventsBuilder();
