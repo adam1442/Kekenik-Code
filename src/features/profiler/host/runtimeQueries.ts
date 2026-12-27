@@ -30,6 +30,7 @@ export class RuntimeQueries {
   private filter: RuntimeFilter;
   private abort = new AbortController();
   private readonly inFlight = new Map<string, Promise<unknown>>();
+  private readonly joined = new WeakMap<Promise<unknown>, Promise<unknown>>();
 
   constructor(private readonly client: Pick<ProfilerHostClient, 'request'>, private readonly ref: SessionRef, filter: Partial<RuntimeFilter> = {}) {
     this.filter = { ...DEFAULT_RUNTIME_FILTER, ...filter };
@@ -73,12 +74,42 @@ export class RuntimeQueries {
     return promise;
   }
 
+  /**
+   * Rows with stacks: the host cuts a page that would not fit in one protocol line, so ask for the rest until the
+   * requested number of rows (host default 100, at most 500) or the end is reached.
+   */
+  private allRows<Row, Info>(view: RuntimeView, options: Options): Promise<RuntimeResult<Row, Info>> {
+    const signal = this.abort.signal;
+    const first = this.query<Row, Info>(view, options);
+    // Callers that share the first request share the whole list too.
+    let all = this.joined.get(first) as Promise<RuntimeResult<Row, Info>> | undefined;
+    if (!all) this.joined.set(first, (all = this.rest(first, signal, view, options)));
+    return all;
+  }
+
+  private async rest<Row, Info>(
+    firstPage: Promise<RuntimeResult<Row, Info>>, signal: AbortSignal, view: RuntimeView, options: Options,
+  ): Promise<RuntimeResult<Row, Info>> {
+    const first = await firstPage;
+    const offset = options.offset ?? 0;
+    const want = options.limit ? Math.min(options.limit, 500) : 100;
+    let rows = first.rows;
+    while (rows.length < want && offset + rows.length < first.total) {
+      // A new filter between two pages must not mix old and new rows.
+      if (signal.aborted) throw new ProfilerError('E_CANCELLED', 'The request was cancelled.');
+      const next = await this.query<Row, Info>(view, { ...options, offset: offset + rows.length, limit: want - rows.length });
+      if (next.rows.length === 0) break;
+      rows = rows.concat(next.rows);
+    }
+    return rows === first.rows ? first : { ...first, rows };
+  }
+
   gcEvents(o: PageOptions & { sortByPause?: boolean } = {}) {
     const { sortByPause, ...page } = o;
     return this.query<GcEvent, GcInfo>('gc.events', { ...page, sort: sortByPause ? { key: 'pause', desc: true } : null });
   }
   allocationTypes(page: PageOptions = {}) { return this.query<AllocTypeRow, AllocInfo>('alloc.types', page); }
-  allocationSites(page: PageOptions = {}) { return this.query<AllocSiteRow, AllocInfo>('alloc.callsites', page); }
+  allocationSites(page: PageOptions = {}) { return this.allRows<AllocSiteRow, AllocInfo>('alloc.callsites', page); }
   largeAllocations(page: PageOptions = {}) { return this.query<LargeAllocRow, AllocInfo>('alloc.large', page); }
   exceptionGroups(page: PageOptions = {}) { return this.query<ExceptionGroupRow, ExceptionInfo>('exceptions.group', page); }
   exceptions(page: PageOptions = {}) { return this.query<ExceptionRow, ExceptionInfo>('exceptions.list', page); }
@@ -87,7 +118,7 @@ export class RuntimeQueries {
   startup(page: PageOptions = {}) { return this.query<JitRow, StartupInfo>('startup.summary', page); }
   counters(page: PageOptions = {}) { return this.query<CounterRow>('counters.list', page); }
   counterSeries(names: string[], points: number | null = null) { return this.query<never>('counters.series', { filter: names.join(','), points }); }
-  uiFreezes(o: PageOptions & { thresholdMs?: number } = {}) { return this.query<FreezeRow, FreezeInfo>('ui.freezes', o); }
+  uiFreezes(o: PageOptions & { thresholdMs?: number } = {}) { return this.allRows<FreezeRow, FreezeInfo>('ui.freezes', o); }
   timeline(points: number | null = null) { return this.query<never>('timeline.series', { points }); }
   markers(page: PageOptions = {}) { return this.query<MarkerRow>('timeline.markers', { limit: 500, ...page }); }
 }

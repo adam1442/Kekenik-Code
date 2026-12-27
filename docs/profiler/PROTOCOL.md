@@ -191,6 +191,9 @@ Wrappers: `host/runtimeQueries.ts`. Meaning of the numbers: GC_ANALYSIS.md, UI_F
 | `timeline.series` | none | `cpu.ui`, `cpu.pool`, `cpu.other` (running samples/s), `cpu`, `workingSet`, `gcHeap`, `gcCommitted`, `threads` (pool), `allocRate`, `exceptions`, `contentions` | `range`, `threads` (cpu.* only), `points` |
 | `timeline.markers` | `MarkerRow`: `gc` (pauses), `exception`, `contention`, `freeze`, `bookmark`, `snapshot` | | `range`, paging |
 
+`ui.freezes` and `alloc.callsites` rows carry stacks, so the host ends a page before the line limit (about 800 KB of rows,
+at least one row): a page may hold fewer than `limit` rows although `total` is larger. Ask again with a higher `offset`.
+
 All series of one answer share `t` (bucket start, ms). `v` is the largest value in the bucket; level series also have
 `min`; `null` = no data. Rate series are sums per bucket ÷ bucket width.
 

@@ -228,6 +228,47 @@ public sealed class RuntimeViewTests : IDisposable
     }
 
     [Fact]
+    public void Pages_with_many_deep_stacks_stay_under_the_protocol_line_limit()
+    {
+        var cpu = new CpuCacheBuilder();
+        var pump = cpu.Method(new("System.Windows.Threading.Dispatcher.PushFrameImpl()", "WindowsBase"));
+        var wait = cpu.Method(new("MS.Win32.UnsafeNativeMethods.GetMessageW()", "WindowsBase"));
+        var idle = cpu.Stack([wait, pump]);
+        var events = new EventsBuilder();
+        const int Sites = 150;
+        var time = 0;
+        for (var i = 0; i < Sites; i++)
+        {
+            var frames = Enumerable.Range(0, 30).Select(d => cpu.Method(new($"App.Some.Rather.Long.Namespace.Handler{i}.Level{d}({new string('x', 280)})", "App"))).Append(pump).ToList();
+            var busy = cpu.Stack(frames);
+            for (var k = 0; k < 10; k++) cpu.Add(1, time += 10, true, idle);
+            for (var k = 0; k < 20; k++) cpu.Add(1, time += 10, true, busy);
+            events.Runtime(ClrEventIds.AllocationTick, time, 1, n => n == "AllocationAmount64" ? 100_000L : n == "TypeName" ? "System.String" : null, new EventStack(busy.Node, -1));
+        }
+        var path = Path.Combine(_dir, "cpu.kca");
+        cpu.Write(path, time + 1000, 0, 1, 1);
+        var views = new RuntimeViews(new CpuViews(CpuData.TryLoad(path)!, _symbols), events.Build(1), _symbols, _dir);
+
+        foreach (var view in new[] { "ui.freezes", "alloc.callsites" })
+        {
+            var whole = views.Query(new() { View = view, Limit = 500 }, default);
+            Assert.True(JsonSerializer.SerializeToUtf8Bytes(whole, Json.Options).Length > ProtocolInfo.MaxLineBytes, "the test data must be too large for one line");
+            var ids = new List<int>();
+            var pages = 0;
+            for (; ids.Count < Sites; pages++)
+            {
+                var page = PageBudget.Apply(views.Query(new() { View = view, Limit = 500, Offset = ids.Count }, default));
+                Assert.InRange(JsonSerializer.SerializeToUtf8Bytes(page, Json.Options).Length, 1, ProtocolInfo.MaxLineBytes - 10_000);
+                Assert.Equal(Sites, page.Total);
+                Assert.NotEmpty(page.Rows);
+                ids.AddRange(page.Rows.Select(r => r is FreezeRow f ? f.Id : ((AllocSiteRow)r).Id));
+            }
+            Assert.Equal(Enumerable.Range(1, Sites), ids);
+            Assert.True(pages > 1);
+        }
+    }
+
+    [Fact]
     public void Down_sampling_keeps_peaks_and_merged_markers_keep_the_longest()
     {
         var views = Build();

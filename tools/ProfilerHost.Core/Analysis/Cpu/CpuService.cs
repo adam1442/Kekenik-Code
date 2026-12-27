@@ -61,7 +61,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         {
             if (q.View == "cpu.diff") return await DiffAsync(q, requestId, ct).ConfigureAwait(false);
             var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, q.SessionId, requestId, ct).ConfigureAwait(false);
-            var result = RuntimeViews.Handles(q.View) ? _loaded!.Value.Runtime.Query(q, ct) : views.Query(q, ct);
+            var result = RuntimeViews.Handles(q.View) ? PageBudget.Apply(_loaded!.Value.Runtime.Query(q, ct)) : views.Query(q, ct);
             // A recording that was cut off is incomplete even when nothing was counted as lost.
             return SessionStore.Open(q.SessionsDir, q.WorkspaceKey, q.SessionId).Partial ? result with { Partial = true } : result;
         }
