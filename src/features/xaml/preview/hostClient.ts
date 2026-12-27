@@ -124,8 +124,8 @@ export class PreviewHostClient {
       throw new PreviewError('disabled', 'XAML preview is disabled.');
     }
     if (!isTrusted()) {
-      // Loading the project's assemblies into the preview host executes workspace code.
-      patchHost({ state: 'disabled', message: 'Restricted Mode — the XAML preview loads your project’s assemblies. Trust this workspace to enable it.', help: undefined });
+      // Workspace Trust: no process is started for a restricted workspace (loading project assemblies has its own gate, see trust.ts).
+      patchHost({ state: 'disabled', message: 'Restricted Mode — the XAML preview runs a separate host process on this workspace’s files. Trust this workspace to enable it.', help: undefined });
       throw new PreviewError('disabled', 'XAML preview needs a trusted workspace.');
     }
     this.stopping = false;

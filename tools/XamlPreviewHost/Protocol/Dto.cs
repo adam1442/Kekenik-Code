@@ -20,7 +20,8 @@ public sealed class Request
     /// <summary>Extra directories assemblies may be loaded from (in addition to projectDir).</summary>
     public List<string>? AssemblyDirs { get; set; }
     public bool LoadAssemblies { get; set; }
-    /// <summary>The editor asserts the workspace is trusted. Required for loadAssemblies to have any effect.</summary>
+    /// <summary>The user confirmed that project code may run (the host only starts in trusted workspaces at all). Required for
+    /// loadAssemblies; false = restricted preview.</summary>
     public bool Trusted { get; set; }
     /// <summary>Why loadAssemblies is false: off | untrusted | notBuilt. Only used to word warnings.</summary>
     public string? AssemblyState { get; set; }

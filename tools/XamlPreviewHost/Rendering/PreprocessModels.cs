@@ -12,7 +12,7 @@ internal sealed class PreprocessOptions
     public string AssemblyReason = AssemblyHints.Reason(AssemblyStatus.NotRequested);
     /// <summary>Effective WPF major of the host; the Fluent dictionaries exist from 9 on.</summary>
     public int WpfMajor = int.MaxValue;
-    /// <summary>Workspace not trusted: elements that can execute code or touch the network (ObjectDataProvider, ...) are removed.</summary>
+    /// <summary>Restricted preview (the request is not <c>trusted</c>: project code was not allowed): elements that can execute code or touch the network (ObjectDataProvider, ...) are removed.</summary>
     public bool Sandbox;
     /// <summary>Host WPF major &lt; 10: expand <c>Grid ColumnDefinitions="…"</c> shorthand into property elements.</summary>
     public bool GridShorthandPolyfill;

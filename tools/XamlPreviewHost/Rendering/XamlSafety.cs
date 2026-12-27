@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace XamlPreviewHost.Rendering;
 
-/// <summary>What a restricted (not trusted) load takes out of a document before XamlReader sees it.</summary>
+/// <summary>What a restricted (project code not allowed) load takes out of a document before XamlReader sees it.</summary>
 internal sealed class RestrictedPlan
 {
     /// <summary>Elements to remove → (warning, element whose x:Key disappears with it).</summary>
@@ -111,7 +111,7 @@ internal static class XamlSafety
         // Compatibility switches make the parser read content the preprocessor treats as ignorable.
         if (uri == Mc && local == "AlternateContent")
         {
-            Drop(n, plan, "<" + n.Name + "> removed: compatibility switches are not evaluated in an untrusted workspace.");
+            Drop(n, plan, "<" + n.Name + "> removed: compatibility switches are not evaluated in restricted preview.");
             return;
         }
         if (uri == X && local is "Arguments" or "FactoryMethod")
@@ -132,7 +132,7 @@ internal static class XamlSafety
         string? required = !isXElement ? null : local is "Static" or "StaticExtension" ? "Member" : local is "Type" or "TypeExtension" ? "TypeName" : null;
         if (required != null && ((n.Attr(required) ?? n.Attr("Type")) == null || n.Children.Count > 0))
         {
-            Drop(n, plan, "<" + n.Name + "> removed: only the " + required + "=\"…\" form is allowed in an untrusted workspace.");
+            Drop(n, plan, "<" + n.Name + "> removed: only the " + required + "=\"…\" form is allowed in restricted preview.");
             return;
         }
         // <Style.TargetType>p:T</Style.TargetType>, <Setter.Property>p:T.Name</Setter.Property>
@@ -157,7 +157,7 @@ internal static class XamlSafety
                     DropOwner(n, n, plan);
                     return;
                 }
-                plan.Warnings.Add("x:FactoryMethod was removed: it runs code and the workspace is not trusted.");
+                plan.Warnings.Add("x:FactoryMethod was removed: it runs code and the preview is restricted (project code was not allowed).");
                 continue;
             }
             if (auri == Mc && al == "ProcessContent")
@@ -173,12 +173,12 @@ internal static class XamlSafety
                 {
                     Drop(n, plan, al is "TargetType" or "DataType"
                         ? "<" + n.Name + "> removed: it targets a type from an unresolved namespace."
-                        : "<" + n.Name + "> removed: '" + XmlText.Decode(a.Value) + "' is not a safe framework type and the workspace is not trusted.");
+                        : "<" + n.Name + "> removed: '" + XmlText.Decode(a.Value) + "' is not a safe framework type and the preview is restricted (project code was not allowed).");
                     return;
                 }
             }
             plan.Attrs.Add(a);
-            plan.Warnings.Add("Attribute '" + a.Name + "' removed: it refers to something that is not a safe framework type, and the workspace is not trusted.");
+            plan.Warnings.Add("Attribute '" + a.Name + "' removed: it refers to something that is not a safe framework type, and the preview is restricted (project code was not allowed).");
         }
 
         foreach (var c in n.Children) Visit(c, new Ns(ns, c), src, plan);
@@ -210,9 +210,9 @@ internal static class XamlSafety
     private static void DropOwner(XNode directive, XNode? owner, RestrictedPlan plan)
     {
         if (owner is { Parent: not null })
-            Drop(owner, plan, "<" + owner.Name + "> removed: x:FactoryMethod / x:Arguments can run code and the workspace is not trusted.");
+            Drop(owner, plan, "<" + owner.Name + "> removed: x:FactoryMethod / x:Arguments can run code and the preview is restricted (project code was not allowed).");
         else if (directive != owner)
-            Drop(directive, plan, "<" + directive.Name + "> removed: it can run code and the workspace is not trusted.");
+            Drop(directive, plan, "<" + directive.Name + "> removed: it can run code and the preview is restricted (project code was not allowed).");
     }
 
     /// <summary>Only whitespace and comments between the child elements.</summary>

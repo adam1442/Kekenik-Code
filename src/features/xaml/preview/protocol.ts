@@ -45,6 +45,7 @@ export interface RenderRequest {
   appXamlPath?: string;
   resourceDictionaries?: string[];
   loadAssemblies?: boolean;
+  /** Project code may run (the assembly confirmation), not workspace trust: the host only starts in trusted workspaces. */
   trusted?: boolean;
   /** Why the editor did not ask for assemblies; lets the host word its warnings truthfully. Absent when loading is requested. */
   assemblyState?: 'off' | 'untrusted' | 'notBuilt';

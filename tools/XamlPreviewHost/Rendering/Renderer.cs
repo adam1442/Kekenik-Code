@@ -255,7 +255,7 @@ internal sealed class Renderer : IDisposable
         // ---- phase 2: project assemblies (trusted workspaces only)
         bool trusted = req.Trusted;
         if (req.LoadAssemblies && !trusted)
-            warnings.Add("Project assemblies were not loaded: the workspace is not trusted.");
+            warnings.Add("Project assemblies were not loaded: running project code was not confirmed.");
         var status = req.LoadAssemblies ? AssemblyStatus.Untrusted : AssemblyHints.FromState(req.AssemblyState);
         string? loadError = null;
         if (req.LoadAssemblies && trusted)

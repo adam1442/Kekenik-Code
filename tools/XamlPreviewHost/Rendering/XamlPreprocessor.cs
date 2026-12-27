@@ -200,7 +200,7 @@ internal sealed partial class XamlPreprocessor
         {
             string? dk = KeyOf(n, scope);
             if (dk != null) res.RemovedKeys.Add(dk);
-            Warn("<" + n.Name + "> removed: it can run code or access the network and the workspace is not trusted.");
+            Warn("<" + n.Name + "> removed: it can run code or access the network and the preview is restricted (project code was not allowed).");
             Remove(n);
             return;
         }

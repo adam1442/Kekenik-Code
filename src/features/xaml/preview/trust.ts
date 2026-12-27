@@ -2,8 +2,9 @@ import { platform } from '@/app/services';
 import { normalizeKey } from '@/platform/path';
 
 /**
- * No workspace-trust feature exists in this code base yet (D-25B-4), so loading project assemblies is gated by an explicit one-time
- * confirmation stored per workspace (KeyValueStore). If a trust service appears later, replace `isAssemblyTrusted` only.
+ * Two separate gates. Workspace Trust (`features/trust/trustCore`, checked by `hostClient`) decides whether the preview host may
+ * start at all. On top of it, loading project assemblies runs project code, so it needs its own confirmation per project: a "Yes"
+ * is stored (KeyValueStore), a "No" lasts until the app is closed.
  */
 const key = (root: string): string => `xaml.preview.assemblyTrust:${normalizeKey(root)}`;
 
