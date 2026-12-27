@@ -22,6 +22,7 @@ internal static class XamlSafety
     private const string Presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
     private const string X = "http://schemas.microsoft.com/winfx/2006/xaml";
     private const string Mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    private const string Blend = "http://schemas.microsoft.com/expression/blend/2008";
     private const string Clr = "clr-namespace:";
 
     private static readonly HashSet<string> CoreAssemblies = new(StringComparer.OrdinalIgnoreCase)
@@ -178,7 +179,8 @@ internal static class XamlSafety
                 }
             }
             plan.Attrs.Add(a);
-            plan.Warnings.Add("Attribute '" + a.Name + "' removed: it refers to something that is not a safe framework type, and the preview is restricted (project code was not allowed).");
+            // {d:DesignInstance local:Vm} is in almost every view: dropping it changes nothing, so it is not worth a warning.
+            if (auri != Blend) plan.Warnings.Add("Attribute '" + a.Name + "' removed: it refers to something that is not a safe framework type, and the preview is restricted (project code was not allowed).");
         }
 
         foreach (var c in n.Children) Visit(c, new Ns(ns, c), src, plan);

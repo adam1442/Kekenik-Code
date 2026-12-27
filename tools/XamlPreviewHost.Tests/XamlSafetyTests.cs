@@ -94,6 +94,14 @@ public class XamlSafetyTests
     [InlineData("d:Text=\"{x:Static evil:Secrets.Value}\"")]
     public void Unsafe_references_are_removed(string attr) => Assert.Single(Plan("<TextBlock " + attr + "/>").Attrs);
 
+    [Fact]
+    public void A_design_instance_of_a_project_type_is_dropped_without_a_warning()
+    {
+        var p = Plan("<TextBlock d:DataContext=\"{d:DesignInstance Type=local:Vm}\"/>");
+        Assert.Equal(new[] { "d:DataContext" }, Attrs(p));
+        Assert.Empty(p.Warnings);
+    }
+
     [Theory]
     [InlineData("Foreground=\"{x:Static SystemColors.ControlTextBrush}\"")]
     [InlineData("Foreground=\"{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}\"")]
