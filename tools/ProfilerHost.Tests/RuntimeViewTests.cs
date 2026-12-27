@@ -5,6 +5,7 @@ using ProfilerHost.Core.Analysis.Cpu;
 using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Analysis.Symbols;
 using ProfilerHost.Core.Capture;
+using ProfilerHost.Core.Insights;
 using ProfilerHost.Core.Protocol;
 using ProfilerHost.Core.Store;
 using Xunit;
@@ -151,6 +152,26 @@ public sealed class RuntimeViewTests : IDisposable
         Assert.Equal((500.0, 300.0, 200.0), (rows[0].TotalWaitMs, rows[1].TotalWaitMs, rows[2].TotalWaitMs));
         Assert.Equal([1, 2, 3], rows.Select(r => r.Id));
         Assert.Equal("Files.Save", Assert.Single(Rows("files")).Method!.Name);
+    }
+
+    [Fact]
+    public void Large_allocation_totals_cover_more_than_one_page()
+    {
+        var cpu = new CpuCacheBuilder();
+        var events = new EventsBuilder();
+        for (var i = 0; i < 700; i++)
+        {
+            var map = new Dictionary<string, object> { ["AllocationAmount64"] = 102_400, ["ObjectSize"] = 100_000, ["AllocationKind"] = 1, ["TypeName"] = "System.Byte[]" };
+            events.Runtime(ClrEventIds.AllocationTick, i, 2, n => map.GetValueOrDefault(n), EventStack.None);
+        }
+        var path = Path.Combine(_dir, "cpu.kca");
+        cpu.Write(path, 1000, 0, 1, 1);
+        var views = new RuntimeViews(new CpuViews(CpuData.TryLoad(path)!, _symbols), events.Build(1), _symbols, _dir);
+
+        var input = InsightInputBuilder.Build(views, new SessionInfo { Profile = "memory", DurationMs = 1000 },
+            new InsightsParams { SessionId = "s", SessionsDir = _dir, WorkspaceKey = "ws" }, default);
+
+        Assert.Equal((700L, 70_000_000L), (input.LargeAllocs.Count, input.LargeAllocs.Bytes));
     }
 
     [Theory]

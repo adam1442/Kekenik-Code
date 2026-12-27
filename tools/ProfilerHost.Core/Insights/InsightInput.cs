@@ -48,7 +48,7 @@ public sealed class InsightInput
     public IReadOnlyList<GcRecord> Gcs { get; set; } = [];
     public AllocInfo? Alloc { get; set; }
     public IReadOnlyList<AllocTypeRow> AllocTypes { get; set; } = [];
-    public IReadOnlyList<LargeAllocRow> LargeAllocs { get; set; } = [];
+    public LargeAllocTotals LargeAllocs { get; set; } = new(0, 0, null, null);
     public ExceptionInfo? Exceptions { get; set; }
     public IReadOnlyList<ExceptionGroupRow> ExceptionGroups { get; set; } = [];
     public LockInfo? Locks { get; set; }

@@ -67,7 +67,7 @@ public static partial class InsightInputBuilder
             Gcs = events.Header.Gcs,
             Alloc = alloc.Info as AllocInfo,
             AllocTypes = Rows<AllocTypeRow>(alloc),
-            LargeAllocs = Rows<LargeAllocRow>(Runtime("alloc.large", 500)),
+            LargeAllocs = rv.LargeAllocations(baseQuery),
             Exceptions = exceptions.Info as ExceptionInfo,
             ExceptionGroups = Rows<ExceptionGroupRow>(exceptions),
             Locks = locks.Info as LockInfo,

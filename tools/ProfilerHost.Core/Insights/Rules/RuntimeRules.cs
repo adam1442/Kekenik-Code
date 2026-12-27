@@ -150,18 +150,19 @@ public sealed class GcLohChurnRule : Rule
 
     public override IReadOnlyList<Finding> Evaluate(InsightInput i)
     {
-        var bytes = (double)i.LargeAllocs.Sum(a => a.ObjectBytes);
-        var rate = bytes / i.Seconds;
-        var byAlloc = i.LargeAllocs.Count >= T.LohMinLargeObjects && rate >= T.LohBytesPerSec;
+        var large = i.LargeAllocs;
+        var bytes = (double)large.Bytes;
+        // A cut list only covers the start of the recording.
+        var rate = bytes / (large.CutOffMs is { } cut ? Math.Clamp(cut / 1000, 0.001, i.Seconds) : i.Seconds);
+        var byAlloc = large.Count >= T.LohMinLargeObjects && rate >= T.LohBytesPerSec;
         var lohGen2 = i.Gcs.Count(g => g.Generation == 2 && string.Equals(g.Reason, "AllocLarge", StringComparison.OrdinalIgnoreCase));
         var byGc = lohGen2 >= T.Gen2MinCount && lohGen2 / i.Seconds >= T.Gen2PerSecond;
         if (!byAlloc && !byGc) return None;
-        var top = i.LargeAllocs.GroupBy(a => a.Method?.MethodId).OrderByDescending(g => g.Sum(a => a.ObjectBytes)).FirstOrDefault()?.First().Method;
         var ev = new List<Evidence>();
-        if (byAlloc) ev.Add(E("Large objects (estimate)", $"{i.LargeAllocs.Count} / {Fmt.Bytes(bytes)}", null, $">= {T.LohMinLargeObjects} and >= {Fmt.Bytes(T.LohBytesPerSec)}/s"));
+        if (byAlloc) ev.Add(E("Large objects (estimate)", $"{large.Count} / {Fmt.Bytes(bytes)}", null, $">= {T.LohMinLargeObjects} and >= {Fmt.Bytes(T.LohBytesPerSec)}/s"));
         if (byGc) ev.Add(E("Full collections caused by large objects", lohGen2.ToString(), null, $">= {T.Gen2MinCount}"));
         return [Make(Severity.Warning, byAlloc ? Confidence.Estimated : Confidence.Measured, Scale(Math.Max(rate, lohGen2 * 5e6), T.LohBytesPerSec, 200e6, 30, 65),
-            V(("count", byAlloc ? i.LargeAllocs.Count : lohGen2), ("size", Fmt.Bytes(bytes)), ("rate", Fmt.Bytes(rate))), ev, [Loc(top)], null, new RelatedView("memory", null, null))];
+            V(("count", byAlloc ? large.Count : lohGen2), ("size", Fmt.Bytes(bytes)), ("rate", Fmt.Bytes(rate))), ev, [Loc(large.TopMethod)], null, new RelatedView("memory", null, null))];
     }
 }
 

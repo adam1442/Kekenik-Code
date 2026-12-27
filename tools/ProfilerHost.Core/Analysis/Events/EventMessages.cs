@@ -16,6 +16,9 @@ public sealed record PauseBucket(double FromMs, double? ToMs, int Count);
 public sealed record AllocTypeRow(int Id, string TypeName, long EstimatedBytes, long? EstimatedCount, int Samples, double Percent, bool Estimate, MethodDto? TopMethod);
 public sealed record AllocSiteRow(int Id, MethodDto? Method, long EstimatedBytes, int Samples, double Percent, bool Estimate, string TopType, IReadOnlyList<MethodDto> Stack);
 public sealed record LargeAllocRow(int Id, double TimeMs, string TypeName, long ObjectBytes, int ThreadId, MethodDto? Method);
+/// <summary>Not sent to the IDE. All large object allocations of a recording; <c>CutOffMs</c> is set when later ones were not recorded.</summary>
+public sealed record LargeAllocTotals(long Count, long Bytes, MethodDto? TopMethod, double? CutOffMs);
+
 public sealed record AllocInfo(string Source, bool Estimate, long EstimatedBytes, int Samples, double? BytesPerSecond, bool Capped,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? CutOffMs = null);
 

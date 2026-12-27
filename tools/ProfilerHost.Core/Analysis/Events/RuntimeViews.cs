@@ -213,6 +213,14 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
             meta.LostEvents > 0 || meta.Capped || H.Capped, summary) { Info = info };
     }
 
+    /// <summary>Totals over every large allocation of the recording: `alloc.large` is paged in time order, so a page is not a sum.</summary>
+    public LargeAllocTotals LargeAllocations(QueryParams q)
+    {
+        var all = events.Allocations.Where(a => a.Large != 0 && a.TimeMs >= 0 && a.TimeMs <= Data.Meta.DurationMs).ToList();
+        var top = all.GroupBy(a => Site(q, a.Node)).MaxBy(g => g.Sum(a => (long)a.ObjectSize))?.Key;
+        return new(all.Count, all.Sum(a => (long)a.ObjectSize), Method(q, top), H.AllocationsCutMs);
+    }
+
     // ---- stacks and methods
 
     private bool IsUser(int method, QueryParams q)
