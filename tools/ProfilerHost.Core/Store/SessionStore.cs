@@ -257,7 +257,7 @@ public static partial class SessionStore
     // The only files the janitor may delete: the CLI's `--out` can be any folder, with files of the user in it.
     private static readonly string[] CacheLeftovers =
         [CpuService.CacheFile + ".tmp", CpuService.CacheFile + ".etlx", CpuService.CacheFile + ".etlx.new", CpuService.EventCacheFile + ".tmp"];
-    private static readonly string[] SessionLeftovers = [SessionFile + ".tmp", .. CacheLeftovers];
+    private static readonly string[] SessionLeftovers = [SessionFile + ".tmp", "markers.json.tmp", .. CacheLeftovers];
 
     /// <summary>
     /// Removes what a killed host left behind: half-written files and the large `.etlx` conversion. Only known names,

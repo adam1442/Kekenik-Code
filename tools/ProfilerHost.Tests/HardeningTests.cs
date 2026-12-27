@@ -63,6 +63,22 @@ public sealed class HardeningTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public void The_janitor_removes_a_half_written_markers_file()
+    {
+        var root = Directory.CreateTempSubdirectory("kk-markers-").FullName;
+        try
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root, "ws", "s1")).FullName;
+            File.WriteAllText(Path.Combine(dir, SessionStore.SessionFile), "{}");
+            var left = Path.Combine(dir, "markers.json.tmp");
+            File.WriteAllText(left, "[");
+            Assert.Equal(1, SessionStore.RemoveTempFiles(root, TimeSpan.Zero));
+            Assert.False(File.Exists(left));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void The_janitor_leaves_the_users_files_in_the_output_folder()
     {
         // `collect --out <dir>`: the folder may be a project folder full of unrelated files.
