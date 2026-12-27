@@ -55,7 +55,7 @@ record HelloParams(int ProtocolMin, int ProtocolMax, ClientInfo Client);
 record HelloResult(string HostVersion, int ProtocolVersion, string RuntimeVersion, string Arch, string Os, int Pid, string[] Capabilities);
 ```
 Current capabilities: `cancel`, `env.check`, `listProcesses`, `host.log`, `session.start`, `session.stop`,
-`session.list`, `session.open`, `session.delete`, `live.subscribe`, `live.unsubscribe`, `analyze.start`, `query`, `symbols.resolve`.
+`session.list`, `session.open`, `session.delete`, `live.subscribe`, `live.unsubscribe`, `analyze.start`, `analyze.cancel`, `query`, `symbols.resolve`.
 
 ### env.check  [built]
 ```ts
@@ -123,8 +123,11 @@ without `unsubscribe`.
 `analyze.progress { requestId, phase: 'converting'|'readingMethods'|'readingSamples'|'writing', percent|null, eventsRead }`
 (at most two per second). Builds `cache/cpu.kca` once; answers at once when it is current. Sets `state: 'analyzed'`
 (an `incomplete` session stays `incomplete`), `sampleCount`, `sampleIntervalMsMedian`, `lostEvents`.
-Cancel with `cancel {targetId}`: the request fails at once, but the trace conversion step cannot be interrupted, so the
-next heavy request can get `E_BUSY` until it returns. `analyze.cancel` stays a reserved name; clients use `cancel`.
+`cancel {targetId}` fails the request at once but only stops **waiting**: there is one build per session folder, it keeps
+running, and the next request for that session waits for the same build. `analyze.cancel {sessionId, sessionsDir,
+workspaceKey} → {cancelled}` stops the build itself. The trace conversion step cannot be interrupted, so a stopped build
+ends when that step returns; a request made meanwhile waits for it and then builds again. A request for **another**
+session that needs a build gets `E_BUSY` while a build runs.
 Errors: `E_BUSY` (recording or another analysis), `E_LOW_MEMORY` (< 450 MB free), `E_LOW_DISK` (< 14 × trace size),
 `E_SESSION_CORRUPT` (no, cut-off or unreadable trace).
 

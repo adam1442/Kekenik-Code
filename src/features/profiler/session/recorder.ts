@@ -38,6 +38,7 @@ export class Recorder {
   private active: ActiveRecording | null = null;
   private cancelled = false;
   private analysisAbort: AbortController | null = null;
+  private analysing: { sessionId: string; sessionsDir: string; workspaceKey: string } | null = null;
   private offs: (() => void)[] = [];
 
   constructor(private readonly deps: RecorderDeps) {}
@@ -140,8 +141,9 @@ export class Recorder {
       this.dispatch({ type: 'analyzeProgress', phase: UI.phase.analyze[e.phase] ?? e.phase, percent: e.percent });
     });
     const release = client.hold();
+    const ref = (this.analysing = { sessionId: session.sessionId, sessionsDir: paths.sessionsDir, workspaceKey: paths.workspaceKey });
     try {
-      const r = await client.request('analyze.start', { sessionId: session.sessionId, sessionsDir: paths.sessionsDir, workspaceKey: paths.workspaceKey }, { signal: abort.signal, timeoutMs: ANALYSIS_TIMEOUT_MS });
+      const r = await client.request('analyze.start', ref, { signal: abort.signal, timeoutMs: ANALYSIS_TIMEOUT_MS });
       this.dispatch({ type: 'analyzed', session: r.summary });
       this.deps.onReady?.(r.summary);
     } catch (e) {
@@ -151,6 +153,7 @@ export class Recorder {
       off();
       release();
       this.analysisAbort = null;
+      this.analysing = null;
       this.cleanup();
     }
   }
@@ -164,7 +167,12 @@ export class Recorder {
     try { await this.active?.stop(); } catch (e) { if (isBusy(recordingState().state) && recordingState().state !== 'analyzing') this.fail(e); }
   }
 
-  cancelAnalysis(): void { this.analysisAbort?.abort(); }
+  /** The user's "cancel analysis": stops the host's work too, not only the wait for it. */
+  cancelAnalysis(): void {
+    // A host that does not know the request just keeps working, as before.
+    if (this.analysing) void this.deps.client.request('analyze.cancel', this.analysing).catch(() => {});
+    this.analysisAbort?.abort();
+  }
 
   /** Back to the start screen (only when nothing is running). */
   reset(): void { this.dispatch({ type: 'reset' }); }

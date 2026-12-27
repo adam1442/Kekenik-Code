@@ -26,9 +26,9 @@ public static class HostService
         // One gate: recording, analysis and (later) snapshots never run at the same time.
         var gate = new HeavyWorkGate();
         var engine = new CaptureEngine(server.EmitAsync, log, gate);
-        server.BusyWhen(() => engine.Busy);
         RegisterCapture(server, engine);
         var cpuService = new CpuService(gate, server.EmitAsync, log);
+        server.BusyWhen(() => engine.Busy || cpuService.Building);
         var heapService = new SnapshotService(gate, server.EmitAsync, log);
         RegisterAnalysis(server, cpuService);
         RegisterHeap(server, heapService);
@@ -82,6 +82,7 @@ public static class HostService
             return Task.CompletedTask;
         });
         server.Register("analyze.start", async (p, ct) => await cpu.AnalyzeAsync(Read<SessionRefParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
+        server.Register("analyze.cancel", (p, _) => Task.FromResult<object>(new CancelResult(cpu.CancelAnalysis(Read<SessionRefParams>(p)))));
         server.Register("query", async (p, ct) => await cpu.QueryAsync(Read<QueryParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
         server.Register("symbols.resolve", async (p, ct) => await cpu.ResolveAsync(Read<SymbolsParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
     }

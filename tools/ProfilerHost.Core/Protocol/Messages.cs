@@ -16,16 +16,14 @@ public static class ProtocolInfo
     public static readonly string[] Capabilities = [
         "cancel", "env.check", "listProcesses", "host.log",
         "session.start", "session.stop", "session.list", "session.open", "session.delete", "live.subscribe", "live.unsubscribe",
-        "analyze.start", "query", "symbols.resolve", "insights.list",
+        "analyze.start", "analyze.cancel", "query", "symbols.resolve", "insights.list",
         "snapshot.take", "snapshot.list", "snapshot.delete", "snapshot.rename",
         "heap.summary", "heap.types", "heap.instances", "heap.object", "heap.diff", "heap.trend",
     ];
 
     /// <summary>Message types that PROTOCOL.md defines but this host version does not implement yet.</summary>
     public static readonly string[] Planned =
-    [
-        "analyze.cancel",
-    ];
+    [];
 }
 
 public static class Json

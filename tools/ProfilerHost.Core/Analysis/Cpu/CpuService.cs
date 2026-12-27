@@ -18,6 +18,31 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
     private readonly SymbolResolver _symbols = new();
     private (string Dir, DateTime Stamp, CpuViews Views, RuntimeViews Runtime)? _loaded;
 
+    /// <summary>The running (or last) build. It belongs to its session folder, not to the request that started it.</summary>
+    private sealed class BuildJob(string dir)
+    {
+        public string Dir { get; } = dir;
+        /// <summary>Progress events carry the id of the latest request that waits.</summary>
+        public long RequestId;
+        /// <summary>Cancelled only by `analyze.cancel` and by shutdown. Never disposed: it has no timer and may be cancelled late.</summary>
+        public CancellationTokenSource Cancel { get; } = new();
+        public Task Task = null!;
+    }
+
+    private volatile BuildJob? _building;
+
+    /// <summary>True while an analysis runs, also when no request waits for it any more.</summary>
+    public bool Building => _building is { Task.IsCompleted: false };
+
+    /// <summary>`analyze.cancel`: stops the build of one session. Does not take the service lock, which a waiting request holds.</summary>
+    public bool CancelAnalysis(SessionRefParams p)
+    {
+        var dir = SessionStore.SessionDir(p.SessionsDir ?? "", p.WorkspaceKey ?? "", p.SessionId);
+        if (_building is not { Task.IsCompleted: false } job || job.Dir != dir) return false;
+        job.Cancel.Cancel();
+        return true;
+    }
+
     public async Task<AnalyzeResult> AnalyzeAsync(SessionRefParams p, long requestId, CancellationToken ct)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
@@ -122,12 +147,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         var events = data is null ? null : EventCache.TryLoad(eventCache);
         if (data is null || events is null)
         {
-            // The background task owns the gate and the session lock: a cancelled request is answered at once, and
-            // nothing else heavy starts until the work really ended.
-            var build = Task.Run(() => Build(session, dir, trace, cache, eventCache, requestId, ct), CancellationToken.None);
-            _ = build.ContinueWith(t => log.Warn("analysis: " + t.Exception!.InnerException!.Message), CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-            await build.WaitAsync(ct).ConfigureAwait(false);
+            await BuildOnceAsync(session, dir, trace, cache, eventCache, requestId, ct).ConfigureAwait(false);
             data = CpuData.TryLoad(cache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The analysis cache could not be read back.");
             events = EventCache.TryLoad(eventCache) ?? throw new ProtocolException("E_SESSION_CORRUPT", "The event cache could not be read back.");
         }
@@ -136,7 +156,36 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         return views;
     }
 
-    private void Build(SessionInfo session, string dir, string trace, string cache, string eventCache, long requestId, CancellationToken ct)
+    /// <summary>
+    /// Waits for the build of this session, starting one if none runs. Cancelling <paramref name="ct"/> only stops waiting:
+    /// the trace conversion cannot be interrupted, so the next request for this session picks the same build up again.
+    /// Call with the service lock held.
+    /// </summary>
+    private async Task BuildOnceAsync(SessionInfo session, string dir, string trace, string cache, string eventCache, long requestId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // A build that was told to stop may still be inside the conversion: wait it out instead of answering E_BUSY.
+        if (_building is { Cancel.IsCancellationRequested: true } stopping)
+            await Task.WhenAny(stopping.Task).WaitAsync(ct).ConfigureAwait(false);
+
+        var job = _building;
+        if (job is null || job.Task.IsCompleted)
+        {
+            var next = new BuildJob(dir) { RequestId = requestId };
+            // The background task owns the gate and the session lock: nothing else heavy starts until the work really ended.
+            var work = new Task(() => Build(session, dir, trace, cache, eventCache, next, next.Cancel.Token));
+            next.Task = work;
+            _ = work.ContinueWith(t => log.Warn("analysis: " + t.Exception!.InnerException!.Message), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            _building = job = next;
+            work.Start(TaskScheduler.Default);
+        }
+        else if (job.Dir != dir) throw new ProtocolException("E_BUSY", "Another analysis is already running.");
+        else job.RequestId = requestId;
+        await job.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private void Build(SessionInfo session, string dir, string trace, string cache, string eventCache, BuildJob job, CancellationToken ct)
     {
         using var heavy = gate.Enter("analysis");
         using var trim = new ReleaseMemory();
@@ -154,7 +203,7 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
 
         try
         {
-            TraceReader.Build(trace, cache, eventCache, p => _ = emit("analyze.progress", new AnalyzeProgressData(requestId, p.Phase, p.Percent, p.EventsRead)), ct);
+            TraceReader.Build(trace, cache, eventCache, p => _ = emit("analyze.progress", new AnalyzeProgressData(job.RequestId, p.Phase, p.Percent, p.EventsRead)), ct);
         }
         // A cut-off file ends in EndOfStreamException; other I/O errors (disk full) keep their own message.
         catch (Exception e) when (e is not (OperationCanceledException or ProtocolException or OutOfMemoryException or IOException) || e is EndOfStreamException)
@@ -185,5 +234,9 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
         catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public void Dispose() => _symbols.Dispose();
+    public void Dispose()
+    {
+        _building?.Cancel.Cancel();
+        _symbols.Dispose();
+    }
 }

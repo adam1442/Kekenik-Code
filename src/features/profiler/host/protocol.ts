@@ -232,6 +232,8 @@ export interface Requests {
   'live.subscribe': { params: LiveSubscribeParams; result: LiveSubscribeResult };
   'live.unsubscribe': { params: LiveUnsubscribeParams; result: EmptyResult };
   'analyze.start': { params: SessionRefParams; result: AnalyzeResult };
+  /** Stops the analysis of this session. A plain `cancel` only stops waiting for it. */
+  'analyze.cancel': { params: SessionRefParams; result: { cancelled: boolean } };
   query: { params: QueryParams; result: QueryResult };
   'symbols.resolve': { params: SymbolsParams; result: SymbolsResult };
   'insights.list': { params: InsightsParams; result: InsightsResult };
