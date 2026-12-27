@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ProfilerHostClient } from '@/features/profiler/host/client';
 import { HeapQueries } from '@/features/profiler/host/heapQueries';
 import { takeHeapSnapshot } from '@/features/profiler/session/snapshot';
 import { ProcessTransport, SPAWN_ENV } from '@/features/profiler/host/transport';
@@ -64,5 +65,37 @@ describe('stopping the host never kills the launched app (P-10)', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await done;
     expect(kill.mock.calls).toEqual([[false]]);
+  });
+});
+describe('a failed write to the host rejects what waits for it (P-27)', () => {
+  afterEach(() => vi.useRealTimers());
+  const broken = () => {
+    let exit: (code: number) => void = () => undefined;
+    const kill = vi.fn(async (_tree?: boolean) => undefined);
+    const h = { pid: 1, kill, write: vi.fn(async () => { throw 'EINVAL: stdin closed'; }), onStdout: () => () => undefined, onStderr: () => () => undefined, onExit: (cb: (c: number) => void) => { exit = cb; return () => undefined; } };
+    return { kill, exit: (c: number) => exit(c), transport: new ProcessTransport(h as unknown as ProcessHandle) };
+  };
+
+  it('fails the pending request at once, not after its timeout', async () => {
+    vi.useFakeTimers();
+    const { kill, transport } = broken();
+    const client = new ProfilerHostClient({ isTrusted: () => true, isEnabled: () => true, idleMinutes: () => 3, now: () => 0 });
+    client.setTransportFactory(async () => transport);
+    const failed = expect(client.ensureStarted()).rejects.toThrow(/could not write to the profiler host: EINVAL/);
+    await vi.advanceTimersByTimeAsync(500);
+    await failed;
+    expect(kill).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps the exit code when the host turns out to have exited', async () => {
+    vi.useFakeTimers();
+    const { exit, transport } = broken();
+    const onExit = vi.fn();
+    transport.onExit(onExit);
+    transport.send('{}');
+    await vi.advanceTimersByTimeAsync(10);
+    exit(150);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(onExit.mock.calls).toEqual([[150, undefined]]);
   });
 });

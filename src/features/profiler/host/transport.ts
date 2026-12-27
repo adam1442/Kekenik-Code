@@ -1,8 +1,13 @@
+import { createLogger } from '@/core/log';
 import { platform } from '@/app/services';
 import { dirname } from '@/platform/path';
 import type { ProcessHandle } from '@/platform/types';
 import { MAX_LINE_BYTES } from './protocol';
 import type { HostCommand } from './locate';
+
+const log = createLogger('profiler.host');
+/** A failed write usually means the host is exiting: wait this long for its exit code, which says why. */
+const WRITE_FAILED_GRACE_MS = 250;
 
 /** One bidirectional JSON-lines pipe to a profiler host (real process or a test fake). */
 export interface HostTransport {
@@ -88,7 +93,16 @@ export class ProcessTransport implements HostTransport {
   }
 
   send(json: string): void {
-    this.tail = this.tail.then(() => this.h.write(`${json}\n`)).catch(() => undefined);
+    this.tail = this.tail.then(() => this.h.write(`${json}\n`)).catch((e: unknown) => this.writeFailed(e));
+  }
+
+  /** A request that never reached the host would wait for its timeout: end the pipe, which rejects every request. */
+  private writeFailed(e: unknown): void {
+    if (this.done) return;
+    const why = `could not write to the profiler host: ${e instanceof Error ? e.message : String(e)}`;
+    log.warn(why);
+    const timer = setTimeout(() => { this.finish(null, why); void this.kill(); }, WRITE_FAILED_GRACE_MS);
+    void this.exited.then(() => clearTimeout(timer));
   }
 
   onMessage(cb: (l: string) => void): void { this.msg = cb; }
