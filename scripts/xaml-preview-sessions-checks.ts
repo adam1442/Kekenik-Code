@@ -647,6 +647,13 @@ async function main(): Promise<void> {
     eq('a picture below the project renders although the request is unchanged', await external('/ws/img/logo.png'), 1);
     eq('a picture elsewhere does not', await external('/other/logo.png'), 0);
 
+    r.settings.refresh = 'manual';
+    await external(files.A);
+    check('manual mode: saving the previewed file does not mark a fresh picture stale', !S(r, files.A)!.stale);
+    eq('manual mode: an external change does not render', await external('/ws/img/logo.png'), 0);
+    check('but marks the picture out of date', S(r, files.A)!.stale);
+    r.settings.refresh = 'onSave';
+
     before = count();
     r.reads.push(DICT);
     r.docs.edit(DICT, '<ResourceDictionary><!--a--></ResourceDictionary>');

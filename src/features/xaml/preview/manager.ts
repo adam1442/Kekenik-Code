@@ -500,7 +500,8 @@ export class SessionManager {
       const req = m.lastBuilt?.req;
       const roots = [req?.projectDir, ...(req?.projectDirs ?? [])].filter((r): r is string => !!r);
       const asset = assets.some((p) => roots.some((r) => isUnder(r, p, true)));
-      const files = [...m.deps, ...m.sources, ...m.loaded, this.env.depKey(m.path)];
+      // The previewed file itself: an editor reload does not count as a save. (Manual mode: the reload already marks it stale.)
+      const files = [...m.deps, ...m.sources, ...m.loaded, ...(this.effectiveMode(m.path) === 'manual' ? [] : [this.env.depKey(m.path)])];
       // `startsWith`: a whole folder was removed or renamed.
       if (!asset && !files.some((f) => keys.has(f) || [...keys].some((k) => f.startsWith(`${k}/`)))) continue;
       // The request and the tracked mtimes do not mention pictures: render even though they look unchanged.
