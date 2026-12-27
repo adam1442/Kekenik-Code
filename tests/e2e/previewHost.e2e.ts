@@ -366,6 +366,29 @@ describe('preview host with a real build', () => {
     }
   });
 
+  it('parses a cached dictionary again when its picture changes or a missing merged dictionary appears', async () => {
+    const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-dictfile-')));
+    const h = openHost();
+    const ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"';
+    try {
+      writeFileSync(`${tmp}/pic.png`, png(8, 8));
+      writeFileSync(`${tmp}/Pics.xaml`, `<ResourceDictionary ${ns}><BitmapImage x:Key="Pic" UriSource="pic.png"/></ResourceDictionary>`);
+      writeFileSync(`${tmp}/Late.xaml`, `<ResourceDictionary ${ns}><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Size.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary>`);
+      const draw = async () => {
+        const r = await h.call({ type: 'render', sessionId: 'f', xamlText: `<StackPanel ${ns}><Image Source="{StaticResource Pic}" Stretch="None" HorizontalAlignment="Left"/><Border/></StackPanel>`, xamlPath: `${tmp}/V.xaml`, projectDir: tmp, resourceDictionaries: [`${tmp}/Pics.xaml`, `${tmp}/Late.xaml`], loadAssemblies: false, trusted: false, width: 200, height: 200, dpi: 96, options: { timeoutMs: 60_000 } });
+        expect(r.error).toBeFalsy();
+        return { image: r.elements?.find((e) => e.type === 'Image')?.h, border: r.elements?.find((e) => e.type === 'Border')?.h };
+      };
+      expect(await draw()).toEqual({ image: 8, border: 0 });
+      writeFileSync(`${tmp}/pic.png`, png(16, 24));
+      writeFileSync(`${tmp}/Size.xaml`, `<ResourceDictionary ${ns}><Style TargetType="Border"><Setter Property="Height" Value="31"/></Style></ResourceDictionary>`);
+      expect(await draw()).toEqual({ image: 24, border: 31 });
+    } finally {
+      h.close();
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the host is still exiting */ }
+    }
+  });
+
   it('stops at cycles and refuses files outside the project', async () => {
     const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-cycle-')));
     try {
