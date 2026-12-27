@@ -516,11 +516,11 @@ describe('preview host rendering fidelity', () => {
   type Shot = Reply & { pngBase64?: string };
 
   /** Renders `xaml` as a file of a throwaway project whose App.xaml holds `appResources`. */
-  async function shot(xaml: string, appResources = ''): Promise<Shot> {
+  async function shot(xaml: string, appResources = '', dpi?: number): Promise<Shot> {
     const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-fid-')));
     try {
       writeFileSync(`${tmp}/App.xaml`, `<Application ${ns}><Application.Resources>${appResources}</Application.Resources></Application>`);
-      const r: Shot = await render({ xamlText: xaml, xamlPath: `${tmp}/View.xaml`, projectDir: tmp, appXamlPath: `${tmp}/App.xaml`, options: { pngInlineLimitKb: 4096 } } as unknown as RenderRequest);
+      const r: Shot = await render({ xamlText: xaml, xamlPath: `${tmp}/View.xaml`, projectDir: tmp, appXamlPath: `${tmp}/App.xaml`, dpi, options: { pngInlineLimitKb: 4096 } } as unknown as RenderRequest);
       expect(r.error).toBeFalsy();
       return r;
     } finally {
@@ -617,5 +617,24 @@ describe('preview host rendering fidelity', () => {
     expect(named(f, 'a')?.w).toBe(25);
     expect((f.warnings ?? []).join('\n')).not.toMatch(/ignored|not found/);
     expect(pixel(f.pngBase64!, 50, 40)).toMatch(/^[0-4]/); // the dark window brush of the theme
+  });
+
+  it('reports binding errors as warnings, once, and only for the render that has them', async () => {
+    const bad = await shot(`<StackPanel ${ns} Width="100" Height="60" Tag="s"><TextBlock x:Name="t" Text="{Binding Nope, ElementName=t}"/><TextBlock Text="{Binding Tag, ElementName=missing}"/></StackPanel>`);
+    const text = (bad.warnings ?? []).join('\n');
+    expect(text).toMatch(/Binding error: .*Nope/);
+    expect(text).toMatch(/Binding error: .*missing/);
+    expect(text).not.toMatch(/HashCode/);
+    const good = await shot(`<StackPanel ${ns} Width="100" Height="60"><TextBlock Text="ok"/></StackPanel>`);
+    expect((good.warnings ?? []).join('\n')).not.toMatch(/Binding error/);
+  });
+
+  it('XP-19: a scaled screen gets more pixels and the same element rectangles', async () => {
+    const xaml = `<Grid ${ns} Width="100" Height="60"><Border x:Name="a" Width="20" Height="10"/></Grid>`;
+    const one = await shot(xaml);
+    const r = await shot(xaml, '', 144);
+    const size = r as Shot & { scale?: number; pixelWidth?: number; pixelHeight?: number };
+    expect([size.scale, size.pixelWidth, size.pixelHeight]).toEqual([1.5, 150, 90]);
+    expect(r.elements?.map((e) => [e.w, e.h])).toEqual(one.elements?.map((e) => [e.w, e.h]));
   });
 });

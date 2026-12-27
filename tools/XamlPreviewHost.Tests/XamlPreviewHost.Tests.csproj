@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\XamlPreviewHost\Util\BindingErrorLog.cs" Link="Linked\BindingErrorLog.cs" />
     <Compile Include="..\XamlPreviewHost\Rendering\GridShorthand.cs" Link="Linked\GridShorthand.cs" />
     <Compile Include="..\XamlPreviewHost\Rendering\FontNameReader.cs" Link="Linked\FontNameReader.cs" />
     <Compile Include="..\XamlPreviewHost\Rendering\FontFamilyRewriter.cs" Link="Linked\FontFamilyRewriter.cs" />

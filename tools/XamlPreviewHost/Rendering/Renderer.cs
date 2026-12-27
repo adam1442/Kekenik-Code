@@ -29,6 +29,20 @@ internal sealed class Renderer : IDisposable
     private readonly ResourceLoader resources = new();
     private readonly TempPngs tempFiles = new();
     private readonly GcPolicy gc = new();
+    private readonly BindingErrorLog bindingErrors = new();
+    private bool bindingTraceAttached;
+
+    private void CaptureBindingErrors()
+    {
+        if (!bindingTraceAttached)
+        {
+            bindingTraceAttached = true;
+            PresentationTraceSources.Refresh(); // tracing is off without a debugger until then
+            PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
+            PresentationTraceSources.DataBindingSource.Listeners.Add(bindingErrors);
+        }
+        bindingErrors.Reset();
+    }
 
     /// <summary>Per-session last render state (v2). The implicit v1 session has the key "". Resource caches stay global.</summary>
     private sealed class SessionState
@@ -87,6 +101,7 @@ internal sealed class Renderer : IDisposable
         ReleaseLast();
         try
         {
+            CaptureBindingErrors();
             RenderCore(req, resp, warnings, isStale);
         }
         catch (OperationCanceledException)
@@ -120,6 +135,7 @@ internal sealed class Renderer : IDisposable
         SourceExpansion.Current = null;
         if (!resp.Ok) ReleaseLast();
         if (req.LoadAssemblies && req.Trusted) assemblies.ReportMissing(warnings);
+        bindingErrors.DrainTo(warnings);
         resp.Warnings = warnings;
         resp.ElapsedMs = sw.ElapsedMilliseconds;
         return resp;
