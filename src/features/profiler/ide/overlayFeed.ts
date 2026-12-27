@@ -21,9 +21,14 @@ import { resolveSource } from './resolverService';
  */
 let seq = 0;
 const IGNORE_KEY = 'kekenik.profiler.ignored:';
+/** The folder `ignored` was loaded for: the list is only ever saved back under this one. */
+let ignoredRoot = '';
 
 function loadIgnored(): void {
-  try { const raw = localStorage.getItem(IGNORE_KEY + (useWorkspace.getState().root ?? '')); useOverlay.getState().setIgnored(raw ? (JSON.parse(raw) as string[]) : []); } catch { /* not remembered */ }
+  ignoredRoot = useWorkspace.getState().root ?? '';
+  let list: string[] = [];
+  try { const raw = localStorage.getItem(IGNORE_KEY + ignoredRoot); if (raw) list = JSON.parse(raw) as string[]; } catch { /* not remembered */ }
+  useOverlay.getState().setIgnored(list);
 }
 
 export async function loadOverlay(session: Session | null): Promise<void> {
@@ -81,7 +86,16 @@ export function ensureOverlayFeed(): void {
   });
   const unsubIgnored = useOverlay.subscribe((s, p) => {
     if (s.ignored === p.ignored) return;
-    try { localStorage.setItem(IGNORE_KEY + (useWorkspace.getState().root ?? ''), JSON.stringify(s.ignored)); } catch { /* ignore */ }
+    try { localStorage.setItem(IGNORE_KEY + ignoredRoot, JSON.stringify(s.ignored)); } catch { /* ignore */ }
+    syncProblems();
+  });
+  // Another folder: its own ignore list, and nothing of the old recording stays in the editor.
+  const unsubWorkspace = useWorkspace.subscribe((s, p) => {
+    if (s.root === p.root) return;
+    seq++;
+    if (timer) clearTimeout(timer);
+    loadIgnored();
+    useOverlay.getState().clear();
     syncProblems();
   });
   void loadOverlay(useSessions.getState().selected);
@@ -98,5 +112,5 @@ export function ensureOverlayFeed(): void {
       publishGauge({ live: true, cpu: s.latest.cpuPercent, mb: s.latest.workingSetBytes === null ? null : s.latest.workingSetBytes / 1048576 });
     });
   });
-  feedControl.stop = () => { seq++; gaugeOff?.(); publishGauge({ live: false }); if (timer) clearTimeout(timer); unsubSessions(); unsubIgnored(); feedControl.stop = null; };
+  feedControl.stop = () => { seq++; gaugeOff?.(); publishGauge({ live: false }); if (timer) clearTimeout(timer); unsubSessions(); unsubIgnored(); unsubWorkspace(); feedControl.stop = null; };
 }
