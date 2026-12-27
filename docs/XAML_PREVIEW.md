@@ -18,8 +18,8 @@ Every `.xaml` file has its **own preview session** (`sessions.ts`, key = normali
 |---|---|
 | Open | **Ctrl+Alt+P** (Rider / VS Code; VS: Ctrl+Alt+Shift+V), View ▸ Tool Windows ▸ *Preview XAML*, editor/tab context menu ▸ *Preview XAML* |
 | **Code \| Split \| Design** | segmented control at the top-right of every `.xaml` editor tab; actions `xaml.preview.layout.code/.split/.design`; `xaml.preview.split` toggles Code⇄Split. *Split* docks the pane right (side-by-side) or below (stacked: `xaml.preview.orientation.toggle` or the toolbar button); *Design* hides the editor (Monaco stays alive) and shows the surface full size. Drag the grip to resize; mode, orientation and sizes are remembered per file |
-| Refresh | toolbar ▸ Refresh; modes **On save** (default; also when a dependency is saved), **While typing** (debounce 800 ms; treated as On save in Power Save Mode and for large files), **Manual** (saves, builds and host restarts only mark the picture out of date). A render that is running when you type or save is finished and shown (marked out of date), then one follow-up is queued. A request identical to the last one (text, view settings, unsaved buffers, dependency times) is not rendered again; Refresh, a host restart and a finished build always render |
-| Zoom / pan | Fit / 100 % / 200 % / custom; **Ctrl+wheel** zooms around the pointer, wheel/drag pans. Keyboard (surface focused): `+` `-` zoom, `0` fit, `1` 100 %, arrows pan (Shift = faster), `Esc` clears the selection, `Tab`/`Shift+Tab` cycle through the elements stacked under the last pointer position |
+| Refresh | toolbar ▸ Refresh; modes **On save** (default; also when a dependency is saved), **While typing** (debounce 800 ms or as long as the last render took, whichever is longer, at most 5 s; treated as On save in Power Save Mode and for large files), **Manual** (saves, builds and host restarts only mark the picture out of date). A render that is running when you type or save is finished and shown (marked out of date), then one follow-up is queued. A request identical to the last one (text, view settings, unsaved buffers, dependency times) is not rendered again; Refresh, a host restart and a finished build always render |
+| Zoom / pan | Fit / 100 % / 200 % / custom; **Ctrl+wheel** zooms around the pointer, wheel/drag pans; Zoom In / Out (menu and keys) start from the zoom on screen, also in Fit mode. 100 % is the layout size at the Windows display scaling. Keyboard (surface focused): `+` `-` zoom, `0` fit, `1` 100 %, arrows pan (Shift = faster), `Esc` clears the selection, `Tab`/`Shift+Tab` cycle through the elements stacked under the last pointer position |
 | Background / Size / DPI / Overlays | as before (CSS background, “From XAML”, presets, custom, orientation, DPI; hover outline, all bounds, grid lines, crosshair) — now **per file** |
 | **View** ▸ Theme / Flow / Language | **Flow Direction** (default/LTR/RTL) and **Language/Culture** (`en-US`, `fa-IR`, `ar-SA`, `he-IL`, custom BCP-47) are sent with every render of that session (host capability `viewOverrides`; older hosts ignore them). **Theme** (default/light/dark Fluent) is disabled with an explanatory label unless the host announces `viewOverrides`; it needs WPF 9+ |
 | Breadcrumb | `Window › Grid › StackPanel › Button#Save` for the selected (or caret) element: click = select + reveal in the editor; **Zoom to** centres/zooms to the element; **Isolate** renders only that element as the root (inherited `xmlns`, `mc:Ignorable` kept, `x:Class` blanked; App.xaml / merged dictionaries still apply; resources declared on ancestors in the same file are **not** carried over); *◂ Isolated … show all* returns |
@@ -29,6 +29,13 @@ Every `.xaml` file has its **own preview session** (`sessions.ts`, key = normali
 | Export | Copy image / Save PNG… (of the shown file) |
 
 Errors: grouped under a title by kind (XML syntax, XAML parse, unknown type, font, I/O…), with the **original** exception type/detail, *Copy error* and *Copy diagnostic report…* (opens Preview Diagnostics). Click = go to source; also an editor marker (owner `xaml-preview`). The **last good picture stays, dimmed**, with a “Last good picture” badge. Warnings-only results are never shown as errors; a warning containing `line N, column M` (or `(N,M)`) links to that position.
+
+## Sharpness, selection and weak PCs
+* **Pixels:** the host renders at `96 × min(2, screen scaling) × DPI setting` dpi, so 100 % is the real size and sharp at 125 / 150 / 200 %. **Power Save Mode** renders 1× (same size, softer). Very large pictures get fewer extra pixels so they stay within the picture memory cap. **Save PNG** and **Copy image** always give the layout size × DPI setting, whatever the screen.
+* **While typing:** renders use 1×; after a pause (twice the debounce, at least 1.5 s) one full-quality render follows. A save or Refresh renders full quality at once. There is no separate "low-end" mode.
+* **Selection:** it survives a render. The element is found again by `x:Name`, else by where its source moved, else by its tag path; if it is gone, nothing is selected.
+* **Clicking an older picture:** the source ranges are editor decorations, so they move with your edits. A deleted element selects nothing.
+* **Binding errors** reported by WPF appear as warnings (`Binding error: …`, errors only, at most 10 per render). Bindings without any data context are silent in WPF and are not reported.
 
 ## Settings (`xaml.preview.*`, Settings ▸ Editor ▸ XAML Preview)
 `enabled`, `hostPath` (+ *Test host*), `autoOpen` (default off), `idleStopMinutes` (5), `refresh`, `debounceMs`, `defaultSize`, `defaultDpi`, `defaultBackground`,
@@ -70,7 +77,9 @@ Without the opt-in the request carries `loadAssemblies:false, trusted:false`, so
 * Window chrome (title bar, border, icon) is not drawn; only the content.
 * Animations are frozen (nothing starts); `MediaElement`, web content, `http(s)` images are removed.
 * Max 4096 px per side (the host lowers DPI and warns), 5000 elements in the element map.
-* Unsaved edits **are** rendered (the editor buffer is sent), but source positions come from the buffer at render time: click-to-source on an “Out of date” picture may be off until the next render.
+* Unsaved edits **are** rendered (the editor buffer is sent). On an “Out of date” picture, click-to-source follows your edits; an element that was rewritten as a whole (cut and paste, formatter) may select nothing until the next render.
+* A screen with scaling above 200 % is rendered at 2× and enlarged. Moving the window to a screen with other scaling keeps the size; the sharpness adapts at the next render.
+* Without a name, an element's selection can move to a sibling if the tag path is all that is left (for example after a formatter rewrote the file).
 * Typing-mode refresh and the preview itself are disabled/relaxed on weak settings: Power Save Mode and large-file mode downgrade *While typing* to *On save*.
 
 ## Without the desktop app

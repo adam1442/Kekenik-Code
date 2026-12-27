@@ -621,3 +621,17 @@ Do the whole list on Windows 10; repeat 14–15 and 24–25 on a 4 GB VM. Mark �
 | 43 | After closing everything, wait 5 min. | No `ProfilerHost`; RAM returned. | |
 | 44 | Settings ▸ Tools ▸ Profiler ▸ clean up recordings. | Sessions removed, size drops. | |
 | 45 | Disable the Profiler plugin. | No profiler menu, lens, badge or process remains. | |
+
+## XAML preview — weak PC and release checks (relay agent 06) ⏭ unverified on a real desktop
+
+| # | Step | Expected | Result |
+|---|------|----------|--------|
+| 1 | Portable ZIP on a clean PC with the .NET 8 Desktop Runtime; open a `.xaml` file. | The preview renders; `tools\xaml-preview` is in the ZIP. First render time: ___ s. | |
+| 2 | Windows scaling 125 % and 150 %, zoom 100 %. | Same apparent size as the running app, text sharp; hover / selection outlines sit on the elements. | |
+| 3 | At 150 %: Save PNG and Copy image of a 800×450 view (DPI 100 %). | Both images are 800×450 pixels. | |
+| 4 | Turn on Power Save Mode, press Refresh. | Same size, softer picture; typing does not render. | |
+| 5 | Fit mode on a large view, then Zoom In / Out from the menu and with `+` / `-`. | Both step from the size on screen; the centre stays. | |
+| 6 | Select an element, save; insert a sibling above it, save. | The same element stays selected. | |
+| 7 | With an out-of-date picture: add lines above, edit the tag of an element, delete another; click each on the picture. | The first two jump to the right text, the deleted one does nothing. Ctrl+Z still works as usual. | |
+| 8 | Refresh mode *While typing* on a slow view: type continuously, then stop. | Typing stays smooth; a softer picture while typing, a sharp one about 2 s after stopping. | |
+| 9 | `{Binding Nope, ElementName=…}` in a view; also check some of your real views. | A “Binding error” warning; no flood of warnings from themes or third-party controls. | |

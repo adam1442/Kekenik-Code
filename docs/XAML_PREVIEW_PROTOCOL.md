@@ -4,7 +4,7 @@
 It renders XAML with the **real WPF engine** and returns a PNG, an element map and a source map. The editor integration is part 25B.
 It runs **only while a preview is open** (no permanent RAM cost), shows no window, and never writes to stdout except framed messages.
 
-Location in the portable ZIP: `tools\xaml-preview\XamlPreviewHost.exe` (built by an optional CI step with `continue-on-error: true`).
+Location in the portable ZIP: `tools\xaml-preview\XamlPreviewHost.exe` (built by a required CI step).
 Needs a .NET *desktop* runtime ≥ 8 (any newer major works).
 
 ## 1. Transport
@@ -195,9 +195,9 @@ Verified on the build machine (Linux, .NET SDK 8.0.428, `EnableWindowsTargeting`
 
 ```
 dotnet build tools/XamlPreviewHost -c Release
-dotnet publish tools/XamlPreviewHost -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -o dist-portable/tools/xaml-preview
+dotnet publish tools/XamlPreviewHost -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -p:PublishReadyToRun=true -o dist-portable/tools/xaml-preview
 ```
-CI: `actions/setup-dotnet@v4` (8.0.x, no prerelease) + the publish step, both `continue-on-error: true`; the packaging step copies `dist-portable/tools/xaml-preview` into `tools\xaml-preview` of the ZIP if `XamlPreviewHost.exe` exists.
+CI (portable and release workflows): `actions/setup-dotnet@v4` (8.0.x), the publish step and `XamlPreviewHost.exe --selftest`, all required; the packaging step copies `dist-portable/tools/xaml-preview` into `tools\xaml-preview` of the ZIP and `scripts/assert-portable-zip.ps1` checks it.
 A build on a non-Windows machine needs `-p:EnableWindowsTargeting=true` (already set in the csproj).
 
 
