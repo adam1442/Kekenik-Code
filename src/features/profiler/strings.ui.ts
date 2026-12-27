@@ -63,7 +63,8 @@ export const UI = {
   },
   sessions: {
     title: 'Sessions', empty: 'No recordings yet.', open: 'Open', delete: 'Delete', deleting: 'Deleting…', confirmDelete: 'Delete this recording from disk?', refresh: 'Refresh',
-    quota: (used: string, total: string) => `${used} of ${total} used`, quotaHelp: 'The oldest sessions are deleted first. Change the limit in Settings ▸ Tools ▸ Profiler.', quotaNear: 'Almost full. The oldest sessions will be deleted next.',
+    quota: (used: string, total: string) => `${used} of ${total} used by all projects`, quotaHelp: 'At the limit the oldest sessions are deleted first; pinned and recently opened ones are kept. Change the limit in Settings ▸ Tools ▸ Profiler.', quotaNear: 'Almost full. The oldest unpinned sessions will be deleted next.',
+    quotaOver: 'Over the limit. Pinned and recently opened recordings are kept: unpin or delete some.', pin: 'Pin', unpin: 'Unpin', pinned: 'Pinned', pinHelp: 'A pinned recording is never deleted to free space.',
     states: { recording: 'Recording', saved: 'Saved', analyzed: 'Analyzed', incomplete: 'Incomplete', failed: 'Failed' }, partial: 'Partial', lost: (n: number) => `${n} lost`,
     loadMore: 'Show more', today: 'Today', problemsNone: 'no analysis yet', length: (s: string) => `${s}`,
   },
@@ -87,6 +88,8 @@ export const UI = {
     snapshot: 'Take Heap Snapshot', markMoment: 'Mark Moment', openProfiler: 'Open in Profiler', profileThis: 'Profile this project', profile: 'Profile', profileMenu: 'Profile',
   },
   status: { recording: (clock: string) => `Recording ${clock}`, lostWarn: (n: number) => `${n} events lost`, analyzing: 'Analyzing…', open: 'Open the Profiler', tip: 'Profiler' },
-  notify: { doneTitle: 'Recording finished', doneMessage: (title: string) => `${title} is ready to look at.`, open: 'Open results', failedTitle: 'Recording failed', snapshotTitle: 'Heap snapshot saved', snapshotMessage: 'Open Memory to see what is using space.' },
+  notify: { doneTitle: 'Recording finished', doneMessage: (title: string) => `${title} is ready to look at.`, open: 'Open results', failedTitle: 'Recording failed', snapshotTitle: 'Heap snapshot saved', snapshotMessage: 'Open Memory to see what is using space.',
+    openSessions: 'Open Sessions', evictedTitle: (n: number) => (n === 1 ? 'An old recording was deleted' : `${n} old recordings were deleted`),
+    evictedMessage: (names: string, more: number, freed: string) => `${names}${more > 0 ? ` and ${more} more` : ''}: ${freed} freed to stay within the disk limit. Pin a recording in Sessions to keep it.` },
   steps: { noWorkspace: 'Open a folder first.', noOutput: 'The built app was not found.', noPid: 'The app did not start in time.', buildFailed: 'The project did not build.', needPid: 'Enter the number of a running .NET process.' },
 } as const;

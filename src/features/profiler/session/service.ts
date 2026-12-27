@@ -15,6 +15,7 @@ import { outputDllPath, pickFramework, userAssemblies, type ProfileTarget } from
 import { useProfilerUi } from '../store/uiStore';
 import { sessionsApi, useSessions } from '../store/sessionsStore';
 import { UI } from '../strings.ui';
+import { watchEvictions } from './evictions';
 import { getPaths } from './paths';
 import { Recorder, type RecorderDeps } from './recorder';
 import { takeHeapSnapshot } from './snapshot';
@@ -78,6 +79,7 @@ const deps: RecorderDeps = {
 };
 
 export const recorder = new Recorder(deps);
+watchEvictions(profilerHost);
 
 /** Starts the profile flow for a target with the remembered preset/options. Safe to call from actions. */
 export async function profileTarget(target: ProfileTarget, presetId?: PresetId): Promise<void> {
