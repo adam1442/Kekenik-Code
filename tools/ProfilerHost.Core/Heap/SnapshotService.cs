@@ -2,6 +2,7 @@ using ProfilerHost.Core.Heap.Leaks;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Diagnostics.NETCore.Client;
 using Microsoft.Diagnostics.Tracing;
 using ProfilerHost.Core.Analysis.Events;
@@ -328,16 +329,49 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         session is not null && DateTime.TryParse(session.RecordingStartedUtc ?? session.CreatedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var start)
             ? (long)Math.Max(0, (taken - start).TotalMilliseconds) : null;
 
-    private void AddMarker(string sessionDir, SnapshotInfo info)
+    // ---- markers.json: the snapshot points on the timeline of a session
+
+    private static readonly object MarkerGate = new();
+
+    /// <summary>Works on the raw JSON so that markers and properties this code does not know survive.</summary>
+    private void EditMarkers(string sessionDir, Func<JsonArray, bool> edit)
     {
         var path = Path.Combine(sessionDir, "markers.json");
-        try
+        lock (MarkerGate)
         {
-            var markers = File.Exists(path) ? JsonSerializer.Deserialize<List<MarkerRow>>(File.ReadAllBytes(path), Json.Options) ?? [] : [];
-            markers.Add(new MarkerRow("snapshot", info.AtMs ?? 0, 0, 1, info.Name));
-            File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(markers, Json.Options));
+            try
+            {
+                var markers = File.Exists(path) ? JsonNode.Parse(File.ReadAllBytes(path)) as JsonArray ?? [] : [];
+                if (!edit(markers)) return;
+                File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(markers, Json.Options));
+                File.Move(path + ".tmp", path, overwrite: true);
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { log.Warn("markers.json: " + e.Message); }
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { log.Warn("markers.json: " + e.Message); }
+    }
+
+    private void AddMarker(string sessionDir, SnapshotInfo info) => EditMarkers(sessionDir, markers =>
+    {
+        var marker = JsonSerializer.SerializeToNode(new MarkerRow("snapshot", info.AtMs ?? 0, 0, 1, info.Name), Json.Options)!.AsObject();
+        marker["snapshotId"] = info.SnapshotId;
+        markers.Add((JsonNode)marker);
+        return true;
+    });
+
+    /// <summary>
+    /// The marker of a snapshot. Markers written before they carried `snapshotId` are matched by time and name; by time
+    /// alone (renamed back then) only when no other snapshot and no other marker is at that time. Unsure: none.
+    /// </summary>
+    private static JsonObject? FindMarker(JsonArray markers, SnapshotInfo info, IReadOnlyList<SnapshotInfo> all)
+    {
+        static string? Text(JsonObject m, string name) => m[name] is JsonValue v && v.TryGetValue(out string? text) ? text : null;
+        var snapshots = markers.OfType<JsonObject>().Where(m => Text(m, "kind") == "snapshot").ToList();
+        if (snapshots.FirstOrDefault(m => Text(m, "snapshotId") == info.SnapshotId) is { } own) return own;
+
+        var at = (double)(info.AtMs ?? 0);
+        var old = snapshots.Where(m => Text(m, "snapshotId") is null && m["startMs"] is JsonValue v && v.TryGetValue(out double start) && start == at).ToList();
+        if (old.FirstOrDefault(m => Text(m, "label") == info.Name) is { } named) return named;
+        return old.Count == 1 && !all.Any(s => s.SnapshotId != info.SnapshotId && (s.AtMs ?? 0) == (info.AtMs ?? 0)) ? old[0] : null;
     }
 
     private void Remove(string dir)
@@ -354,12 +388,15 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         try
         {
             var (dir, info) = SnapshotStore.Find(p.SessionsDir, p.WorkspaceKey, p.SessionId, p.SnapshotId);
+            var siblings = info.SessionId is null ? [] : SnapshotStore.List(p.SessionsDir, p.WorkspaceKey, info.SessionId);
             Forget(Path.Combine(dir, SnapshotStore.HeapFile));
             Directory.Delete(dir, recursive: true);
             if (info.SessionId is { } owner)
             {
                 _ = SessionStore.Open(p.SessionsDir, p.WorkspaceKey, owner); // fails for a missing session
-                SessionStore.Update(SessionStore.SessionDir(p.SessionsDir, p.WorkspaceKey, owner),
+                var sessionDir = SessionStore.SessionDir(p.SessionsDir, p.WorkspaceKey, owner);
+                EditMarkers(sessionDir, markers => FindMarker(markers, info, siblings) is { } m && markers.Remove(m));
+                SessionStore.Update(sessionDir,
                     s => s with { SnapshotIds = [.. s.SnapshotIds.Where(x => x != info.SnapshotId)] });
             }
             return new();
@@ -367,12 +404,24 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         finally { _lock.Release(); }
     }
 
-    public static SnapshotResult Rename(HeapParams p)
+    public SnapshotResult Rename(HeapParams p)
     {
         if (string.IsNullOrWhiteSpace(p.Name)) throw new ProtocolException("E_BAD_REQUEST", "`name` is empty.");
-        var (dir, info) = SnapshotStore.Find(p.SessionsDir, p.WorkspaceKey, p.SessionId, p.SnapshotId);
-        info = info with { Name = Clip(p.Name.Trim()) };
+        var (dir, before) = SnapshotStore.Find(p.SessionsDir, p.WorkspaceKey, p.SessionId, p.SnapshotId);
+        var info = before with { Name = Clip(p.Name.Trim()) };
         SnapshotStore.Write(dir, info);
+        if (info.SessionId is { } owner)
+        {
+            var siblings = SnapshotStore.List(p.SessionsDir, p.WorkspaceKey, owner);
+            EditMarkers(SessionStore.SessionDir(p.SessionsDir, p.WorkspaceKey, owner), markers =>
+            {
+                // Found by its old name, which older markers are matched by.
+                if (FindMarker(markers, before, siblings) is not { } marker) return false;
+                marker["label"] = info.Name;
+                marker["snapshotId"] = info.SnapshotId;
+                return true;
+            });
+        }
         return new(info);
     }
 

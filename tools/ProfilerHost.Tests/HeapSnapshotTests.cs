@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Diagnostics;
 using System.Text.Json;
 using ProfilerHost.Core;
@@ -260,9 +261,41 @@ public sealed class HeapSnapshotTests(Measurements measured) : IDisposable, ICla
         Assert.InRange(snapshot.AtMs!.Value, 5_000, 60_000);
         Assert.Equal([snapshot.SnapshotId], SessionStore.Open(_dir, "ws", "s1").SnapshotIds);
         Assert.Contains("\"snapshot\"", File.ReadAllText(Path.Combine(sessionDir, "markers.json")));
-        Assert.Equal("After", SnapshotService.Rename(About(snapshot.SnapshotId) with { Name = "After" }).Snapshot.Name);
+        Assert.Equal("After", service.Rename(About(snapshot.SnapshotId) with { Name = "After" }).Snapshot.Name);
         await service.DeleteAsync(About(snapshot.SnapshotId), default);
         Assert.Empty(SessionStore.Open(_dir, "ws", "s1").SnapshotIds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // markers.json written before markers carried the snapshot id
+    public async Task Rename_and_delete_follow_the_marker_of_the_snapshot(bool old)
+    {
+        var sessionDir = SessionStore.SessionDir(_dir, "ws", "s1");
+        Directory.CreateDirectory(sessionDir);
+        SnapshotInfo Put(string id, string name, long atMs)
+        {
+            var dir = Path.Combine(sessionDir, SnapshotStore.Folder, id);
+            Directory.CreateDirectory(dir);
+            var info = new SnapshotInfo { SnapshotId = id, SessionId = "s1", Name = name, AtMs = atMs, TakenUtc = id };
+            SnapshotStore.Write(dir, info);
+            return info;
+        }
+        Put("snap-a", "A", 100);
+        Put("snap-b", "B", 200);
+        SessionStore.Write(sessionDir, new SessionInfo { SessionId = "s1", State = "saved", SnapshotIds = ["snap-a", "snap-b"] });
+        var path = Path.Combine(sessionDir, "markers.json");
+        string Marker(string id, string label, int at) =>
+            $$"""{"kind":"snapshot","startMs":{{at}},"durationMs":0,"count":1,"label":"{{label}}"{{(old ? "" : $",\"snapshotId\":\"{id}\"")}}}""";
+        File.WriteAllText(path, $$"""[{"kind":"bookmark","startMs":100,"durationMs":0,"count":1,"label":"A"},{{Marker("snap-a", "A", 100)}},{{Marker("snap-b", "B", 200)}}]""");
+        using var service = Service();
+        (string?, string?)[] Read() => JsonNode.Parse(File.ReadAllText(path))!.AsArray().Select(m => ((string?)m!["kind"], (string?)m["label"])).ToArray();
+
+        service.Rename(About("snap-a") with { Name = "Renamed" });
+        Assert.Equal([("bookmark", "A"), ("snapshot", "Renamed"), ("snapshot", "B")], Read());
+
+        await service.DeleteAsync(About("snap-a"), default);
+        Assert.Equal([("bookmark", "A"), ("snapshot", "B")], Read());
     }
 
     private sealed class Broken(Func<CancellationToken, Task> act) : IHeapSource

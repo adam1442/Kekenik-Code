@@ -69,6 +69,8 @@ heavy-work gate, so a snapshot *during* a recording answers `E_BUSY`.
     snapshot.json   SnapshotInfo (HeapMessages.cs)
     heap.kheap
 ```
+A snapshot's entry in `markers.json` carries `snapshotId`; rename and delete keep it in step. Entries written without it
+are matched by time and name, or by time alone when nothing else is at that time.
 The quota (default 2 GB) covers both; oldest first. A dump exists only as `capture.dmp.tmp` while reading (it holds the
 whole memory of the app) and is deleted on success, failure and cancel. A killed host can leave it behind: the next
 `snapshot.take` in the workspace removes folders without `snapshot.json` that are older than 15 minutes (not earlier,
