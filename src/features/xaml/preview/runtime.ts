@@ -11,6 +11,7 @@ import { usePreviewBridge } from './bridge';
 import { sharedPrefs } from './prefsShared';
 import { previewHost } from './hostClient';
 import { patchHost } from './hostStore';
+import { workspaceWatcher } from '@/features/project/workspaceWatcher';
 import { OWNER, SessionManager, type DocSource, type ManagerEnv, type MarkerSpec } from './manager';
 import { buildRequest, clearOutputCache } from './requestBuilder';
 import { pvDebounce, pvDefaultBackground, pvDefaultDpi, pvDefaultOverlays, pvDefaultSize, pvEnabled, pvImageCapMb, pvRefresh } from './settings';
@@ -91,6 +92,7 @@ function createDefaultEnv(): ManagerEnv {
       return built;
     },
     depKey: fkey,
+    onFsChange: (cb) => workspaceWatcher.subscribe((batch) => cb(batch.map((c) => c.path))),
     onBuilt: (cb) => {
       forgetOutputsAfterBuilds();
       let off: (() => void) | null = null;

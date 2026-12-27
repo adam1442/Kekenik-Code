@@ -378,6 +378,7 @@ internal sealed partial class XamlPreprocessor
                 Remove(n);
                 break;
             default:
+                res.Unresolved = true;
                 Warn("Merged dictionary '" + v + "' was not found.");
                 Remove(n);
                 break;

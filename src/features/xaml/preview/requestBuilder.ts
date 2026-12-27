@@ -14,6 +14,8 @@ export interface BuiltRequest {
   req: RenderRequest;
   /** Normalised keys of the files this render depends on (App.xaml + merged dictionaries); saving one re-renders. */
   deps: Set<string>;
+  /** The same files as paths (also missing ones), for change detection. */
+  depFiles?: string[];
   needsBuild: boolean;
   csproj?: string;
   notes: string[];
@@ -32,23 +34,40 @@ async function projectFor(path: string): Promise<WpfProject | undefined> {
   }
 }
 
-/** Merged dictionaries of the buffer, dependencies first (later wins on the host), resolved by the ResourceIndex. */
-export function resolveDictionaries(p: WpfProject, path: string, text: string, appPath?: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>([fkey(path), ...(appPath ? [fkey(appPath)] : [])]);
-  const visit = (file: ReturnType<WpfProject['res']['scanLive']> | undefined, from: string, depth: number): void => {
+type Buffer = { path: string; text: string };
+
+/** Walks the merged dictionaries below `root` (unsaved buffers first); `found` gets each file once, dependencies first. */
+function walkMerged(p: WpfProject, root: ReturnType<WpfProject['res']['scanLive']> | undefined, from: string, seen: Set<string>, buffers: readonly Buffer[], found: string[]): void {
+  const live = new Map(buffers.map((b) => [fkey(b.path), b.text]));
+  const visit = (file: typeof root, at: string, depth: number): void => {
     if (!file || depth > MAX_DEPTH) return;
     for (const d of file.dicts) {
       for (const m of d.merged) {
-        const r = p.res.resolveSource(m.source, from, p.env());
-        if (!r.path || seen.has(fkey(r.path)) || out.length >= MAX_DICTS) continue;
+        const r = p.res.resolveSource(m.source, at, p.env());
+        if (!r.path || seen.has(fkey(r.path)) || found.length >= MAX_DICTS) continue;
         seen.add(fkey(r.path));
-        visit(r.file ?? p.res.getFile(r.path), r.path, depth + 1);
-        out.push(r.path);
+        const text = live.get(fkey(r.path));
+        visit(text !== undefined ? p.res.scanLive(r.path, parseXaml(text, 0)) : (r.file ?? p.res.getFile(r.path)), r.path, depth + 1);
+        found.push(r.path);
       }
     }
   };
-  visit(p.res.scanLive(path, parseXaml(text, 0)), path, 0);
+  visit(root, from, 0);
+}
+
+/** Merged dictionaries of the buffer, dependencies first (later wins on the host), resolved by the ResourceIndex. */
+export function resolveDictionaries(p: WpfProject, path: string, text: string, appPath?: string, buffers: readonly Buffer[] = []): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([fkey(path), ...(appPath ? [fkey(appPath)] : [])]);
+  walkMerged(p, p.res.scanLive(path, parseXaml(text, 0)), path, seen, buffers, out);
+  return out;
+}
+
+/** Everything App.xaml merges. The host follows these itself; the editor only needs them to know when to re-render. */
+export function appDictionaries(p: WpfProject, appPath: string, buffers: readonly Buffer[] = []): string[] {
+  const out: string[] = [];
+  const text = buffers.find((b) => fkey(b.path) === fkey(appPath))?.text;
+  walkMerged(p, text !== undefined ? p.res.scanLive(appPath, parseXaml(text, 0)) : (p.res.getFile(appPath) ?? p.res.appFile()), appPath, new Set([fkey(appPath)]), buffers, out);
   return out;
 }
 
@@ -141,12 +160,13 @@ async function referencingDirs(csproj: string, askTrust: boolean, notes: string[
   return dirs;
 }
 
-/** Unsaved .xaml buffers of the project(s), other than the previewed file. */
-async function unsavedBuffers(p: WpfProject, path: string): Promise<{ path: string; text: string }[]> {
+/** Unsaved .xaml buffers of the project(s) (without a project: below the file's folder), other than the previewed file. */
+async function unsavedBuffers(p: WpfProject | undefined, path: string): Promise<Buffer[]> {
   try {
     const { getDocState, listDocs } = await import('@/features/editor/service/documents');
+    const roots = p ? p.roots.map((r) => r.root) : [dirname(path)];
     return listDocs()
-      .filter((d) => /\.xaml$/i.test(d.path) && fkey(d.path) !== fkey(path) && !d.model.isDisposed() && getDocState(d.path)?.dirty === true && p.roots.some((r) => isUnder(r.root, d.path, true)))
+      .filter((d) => /\.xaml$/i.test(d.path) && fkey(d.path) !== fkey(path) && !d.model.isDisposed() && getDocState(d.path)?.dirty === true && roots.some((r) => isUnder(r, d.path, true)))
       .map((d) => ({ path: d.path, text: d.model.getValue() }));
   } catch {
     return [];
@@ -162,8 +182,7 @@ async function addSourceTypes(req: RenderRequest, p: WpfProject, path: string, t
   }
   const sourceTypes = collectSourceTypes(p);
   if (!sourceTypes.length) return;
-  const sourceBuffers = await unsavedBuffers(p, path);
-  Object.assign(req, { sourceTypes, projectDirs: p.roots.map((r) => r.root), ...(sourceBuffers.length ? { sourceBuffers } : {}) });
+  Object.assign(req, { sourceTypes, projectDirs: p.roots.map((r) => r.root) });
 }
 
 let tempDir: string | undefined;
@@ -193,17 +212,27 @@ export async function buildRequest(path: string, text: string, view: ViewParams,
   };
   let needsBuild = false;
   let csproj: string | undefined;
+  const depFiles: string[] = [];
+  const depend = (f: string): void => {
+    deps.add(fkey(f));
+    depFiles.push(f);
+  };
+  const buffers = await unsavedBuffers(p, path);
+  if (buffers.length) req.sourceBuffers = buffers;
   if (p) {
     req.projectDir = p.info.root;
     const app = p.res.appFile()?.path;
     if (app) {
       req.appXamlPath = app;
-      deps.add(fkey(app));
+      depend(app);
+      try {
+        for (const d of appDictionaries(p, app, buffers)) depend(d);
+      } catch { notes.push('Could not follow the dictionaries of App.xaml.'); }
     }
     try {
-      const dicts = resolveDictionaries(p, path, text, app);
+      const dicts = resolveDictionaries(p, path, text, app, buffers);
       if (dicts.length) req.resourceDictionaries = dicts;
-      for (const d of dicts) deps.add(fkey(d));
+      for (const d of dicts) depend(d);
     } catch { notes.push('Could not resolve merged dictionaries; the host resolves them itself.'); }
     csproj = p.info.path;
     try {
@@ -227,5 +256,5 @@ export async function buildRequest(path: string, text: string, view: ViewParams,
       }
     }
   } else notes.push('No WPF project found for this file; rendering with the file only.');
-  return { req, deps, needsBuild, csproj, notes };
+  return { req, deps, depFiles, needsBuild, csproj, notes };
 }

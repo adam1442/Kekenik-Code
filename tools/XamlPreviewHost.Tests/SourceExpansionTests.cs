@@ -75,12 +75,13 @@ public sealed class SourceCatalogTests : IDisposable
     }
 
     [Fact]
-    public void Signature_follows_the_buffers()
+    public void Signature_follows_the_type_map_not_the_buffers()
     {
         var types = new[] { T("Ui.Card", "App", dir) };
         var a = new SourceCatalog(types, new[] { new SourceBuffer { Path = Path.Combine(dir, "a.xaml"), Text = "1" } }, new[] { dir });
         var b = new SourceCatalog(types, new[] { new SourceBuffer { Path = Path.Combine(dir, "a.xaml"), Text = "2" } }, new[] { dir });
-        Assert.NotEqual(a.Signature, b.Signature);
+        Assert.Equal(a.Signature, b.Signature);
+        Assert.NotEqual(a.Signature, new SourceCatalog(new[] { T("Ui.Other", "App", dir) }, null, new[] { dir }).Signature);
         Assert.Equal("", new SourceCatalog(null, null, new[] { dir }).Signature);
     }
 }

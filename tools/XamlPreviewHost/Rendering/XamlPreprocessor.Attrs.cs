@@ -187,10 +187,15 @@ internal sealed partial class XamlPreprocessor
             if (PathResolver.LooksLikeResource(v))
             {
                 var r = paths.Resolve(v);
-                if (r.Kind == ResolveKind.Found && r.Path != null) nv = PathResolver.ToFileUri(ImageShadow.Get(r.Path)); // WPF never opens the user's picture
+                if (r.Kind == ResolveKind.Found && r.Path != null)
+                {
+                    res.AssetFiles.Add(r.Path);
+                    nv = PathResolver.ToFileUri(ImageShadow.Get(r.Path)); // WPF never opens the user's picture
+                }
                 else if (r.Kind == ResolveKind.ExternalAssembly && o.AllowsPack(r.Assembly)) { /* keep the pack URI */ }
                 else
                 {
+                    res.Unresolved |= r.Kind == ResolveKind.NotFound;
                     RemoveAttr(a);
                     Warn(r.Kind == ResolveKind.Network
                         ? "'" + v + "' skipped: network access is disabled."

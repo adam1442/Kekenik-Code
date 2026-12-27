@@ -1,4 +1,5 @@
 import { debounce, type Debounced } from '@/core/async';
+import { isUnder } from '@/platform/path';
 import { parseXaml } from '../parser/parse';
 import { elementAt, findAttribute } from '../parser/queries';
 import { decodedBytes, ImageBudget, type UrlApi } from './imageBudget';
@@ -26,7 +27,7 @@ import { defaultView, ViewPrefs, type KV, type ViewDefaults, type ViewSettings }
  * thing runs headless against a fake host (scripts/xaml-preview-sessions-checks.ts).
  */
 export type Role = 'split' | 'tool';
-export type RefreshReason = 'manual' | 'save' | 'type' | 'open' | 'dependency' | 'built' | 'restart' | 'settings';
+export type RefreshReason = 'manual' | 'save' | 'type' | 'open' | 'dependency' | 'external' | 'built' | 'restart' | 'settings';
 export type RefreshMode = 'onSave' | 'onTypeDebounced' | 'manual';
 export const OWNER = 'xaml-preview';
 /** Timeouts in a row after which a session is no longer re-rendered automatically. */
@@ -37,6 +38,9 @@ const FORCED: ReadonlySet<RefreshReason> = new Set(['manual', 'built', 'restart'
 /** Outcomes that the same input reproduces; timeouts, crashes, i/o and memory errors are always tried again. */
 const REPEATABLE_ERRORS: ReadonlySet<string> = new Set(['xml', 'parse', 'type', 'resource', 'unsupported']);
 export const isXamlPath = (p: string | null | undefined): p is string => !!p && /\.xaml$/i.test(p);
+/** Pictures and fonts: not listed by name anywhere, so any change below the project counts. */
+const ASSET = /\.(png|jpe?g|gif|bmp|tiff?|ico|cur|ani|wdp|hdp|jxr|ttf|otf|ttc)$/i;
+const FS_DEBOUNCE_MS = 300;
 export const hostSessionId = (key: string): string => `kk:${key}`;
 
 type Unsub = () => void;
@@ -85,6 +89,8 @@ export interface ManagerEnv {
   mtime(path: string): Promise<number | null>;
   /** A successful build finished (any origin). */
   onBuilt?(cb: () => void): Unsub;
+  /** Files changed on disk, by this editor or anything else (git, other tools). */
+  onFsChange?(cb: (paths: string[]) => void): Unsub;
   settings(): ManagerSettings;
   store: KV | null;
   /** Shared persistence (the editor-side layout store uses the same instance); default: a private one over `store`. */
@@ -107,6 +113,8 @@ interface Meta {
   deps: Set<string>;
   /** Control files the host read for source expansion in the last render. */
   sources: Set<string>;
+  /** Dictionary files the host reported for the last render. */
+  loaded: Set<string>;
   lastBuilt: BuiltRequest | null;
   typeTimer: ReturnType<typeof setTimeout> | null;
   /** Needs a render the next time it is visible. */
@@ -182,6 +190,8 @@ export class SessionManager {
   private globalOffs: Unsub[] = [];
   private lifeOffs: Unsub[] = [];
   private suppressCaretUntil = 0;
+  private readonly changedOnDisk = new Set<string>();
+  private fsTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly caretSync: Debounced<[string, number, number]>;
 
   constructor(private readonly env: ManagerEnv, private readonly reg: SessionStore = usePreviewSessions) {
@@ -214,12 +224,18 @@ export class SessionManager {
     if (m) return m;
     // two cheap subscriptions that live exactly as long as there is a session (no timers): document disposal, and saves — a save of App.xaml
     // / a dictionary must mark HIDDEN dependants dirty even while no view is mounted, otherwise every tab switch would have to re-render.
-    if (this.meta.size === 0) this.lifeOffs = [this.env.docs.onDisposed((p) => this.closeSession(p)), this.env.docs.onSaved((p) => this.onSaved(p))];
+    if (this.meta.size === 0) this.lifeOffs = [
+      this.env.docs.onDisposed((p) => this.onDisposed(p)),
+      this.env.docs.onSaved((p) => this.onSaved(p)),
+      // Also while no view is mounted: hidden dependants of an edited dictionary must know.
+      this.env.docs.onContent((p) => this.onContent(p)),
+      ...(this.env.onFsChange ? [this.env.onFsChange((p) => this.onFsChange(p))] : []),
+    ];
     const defaults = defaultView(this.env.settings().defaults);
     const saved = this.prefs.isLoaded ? this.prefs.getView(path, defaults) : null;
     putSession(newSession(path, saved ?? defaults), this.reg);
     const created: Meta = {
-      key, path, refs: { split: 0, tool: 0 }, deps: new Set(), sources: new Set(), lastBuilt: null, typeTimer: null, dirty: false, reason: 'open', renderedVersion: undefined, shown: null, remapped: null, last: null, force: false, hosted: false, userTouched: false, timeouts: 0,
+      key, path, refs: { split: 0, tool: 0 }, deps: new Set(), sources: new Set(), loaded: new Set(), lastBuilt: null, typeTimer: null, dirty: false, reason: 'open', renderedVersion: undefined, shown: null, remapped: null, last: null, force: false, hosted: false, userTouched: false, timeouts: 0,
       ready: Promise.resolve(),
     };
     created.ready = this.prefs.load(this.env.workspaceRoot()).then(() => {
@@ -255,7 +271,6 @@ export class SessionManager {
     this.env.host.setVisible(true);
     this.globalOffs = [
       d.onActive(() => this.onActive()),
-      d.onContent((p) => this.onContent(p)),
       this.env.host.onRestarted((byUser) => this.onRestart(byUser)),
       ...(this.env.onBuilt ? [this.env.onBuilt(() => this.onBuilt())] : []),
       d.onStructureHover((h) => this.onStructureHover(h)),
@@ -333,6 +348,9 @@ export class SessionManager {
     if (this.meta.size === 0) {
       for (const o of this.lifeOffs) o();
       this.lifeOffs = [];
+      if (this.fsTimer) clearTimeout(this.fsTimer);
+      this.fsTimer = null;
+      this.changedOnDisk.clear();
     }
   }
 
@@ -396,7 +414,7 @@ export class SessionManager {
       return;
     }
     patchSession(key, { status: 'rendering', notice: null, paused: false }, this.reg);
-    this.scheduler.request(key, this.prio(key), reason === 'type' || reason === 'save');
+    this.scheduler.request(key, this.prio(key), reason === 'type' || reason === 'save' || reason === 'external');
   }
 
   private showPaused(key: string): void {
@@ -421,15 +439,30 @@ export class SessionManager {
 
   private onContent(path: string): void {
     const key = sessionKey(path);
-    const m = this.meta.get(key);
-    if (!m || !this.visible(m)) return;
-    patchSession(key, { stale: true }, this.reg);
-    if (this.effectiveMode(path) !== 'onTypeDebounced') return;
+    const own = this.meta.get(key);
+    if (own && this.visible(own)) this.typed(own);
+    if (!isXamlPath(path)) return;
+    const dk = this.env.depKey(path);
+    for (const m of this.meta.values()) {
+      if (m.key === key || !this.dependsOn(m, dk) || this.effectiveMode(m.path) !== 'onTypeDebounced') continue;
+      if (this.visible(m)) this.typed(m);
+      else m.dirty = true;
+    }
+  }
+
+  /** The buffer a visible session is made of changed. */
+  private typed(m: Meta): void {
+    patchSession(m.key, { stale: true }, this.reg);
+    if (this.effectiveMode(m.path) !== 'onTypeDebounced') return;
     this.clearTypeTimer(m);
     m.typeTimer = setTimeout(() => {
       m.typeTimer = null;
-      this.request(key, 'type');
+      this.request(m.key, 'type');
     }, this.env.settings().debounceMs);
+  }
+
+  private dependsOn(m: Meta, dk: string): boolean {
+    return m.deps.has(dk) || m.sources.has(dk) || m.loaded.has(dk);
   }
 
   private onSaved(path: string): void {
@@ -439,13 +472,45 @@ export class SessionManager {
     if (own && this.visible(own) && this.effectiveMode(path) !== 'manual') this.request(key, 'save');
     const dk = this.env.depKey(path);
     for (const m of this.meta.values()) {
-      if (m.key === key || !(m.deps.has(dk) || m.sources.has(dk))) continue;
+      if (m.key === key || !this.dependsOn(m, dk)) continue;
       this.autoRequest(m, 'dependency');
     }
   }
 
+  private onDisposed(path: string): void {
+    this.closeSession(path);
+    // Unsaved changes may have been discarded with the tab; an unchanged request is not sent again.
+    const dk = this.env.depKey(path);
+    for (const m of this.meta.values()) if (this.dependsOn(m, dk)) this.autoRequest(m, 'dependency');
+  }
+
+  private onFsChange(paths: string[]): void {
+    if (!this.env.settings().enabled) return;
+    for (const p of paths) this.changedOnDisk.add(p);
+    this.fsTimer ??= setTimeout(() => this.flushFsChanges(), FS_DEBOUNCE_MS);
+  }
+
+  private flushFsChanges(): void {
+    this.fsTimer = null;
+    const paths = [...this.changedOnDisk];
+    this.changedOnDisk.clear();
+    const keys = new Set(paths.map((p) => this.env.depKey(p)));
+    const assets = paths.filter((p) => ASSET.test(p));
+    for (const m of this.meta.values()) {
+      const req = m.lastBuilt?.req;
+      const roots = [req?.projectDir, ...(req?.projectDirs ?? [])].filter((r): r is string => !!r);
+      const asset = assets.some((p) => roots.some((r) => isUnder(r, p, true)));
+      const files = [...m.deps, ...m.sources, ...m.loaded, this.env.depKey(m.path)];
+      // `startsWith`: a whole folder was removed or renamed.
+      if (!asset && !files.some((f) => keys.has(f) || [...keys].some((k) => f.startsWith(`${k}/`)))) continue;
+      // The request and the tracked mtimes do not mention pictures: render even though they look unchanged.
+      if (asset) m.force = true;
+      this.autoRequest(m, 'external');
+    }
+  }
+
   /** A render nobody asked for (dependency saved, build, host restart). Manual mode only marks the picture as out of date. */
-  private autoRequest(m: Meta, reason: 'dependency' | 'built' | 'restart'): void {
+  private autoRequest(m: Meta, reason: 'dependency' | 'external' | 'built' | 'restart'): void {
     // Set here too: hidden and Manual sessions render later with another reason.
     if (FORCED.has(reason)) m.force = true;
     if (this.effectiveMode(m.path) === 'manual') patchSession(m.key, { stale: true }, this.reg);
@@ -502,7 +567,7 @@ export class SessionManager {
     }
     let built: BuiltRequest;
     try {
-      built = await this.env.build(path, send, { ...sizeFor(send, s), dpi: s.dpi, background: 'transparent' }, { askTrust: m.reason !== 'type' });
+      built = await this.env.build(path, send, { ...sizeFor(send, s), dpi: s.dpi, background: 'transparent' }, { askTrust: m.reason !== 'type' && m.reason !== 'external' });
     } catch (e) {
       if (!token.cancelled) patchSession(key, { status: 'offline', notice: `Could not prepare the render request: ${e instanceof Error ? e.message : String(e)}` }, this.reg);
       return;
@@ -515,7 +580,7 @@ export class SessionManager {
       ...(s.flow !== 'default' ? { flowDirection: s.flow } : {}), ...(s.culture ? { language: s.culture } : {}), ...(s.theme !== 'default' ? { theme: s.theme } : {}),
     };
     const input = JSON.stringify({ ...req, sessionId: undefined, priority: undefined });
-    const paths = [built.csproj, req.appXamlPath, ...(req.resourceDictionaries ?? []), ...(req.assemblyPaths ?? [])].filter((p): p is string => !!p);
+    const paths = [built.csproj, req.appXamlPath, ...(req.resourceDictionaries ?? []), ...(req.assemblyPaths ?? []), ...(built.depFiles ?? [])].filter((p): p is string => !!p);
     const known = new Map(await this.mtimes([...paths, ...(m.last?.files.map(([p]) => p) ?? [])]));
     if (token.cancelled || !this.meta.has(key)) return;
     if (!m.force && m.last && this.unchanged(key, m.last, input, known)) return this.keep(key, m, m.last, { text, version });
@@ -533,6 +598,8 @@ export class SessionManager {
     m.last = null;
     if (!res.offline) {
       m.sources = new Set((res.sourceFiles ?? []).map((f) => this.env.depKey(f)));
+      // A failed request without the field (internal error) keeps what is known.
+      if (res.ok || res.dependencyFiles) m.loaded = new Set((res.dependencyFiles ?? []).map((f) => this.env.depKey(f)));
       const action = placeholderAction(res.placeholders, built);
       patchSession(key, { action, ...(action?.kind === 'build' && built.csproj ? { buildCsproj: built.csproj } : {}) }, this.reg);
     }
@@ -540,7 +607,7 @@ export class SessionManager {
     const s2 = getSession(key, this.reg);
     const repeatable = !res.offline && !res.restart && (res.ok ? s2?.status === 'ok' : REPEATABLE_ERRORS.has(res.error?.kind ?? ''));
     if (repeatable && s2) {
-      const sources = await this.mtimes(res.sourceFiles ?? []);
+      const sources = await this.mtimes([...(res.sourceFiles ?? []), ...(res.dependencyFiles ?? [])]);
       const files = new Map([...sources, ...paths.map((p): [string, number | null] => [p, known.get(p) ?? null])]);
       for (const [p] of sources) if (known.has(p)) files.set(p, known.get(p) ?? null);
       m.last = { input, files: [...files], hadImage: !!s2.image, status: res.ok ? 'ok' : 'error', notice: s2.notice };
@@ -744,7 +811,7 @@ export class SessionManager {
   }
   /** Live resources held by the manager: must be 0/0/0 after every view is detached and every session closed. */
   resources(): { sessions: number; timers: number; listeners: number; views: number } {
-    let timers = this.prefs.pending ? 1 : 0;
+    let timers = (this.prefs.pending ? 1 : 0) + (this.fsTimer ? 1 : 0);
     if (this.images.hasTimer()) timers++;
     for (const m of this.meta.values()) if (m.typeTimer) timers++;
     return { sessions: this.meta.size, timers, listeners: this.globalOffs.length + this.lifeOffs.length, views: this.total };

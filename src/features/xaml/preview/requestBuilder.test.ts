@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseXaml } from '../parser/parse';
+import type { WpfProject } from '../project/core/project';
+import { ResourceIndex } from '../project/resources/resourceIndex';
 
 // In-memory platform: path -> mtime. Directories are implied by the file paths.
 const files = new Map<string, number>();
@@ -24,7 +27,43 @@ vi.mock('@/app/services', () => ({
   platformReady: new Promise(() => undefined),
 }));
 
-const { clearOutputCache, findOutputAssembly } = await import('./requestBuilder');
+const { appDictionaries, clearOutputCache, findOutputAssembly, resolveDictionaries } = await import('./requestBuilder');
+// Real ResourceIndex over in-memory files.
+const xaml = (merged: string[], root = 'ResourceDictionary') => {
+  const dict = `<ResourceDictionary><ResourceDictionary.MergedDictionaries>${merged.map((m) => `<ResourceDictionary Source="${m}"/>`).join('')}</ResourceDictionary.MergedDictionaries></ResourceDictionary>`;
+  const body = root === 'Application' ? `<Application.Resources>${dict}</Application.Resources>` : dict.replace(/^<ResourceDictionary>|<\/ResourceDictionary>$/g, '');
+  return `<${root} xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">${body}</${root}>`;
+};
+function project(texts: Record<string, string>): WpfProject {
+  const res = new ResourceIndex();
+  for (const [p, t] of Object.entries(texts)) res.setFile(p, parseXaml(t, 0));
+  const env = { ownProject: '/p', projects: [{ root: '/p', assembly: 'App' }] };
+  return { res, env: () => env } as unknown as WpfProject;
+}
+
+describe('dictionaries a preview depends on', () => {
+  const texts = {
+    '/p/App.xaml': xaml(['Themes/Colors.xaml', 'Themes/Styles.xaml'], 'Application'),
+    '/p/Themes/Colors.xaml': xaml(['Palette.xaml']),
+    '/p/Themes/Palette.xaml': xaml([]),
+    '/p/Themes/Styles.xaml': xaml([]),
+  };
+
+  it('walks the whole merged graph of App.xaml', () => {
+    expect(appDictionaries(project(texts), '/p/App.xaml')).toEqual(['/p/Themes/Palette.xaml', '/p/Themes/Colors.xaml', '/p/Themes/Styles.xaml']);
+  });
+
+  it('follows unsaved buffers of App.xaml and of a dictionary, and keeps missing files', () => {
+    const p = project(texts);
+    expect(appDictionaries(p, '/p/App.xaml', [{ path: '/p/App.xaml', text: xaml(['Themes/Styles.xaml'], 'Application') }])).toEqual(['/p/Themes/Styles.xaml']);
+    expect(appDictionaries(p, '/p/App.xaml', [{ path: '/p/Themes/Styles.xaml', text: xaml(['New.xaml']) }])).toContain('/p/Themes/New.xaml');
+  });
+
+  it('still lists the dictionaries of the previewed file, without App.xaml', () => {
+    expect(resolveDictionaries(project(texts), '/p/View.xaml', xaml(['Themes/Colors.xaml', 'App.xaml']), '/p/App.xaml')).toEqual(['/p/Themes/Palette.xaml', '/p/Themes/Colors.xaml']);
+  });
+});
+
 const find = () => findOutputAssembly('/p', 'App', '/p/App.csproj');
 
 beforeEach(() => {

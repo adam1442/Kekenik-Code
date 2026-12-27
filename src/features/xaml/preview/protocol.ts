@@ -51,7 +51,7 @@ export interface RenderRequest {
   assemblyPaths?: string[];
   assemblyDirs?: string[];
   sourceTypes?: SourceTypeInfo[];
-  /** Unsaved editor buffers of source files. */
+  /** Unsaved editor buffers (.xaml). The host reads them before the files: App.xaml, ThemeMode, dictionaries, source files. */
   sourceBuffers?: { path: string; text: string }[];
   /** Directories the host may read source files from. */
   projectDirs?: string[];
@@ -99,6 +99,8 @@ export interface RenderResult {
   /** Project files read (or tried) for source expansion. */
   sourceFiles?: string[];
   placeholders?: PlaceholderInfo[];
+  /** Resource dictionary files (App.xaml included) the host loaded or tried to load. */
+  dependencyFiles?: string[];
   elapsedMs?: number;
   restart?: boolean;
   hint?: string;

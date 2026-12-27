@@ -185,13 +185,17 @@ internal sealed class Renderer : IDisposable
     };
 
     /// <summary>ThemeMode (root Window, else Application/App.xaml) → Fluent dictionary merged at the lowest precedence. Mirrors ThemeModes docs.</summary>
-    private static void ApplyTheme(Request req, string text, ResourceDictionary priv, List<string> warnings, int wpfMajor)
+    private static string ApplyTheme(Request req, string text, ResourceDictionary priv, List<string> warnings, int wpfMajor, SourceCatalog buffers)
     {
         string? win = ThemeModes.ReadRaw(text, "Window");
         string? app = ThemeModes.ReadRaw(text, "Application");
         if (app == null && !string.IsNullOrWhiteSpace(req.AppXamlPath) && !new PathResolver(Path.GetDirectoryName(req.XamlPath), req.ProjectDir).IsBlocked(req.AppXamlPath))
         {
-            try { if (File.Exists(req.AppXamlPath)) app = ThemeModes.ReadRaw(File.ReadAllText(req.AppXamlPath).TrimStart('\uFEFF'), "Application"); }
+            try
+            {
+                string? source = buffers.Buffer(req.AppXamlPath) ?? (File.Exists(req.AppXamlPath) ? File.ReadAllText(req.AppXamlPath) : null);
+                if (source != null) app = ThemeModes.ReadRaw(source.TrimStart('\uFEFF'), "Application");
+            }
             catch { /* unreadable App.xaml: no theme */ }
         }
         foreach (var raw in new[] { win, app })
@@ -200,14 +204,14 @@ internal sealed class Renderer : IDisposable
         string mode = ThemeModes.Effective(win, app);
         string? forced = ViewOverrides.Theme(req.Theme);
         if (forced != null) mode = forced; // the editor's Theme switch wins over the document
-        if (mode == "None") return;
+        if (mode == "None") return mode;
         if (wpfMajor < 9)
         {
             warnings.Add("ThemeMode=\"" + mode + "\" needs WPF of .NET 9 or newer; this host runs WPF " + wpfMajor + ", so the default Aero2 theme is used.");
-            return;
+            return mode;
         }
         string? uri = ThemeModes.FluentUri(mode);
-        if (uri == null) return;
+        if (uri == null) return mode;
         try
         {
             priv.MergedDictionaries.Insert(0, new ResourceDictionary { Source = new Uri(uri, UriKind.Absolute) });
@@ -217,6 +221,7 @@ internal sealed class Renderer : IDisposable
         {
             warnings.Add("The Fluent theme could not be loaded (" + e.GetType().Name + ": " + e.Message + "); the default Aero2 theme is used.");
         }
+        return mode;
     }
 
     private static void ThrowIfStale(Func<bool> isStale)
@@ -307,7 +312,10 @@ internal sealed class Renderer : IDisposable
             resp.PlaceholderSet = placeholders;
             resp.SourceFileSet = sources?.Files;
 
-            ApplyTheme(req, text, priv, warnings, wpfMajor);
+            session.Buffers = catalog;
+            session.SourceFiles = sources?.Files;
+            resp.DependencyFileSet = session.Loaded;
+            session.Theme = ApplyTheme(req, text, priv, warnings, wpfMajor, catalog);
             session.AddAppAndListed(req, xamlPath);
             ThrowIfStale(isStale);
 

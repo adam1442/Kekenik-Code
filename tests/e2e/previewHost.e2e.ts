@@ -73,7 +73,7 @@ const { buildRequest } = await import('../../src/features/xaml/preview/requestBu
 interface Element { uid: string; type: string; x: number; y: number; w: number; h: number }
 interface Reply {
   ok: boolean; warnings?: string[]; error?: { message: string; detail?: string }; elements?: Element[];
-  sourceMap?: SourceSpan[]; sourceFiles?: string[]; placeholders?: { name: string; reason: string }[];
+  sourceMap?: SourceSpan[]; sourceFiles?: string[]; dependencyFiles?: string[]; placeholders?: { name: string; reason: string }[];
   /** Uid chain of the optional hit test. */
   chain?: string[];
 }
@@ -327,6 +327,39 @@ describe('preview host with a real build', () => {
       await vi.waitFor(() => rmSync(file), { timeout: 10_000, interval: 200 });
       // Many renders without pictures (lazy collections): the host keeps answering.
       for (let i = 0; i < 25; i++) expect((await h.call({ type: 'render', sessionId: 't', xamlText: `<TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="${i}"/>`, loadAssemblies: false, trusted: false, width: 800, height: 600, dpi: 96 })).ok).toBe(true);
+    } finally {
+      h.close();
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the host is still exiting */ }
+    }
+  });
+
+  it('reports the dictionaries it loaded, follows their changes and reads unsaved buffers first', async () => {
+    const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-dict-')));
+    const h = openHost();
+    const ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:s="clr-namespace:System;assembly=mscorlib"';
+    const dict = (body: string): string => `<ResourceDictionary ${ns}>${body}</ResourceDictionary>`;
+    const colors = (height: number): string => dict(`<s:Double x:Key="H">${height}</s:Double>`);
+    const app = (extra: string): string => `<Application ${ns}><Application.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Colors.xaml"/><ResourceDictionary Source="Themes/Styles.xaml"/>${extra}</ResourceDictionary.MergedDictionaries></ResourceDictionary></Application.Resources></Application>`;
+    try {
+      mkdirSync(`${tmp}/Themes`);
+      writeFileSync(`${tmp}/App.xaml`, app(''));
+      writeFileSync(`${tmp}/Themes/Colors.xaml`, colors(20));
+      // A sibling dictionary bakes the value in at parse time: it has to be parsed again when Colors changes.
+      writeFileSync(`${tmp}/Themes/Styles.xaml`, dict('<Style TargetType="Border"><Setter Property="Height" Value="{StaticResource H}"/></Style>'));
+      writeFileSync(`${tmp}/Themes/Extra.xaml`, dict('<Style TargetType="Border"><Setter Property="Height" Value="77"/></Style>'));
+      const draw = async (sourceBuffers?: { path: string; text: string }[]) => {
+        const r = await h.call({ type: 'render', sessionId: 'dict', xamlText: `<StackPanel ${ns}><Border/></StackPanel>`, xamlPath: `${tmp}/V.xaml`, projectDir: tmp, appXamlPath: `${tmp}/App.xaml`, ...(sourceBuffers ? { sourceBuffers } : {}), loadAssemblies: false, trusted: false, width: 200, height: 200, dpi: 96, options: { timeoutMs: 60_000 } });
+        expect(r.error).toBeFalsy();
+        return { height: r.elements?.find((e) => e.type === 'Border')?.h, files: (r.dependencyFiles ?? []).map((f) => path.basename(f)).sort() };
+      };
+      expect(await draw()).toEqual({ height: 20, files: ['App.xaml', 'Colors.xaml', 'Styles.xaml'] });
+      writeFileSync(`${tmp}/Themes/Colors.xaml`, colors(333));
+      expect((await draw()).height).toBe(333);
+      expect((await draw([{ path: `${tmp}/Themes/Colors.xaml`, text: colors(44) }])).height).toBe(44);
+      expect((await draw()).height).toBe(333);
+      const unsavedApp = await draw([{ path: `${tmp}/App.xaml`, text: app('<ResourceDictionary Source="Themes/Extra.xaml"/>') }]);
+      expect(unsavedApp).toEqual({ height: 77, files: ['App.xaml', 'Colors.xaml', 'Extra.xaml', 'Styles.xaml'] });
+      expect((await draw()).height).toBe(333);
     } finally {
       h.close();
       try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the host is still exiting */ }

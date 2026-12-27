@@ -75,6 +75,7 @@ class FakeHost implements HostPort {
   big = new Set<string>();
   failWith: RenderResult['error'] | null = null;
   warnOnly = false;
+  reported: string[] = [];
   restartCbs = new Set<() => void>();
   visibleCalls: boolean[] = [];
   inflight = new Map<string, (r: RenderResult) => void>();
@@ -89,7 +90,7 @@ class FakeHost implements HostPort {
         if (this.failWith) return finish({ ok: false, error: this.failWith, elapsedMs: 2 });
         const big = [...this.big].some((b) => (req.xamlPath ?? '').toLowerCase().endsWith(b));
         finish({
-          ok: true, pngBase64: 'iVBORw0KGgo=', pixelWidth: big ? 4096 : 400, pixelHeight: big ? 4096 : 300, scale: 1, layoutWidth: 400, layoutHeight: 300, rootType: 'Window', elapsedMs: 3,
+          ok: true, dependencyFiles: this.reported, pngBase64: 'iVBORw0KGgo=', pixelWidth: big ? 4096 : 400, pixelHeight: big ? 4096 : 300, scale: 1, layoutWidth: 400, layoutHeight: 300, rootType: 'Window', elapsedMs: 3,
           warnings: this.warnOnly ? ['Font \'X\' not installed (line 3, column 5)'] : [],
           elements: [{ uid: 'r', type: 'Window', x: 0, y: 0, w: 400, h: 300 }, { uid: 'b', type: 'Button', name: 'ok', x: 10, y: 10, w: 100, h: 30, parentUid: 'r' }],
           sourceMap: [{ uid: 'r', startLine: 1, startCol: 1, endLine: 1, endCol: 120, tagEndLine: 1, tagEndCol: 30 }, { uid: 'b', startLine: 1, startCol: 50, endLine: 1, endCol: 70 }],
@@ -119,7 +120,7 @@ const mk = (name: string, extra = ''): string => `<Window xmlns="http://schemas.
 const files = { A: '/ws/A.xaml', B: '/ws/B.xaml', C: '/ws/C.xaml', D: '/ws/D.xaml' };
 const NO_DEPS = new Set(['/ws/c.xaml']);
 
-interface Rig { docs: FakeDocs; host: FakeHost; store: KvStore; mgr: SessionManager; reg: ReturnType<typeof createSessionStore>; urls: { created: number; live: Set<string> }; settings: { enabled: boolean; refresh: 'onSave' | 'onTypeDebounced' | 'manual'; powerSave: boolean; cap: number }; clock: { t: number }; builds: string[]; built(): void }
+interface Rig { disk: Map<string, number>; reads: string[]; fs(...p: string[]): void; fsListeners: Set<unknown>; docs: FakeDocs; host: FakeHost; store: KvStore; mgr: SessionManager; reg: ReturnType<typeof createSessionStore>; urls: { created: number; live: Set<string> }; settings: { enabled: boolean; refresh: 'onSave' | 'onTypeDebounced' | 'manual'; powerSave: boolean; cap: number }; clock: { t: number }; builds: string[]; built(): void }
 function rig(store = new KvStore()): Rig {
   const docs = new FakeDocs();
   for (const [n, p] of Object.entries(files)) docs.set(p, mk(n));
@@ -129,20 +130,24 @@ function rig(store = new KvStore()): Rig {
   const clock = { t: 1000 };
   const builds: string[] = [];
   const eBuilt = new Emitter<[]>();
+  const eFs = new Emitter<[string[]]>();
+  const disk = new Map<string, number>();
+  const reads: string[] = [];
   const reg = createSessionStore();
   const env: ManagerEnv = {
     docs, host, store, workspaceRoot: () => '/ws', now: () => ++clock.t, depKey: normalizeKey,
-    mtime: async (p) => docs.version(p) ?? null, // saving a file in the fake = a new mtime
+    mtime: async (p) => disk.get(normalizeKey(p)) ?? docs.version(p) ?? null, // saving a file in the fake = a new mtime
     onBuilt: (cb) => eBuilt.on(cb),
+    onFsChange: (cb) => eFs.on(cb),
     build: async (path, text, view) => {
       builds.push(path);
-      return { req: { xamlText: text, xamlPath: path, ...(normalizeKey(path) === normalizeKey(files.C) ? {} : { appXamlPath: APP }), width: view.width, height: view.height, dpi: view.dpi, background: view.background }, deps: normalizeKey(path) === normalizeKey(files.C) ? new Set() : new Set([normalizeKey(APP)]), needsBuild: false, notes: [] };
+      return { req: { xamlText: text, xamlPath: path, ...(normalizeKey(path) === normalizeKey(files.C) ? {} : { appXamlPath: APP }), width: view.width, height: view.height, dpi: view.dpi, background: view.background, projectDir: '/ws', ...(reads.length ? { sourceBuffers: reads.map((p) => ({ path: p, text: docs.getText(p)! })) } : {}) }, deps: normalizeKey(path) === normalizeKey(files.C) ? new Set() : new Set([normalizeKey(APP)]), needsBuild: false, notes: [] };
     },
     settings: () => ({ enabled: settings.enabled, refresh: settings.refresh, debounceMs: 30, powerSave: settings.powerSave, defaults: { presetW: 1280, presetH: 720, dpi: 100, background: 'checker', showHover: true }, liveCapMb: settings.cap }),
     readBytes: async () => new Uint8Array([1, 2, 3]),
     urlApi: { create: () => { const u = `blob:fake/${++urls.created}`; urls.live.add(u); return u; }, revoke: (u) => void urls.live.delete(u) },
   };
-  return { docs, host, store, mgr: new SessionManager(env, reg), reg, urls, settings, clock, builds, built: () => eBuilt.fire() };
+  return { docs, host, store, mgr: new SessionManager(env, reg), reg, urls, settings, clock, builds, built: () => eBuilt.fire(), disk, reads, fs: (...p: string[]) => eFs.fire(p), fsListeners: eFs.subs };
 }
 const settle = async (r: Rig): Promise<void> => { await r.mgr.scheduler.idle(); await sleep(2); await r.mgr.scheduler.idle(); };
 const S = (r: Rig, p: string) => getSession(normalizeKey(p), r.reg);
@@ -216,7 +221,7 @@ async function main(): Promise<void> {
     check('still visible while the tool window shows it', S(r, files.A)!.suspended === false && !!S(r, files.A)!.image);
     t();
     check('suspended when the last view detaches', S(r, files.A)!.suspended === true && S(r, files.A)!.image === null);
-    eq('no listeners/timers/views left after detaching', r.mgr.resources(), { sessions: 1, timers: 0, listeners: 2, views: 0 });
+    eq('no listeners/timers/views left after detaching', r.mgr.resources(), { sessions: 1, timers: 0, listeners: 4, views: 0 });
     r.mgr.dispose();
   }
 
@@ -609,6 +614,69 @@ async function main(): Promise<void> {
     eq('manager holds nothing', r.mgr.resources(), { sessions: 0, timers: 0, listeners: 0, views: 0 });
     check('host was released (visible=false)', r.host.visibleCalls.at(-1) === false);
     check('registry empty', Object.keys(r.reg.getState().sessions).length === 0 && sessionsSummary(r.reg.getState()) === 'none');
+  }
+
+  // ── 12b. freshness: reported dictionaries, unsaved dictionaries, changes made outside the editor ──
+  {
+    const r = rig();
+    const DICT = '/ws/Themes/Colors.xaml';
+    r.host.reported = [DICT];
+    r.docs.set(DICT, '<ResourceDictionary/>');
+    r.docs.active = files.A;
+    const off = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    const count = (): number => r.host.renders.length;
+    const external = async (...paths: string[]): Promise<number> => {
+      const before = count();
+      r.fs(...paths);
+      await sleep(360);
+      await settle(r);
+      return count() - before;
+    };
+    let before = count();
+    r.docs.set(DICT, '<ResourceDictionary> </ResourceDictionary>');
+    r.docs.eSaved.fire(DICT);
+    await settle(r);
+    eq('saving a dictionary only the host reported re-renders', count() - before, 1);
+    eq('the watcher event of that save renders nothing more', await external(DICT), 0);
+    r.disk.set(normalizeKey(DICT), 500);
+    eq('a dictionary changed outside the editor re-renders once', await external(DICT, DICT), 1);
+    r.disk.set(normalizeKey(DICT), 501);
+    eq('a removed folder counts for the files in it', await external('/ws/Themes'), 1);
+    eq('an unrelated file does not render', await external('/ws/readme.md'), 0);
+    eq('a picture below the project renders although the request is unchanged', await external('/ws/img/logo.png'), 1);
+    eq('a picture elsewhere does not', await external('/other/logo.png'), 0);
+
+    before = count();
+    r.reads.push(DICT);
+    r.docs.edit(DICT, '<ResourceDictionary><!--a--></ResourceDictionary>');
+    await sleep(70);
+    await settle(r);
+    eq('on save mode: typing in a dictionary does not render', count() - before, 0);
+    r.settings.refresh = 'onTypeDebounced';
+    r.docs.edit(DICT, '<ResourceDictionary><!--b--></ResourceDictionary>');
+    r.docs.edit(DICT, '<ResourceDictionary><!--c--></ResourceDictionary>');
+    check('typing in a dictionary marks the dependant out of date', S(r, files.A)!.stale);
+    await sleep(70);
+    await settle(r);
+    eq('typing mode: one debounced render of the visible dependant', count() - before, 1);
+    off();
+    before = count();
+    r.docs.edit(DICT, '<ResourceDictionary><!--d--></ResourceDictionary>');
+    await sleep(70);
+    eq('a hidden dependant waits', count() - before, 0);
+    const again = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    eq('and renders when shown', count() - before, 1);
+    again();
+    r.mgr.images.flushRevokes();
+    const idle = r.mgr.resources().timers;
+    r.fs(DICT);
+    eq('a pending watcher batch is a counted timer', r.mgr.resources().timers - idle, 1);
+    r.mgr.closeSession(files.A);
+    r.mgr.images.flushRevokes();
+    eq('closing the last session drops the watcher and its timer', r.mgr.resources(), { sessions: 0, timers: 0, listeners: 0, views: 0 });
+    eq('nothing is left subscribed', r.fsListeners.size, 0);
   }
 
   // ── 13. scheduler (pure) ───────────────────────────────────────────────────────────
