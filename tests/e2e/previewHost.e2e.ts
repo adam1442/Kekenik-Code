@@ -379,7 +379,7 @@ describe('preview host with a real build', () => {
         expect(r.error).toBeFalsy();
         return { image: r.elements?.find((e) => e.type === 'Image')?.h, border: r.elements?.find((e) => e.type === 'Border')?.h };
       };
-      expect(await draw()).toEqual({ image: 8, border: 0 });
+      expect(await draw()).toEqual({ image: 8, border: undefined }); // the host omits a zero height
       writeFileSync(`${tmp}/pic.png`, png(16, 24));
       writeFileSync(`${tmp}/Size.xaml`, `<ResourceDictionary ${ns}><Style TargetType="Border"><Setter Property="Height" Value="31"/></Style></ResourceDictionary>`);
       expect(await draw()).toEqual({ image: 24, border: 31 });
