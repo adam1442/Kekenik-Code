@@ -7,11 +7,12 @@ import { sessionManager } from './runtime';
 import { getSession, patchSession, sessionKey, useSession } from './sessions';
 import { frameThrottle } from './frameThrottle';
 import { elementLabel, nextInChain, smallestAt, uidAtPoint } from './store';
-import { clamp, fitZoom, MARGIN, MAX_ZOOM, MIN_ZOOM, stageSizes, stepZoom } from './viewMath';
+import { baseSize, clamp, MAX_ZOOM, MIN_ZOOM, stageSizes, viewGeometry } from './viewMath';
+import { zoomStepView } from './zoom';
 
 const MAX_BOUNDS = 1500;
 
-/** Pannable / zoomable picture of ONE session + overlays. Image CSS size = pixels / devicePixelRatio × zoom (1 image pixel = 1 device pixel at 100 %). */
+/** Pannable / zoomable picture of ONE session + overlays. Image CSS size = layout size × DPI setting × zoom; scaled screens get more pixels, not a smaller picture. */
 export const PreviewCanvas = memo(function PreviewCanvas({ path }: { path: string }) {
   const key = sessionKey(path);
   const image = useSession(path, (s) => s.image);
@@ -53,17 +54,9 @@ export const PreviewCanvas = memo(function PreviewCanvas({ path }: { path: strin
     return () => { ro.disconnect(); stageSizes.delete(key); };
   }, [key]);
 
-  const dpr = window.devicePixelRatio || 1;
-  const baseW = image ? image.pixelWidth / dpr : 0;
-  const baseH = image ? image.pixelHeight / dpr : 0;
-  const fit = fitZoom(size.w, size.h, baseW, baseH);
-  const z = zoomMode === 'fit' ? Math.max(MIN_ZOOM, fit) : zoomMode === '100' ? 1 : zoomMode === '200' ? 2 : zoomVal;
-  const w = baseW * z;
-  const h = baseH * z;
-  const place = (v: number, boxLen: number, len: number): number => (len + MARGIN * 2 <= boxLen || zoomMode === 'fit' ? (boxLen - len) / 2 : clamp(v, boxLen - len - MARGIN, MARGIN));
-  const x = place(panX, size.w, w);
-  const y = place(panY, size.h, h);
-  const k = image ? (image.scale / dpr) * z : 1; // CSS px per DIP
+  const base = baseSize(image);
+  const { x, y, z, w, h } = viewGeometry(size, base, { zoomMode, zoom: zoomVal, panX, panY });
+  const k = base.cssPerDip * z; // CSS px per DIP
   const live = useRef({ x, y, z, k, w, h });
   live.current = { x, y, z, k, w, h };
 
@@ -147,15 +140,9 @@ export const PreviewCanvas = memo(function PreviewCanvas({ path }: { path: strin
   const onKey = (e: React.KeyboardEvent): void => {
     const L = live.current;
     const step = e.shiftKey ? 120 : 40;
-    const zoomAround = (nz: number): void => {
-      const cx = size.w / 2;
-      const cy = size.h / 2;
-      sessionManager.setPan(path, cx - ((cx - L.x) / L.z) * nz, cy - ((cy - L.y) / L.z) * nz);
-      sessionManager.setView(path, { zoomMode: 'custom', zoom: nz });
-    };
     switch (e.key) {
-      case '+': case '=': zoomAround(stepZoom(L.z, 1)); break;
-      case '-': case '_': zoomAround(stepZoom(L.z, -1)); break;
+      case '+': case '=': zoomStepView(sessionManager, path, 1); break;
+      case '-': case '_': zoomStepView(sessionManager, path, -1); break;
       case '0': sessionManager.setView(path, { zoomMode: 'fit' }); sessionManager.setPan(path, 0, 0); break;
       case '1': sessionManager.setView(path, { zoomMode: '100' }); sessionManager.setPan(path, 0, 0); break;
       case 'ArrowLeft': sessionManager.setPan(path, L.x + step, L.y); break;

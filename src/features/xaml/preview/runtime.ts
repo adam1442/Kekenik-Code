@@ -51,6 +51,23 @@ export function createEditorDocSource(): DocSource {
         off?.();
       };
     },
+    track: (path, ranges) => {
+      const model = EditorService.getDocument(path)?.model;
+      const m = getMonaco();
+      if (!model || !m) return null;
+      const stickiness = m.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges;
+      let ids = model.deltaDecorations([], ranges.map((r) => ({ range: new m.Range(r.startLine, r.startCol, r.endLine, r.endCol), options: { stickiness } })));
+      return {
+        current: () => ids.map((id) => {
+          const r = model.isDisposed() ? null : model.getDecorationRange(id);
+          return r && { startLine: r.startLineNumber, startCol: r.startColumn, endLine: r.endLineNumber, endCol: r.endColumn };
+        }),
+        dispose: () => {
+          if (!model.isDisposed()) model.deltaDecorations(ids, []);
+          ids = [];
+        },
+      };
+    },
     reveal: async (path, r) => {
       if (!EditorService.activeEditor || docKey(EditorService.activePath ?? '') !== docKey(path)) await EditorService.openFile(path);
       const ed = EditorService.activeEditor;
@@ -109,6 +126,7 @@ function createDefaultEnv(): ManagerEnv {
       const [w, h] = pvDefaultSize();
       return { enabled: pvEnabled(), refresh: pvRefresh(), debounceMs: pvDebounce(), powerSave: isPowerSave(), defaults: { presetW: w, presetH: h, dpi: pvDefaultDpi(), background: pvDefaultBackground(), showHover: pvDefaultOverlays() }, liveCapMb: pvImageCapMb() };
     },
+    density: () => window.devicePixelRatio || 1,
     prefs: sharedPrefs,
     store: { get: async <T,>(k: string) => (await platform().store.get<T>(k)), set: async (k, v) => void (await platform().store.set(k, v)) },
     workspaceRoot: () => useWorkspace.getState().root,

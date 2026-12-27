@@ -9,7 +9,7 @@ import { removeOldPreviewPngs } from './tempCleanup';
 import { pvLoadAssemblies, pvMaxSize, pvPromotion, pvThresholdKb } from './settings';
 import { confirmAssemblyTrust, isAssemblyTrusted } from './trust';
 
-export interface ViewParams { width?: number; height?: number; dpi: number; background: PreviewBackground }
+export interface ViewParams { width?: number; height?: number; dpi: number; /** Extra render pixels for scaled screens (XP-19). */ density?: number; background: PreviewBackground }
 export interface BuiltRequest {
   req: RenderRequest;
   /** Normalised keys of the files this render depends on (App.xaml + merged dictionaries); saving one re-renders. */
@@ -221,7 +221,7 @@ export async function buildRequest(path: string, text: string, view: ViewParams,
   const notes: string[] = [];
   const max = pvMaxSize();
   const req: RenderRequest = {
-    xamlText: text, xamlPath: path, loadAssemblies: false, trusted: false, assemblyState: 'off', dpi: Math.round(96 * view.dpi / 100), background: 'transparent',
+    xamlText: text, xamlPath: path, loadAssemblies: false, trusted: false, assemblyState: 'off', dpi: Math.round(96 * (view.density ?? 1) * view.dpi / 100), background: 'transparent',
     width: view.width ? Math.min(max, view.width) : undefined, height: view.height ? Math.min(max, view.height) : undefined,
     options: { promoteDesignAttributes: pvPromotion(), tolerateUnknownTypes: true, assignUids: true, pngInlineLimitKb: pvThresholdKb(), tempDir: await ensureTempDir() },
   };

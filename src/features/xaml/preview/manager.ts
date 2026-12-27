@@ -11,7 +11,11 @@ import { RenderScheduler, type JobToken, type Priority } from './scheduler';
 import {
   getSession, moveSession, newSession, patchSession, pickView, putSession, removeSession, sessionKey, usePreviewSessions, type SessionState, type SessionStore,
 } from './sessions';
+import { trackIndex, type Range1, type TrackedIndex, type TrackFn } from './rangeTracking';
+import { carryUids } from './selection';
 import { remapIndex } from './spanRemap';
+
+export type { Range1 };
 import { buildIndex, uidAtPoint, uidAtPosition, type PreviewIndex } from './store';
 import { defaultView, ViewPrefs, type KV, type ViewDefaults, type ViewSettings } from './viewPrefs';
 
@@ -27,7 +31,7 @@ import { defaultView, ViewPrefs, type KV, type ViewDefaults, type ViewSettings }
  * thing runs headless against a fake host (scripts/xaml-preview-sessions-checks.ts).
  */
 export type Role = 'split' | 'tool';
-export type RefreshReason = 'manual' | 'save' | 'type' | 'open' | 'dependency' | 'external' | 'built' | 'restart' | 'settings';
+export type RefreshReason = 'manual' | 'save' | 'type' | 'open' | 'dependency' | 'external' | 'built' | 'restart' | 'settings' | 'settle';
 export type RefreshMode = 'onSave' | 'onTypeDebounced' | 'manual';
 export const OWNER = 'xaml-preview';
 /** Timeouts in a row after which a session is no longer re-rendered automatically. */
@@ -45,7 +49,6 @@ export const hostSessionId = (key: string): string => `kk:${key}`;
 
 type Unsub = () => void;
 export interface MarkerSpec { kind: string; message: string; line?: number; col?: number }
-export interface Range1 { startLine: number; startCol: number; endLine: number; endCol: number }
 
 export interface DocSource {
   /** Current buffer text, undefined when the document is not open. */
@@ -66,6 +69,8 @@ export interface DocSource {
   /** Opens `path` if needed, selects + reveals the range, focuses the editor. */
   reveal(path: string, range: Range1): Promise<void>;
   publishMarkers(path: string, marker: MarkerSpec | null): void;
+  /** Ranges that move with the edits of the open document (Monaco decorations). */
+  track?(path: string, ranges: Range1[]): ReturnType<TrackFn>;
 }
 
 export interface HostPort {
@@ -92,6 +97,8 @@ export interface ManagerEnv {
   /** Files changed on disk, by this editor or anything else (git, other tools). */
   onFsChange?(cb: (paths: string[]) => void): Unsub;
   settings(): ManagerSettings;
+  /** Screen pixels per CSS pixel (Windows scaling); absent = 1. */
+  density?(): number;
   store: KV | null;
   /** Shared persistence (the editor-side layout store uses the same instance); default: a private one over `store`. */
   prefs?: ViewPrefs;
@@ -117,6 +124,10 @@ interface Meta {
   loaded: Set<string>;
   lastBuilt: BuiltRequest | null;
   typeTimer: ReturnType<typeof setTimeout> | null;
+  /** Full quality render after a pause in typing. */
+  settleTimer: ReturnType<typeof setTimeout> | null;
+  /** Editor-tracked source ranges of the shown picture. */
+  track: TrackedIndex | null;
   /** Needs a render the next time it is visible. */
   dirty: boolean;
   reason: RefreshReason;
@@ -138,6 +149,8 @@ interface Meta {
 
 /** View fields that change what the host draws (→ re-render); the others are purely client side. */
 export const RENDER_FIELDS: readonly (keyof ViewSettings)[] = ['sizeMode', 'presetW', 'presetH', 'customW', 'customH', 'landscape', 'dpi', 'theme', 'flow', 'culture'];
+const SETTLE_MIN_MS = 1500;
+const MAX_ADAPTIVE_DEBOUNCE_MS = 5000;
 const TEXT_ATTRS = ['Text', 'Content', 'Header', 'Title', 'Watermark', 'ToolTip'];
 
 function b64(s: string): Uint8Array {
@@ -235,7 +248,7 @@ export class SessionManager {
     const saved = this.prefs.isLoaded ? this.prefs.getView(path, defaults) : null;
     putSession(newSession(path, saved ?? defaults), this.reg);
     const created: Meta = {
-      key, path, refs: { split: 0, tool: 0 }, deps: new Set(), sources: new Set(), loaded: new Set(), lastBuilt: null, typeTimer: null, dirty: false, reason: 'open', renderedVersion: undefined, shown: null, remapped: null, last: null, force: false, hosted: false, userTouched: false, timeouts: 0,
+      key, path, refs: { split: 0, tool: 0 }, deps: new Set(), sources: new Set(), loaded: new Set(), lastBuilt: null, typeTimer: null, settleTimer: null, track: null, dirty: false, reason: 'open', renderedVersion: undefined, shown: null, remapped: null, last: null, force: false, hosted: false, userTouched: false, timeouts: 0,
       ready: Promise.resolve(),
     };
     created.ready = this.prefs.load(this.env.workspaceRoot()).then(() => {
@@ -330,6 +343,37 @@ export class SessionManager {
   private clearTypeTimer(m: Meta): void {
     if (m.typeTimer) clearTimeout(m.typeTimer);
     m.typeTimer = null;
+    this.clearSettle(m);
+  }
+
+  private clearSettle(m: Meta): void {
+    if (m.settleTimer) clearTimeout(m.settleTimer);
+    m.settleTimer = null;
+  }
+
+  /** The picture was rendered with fewer pixels because the user was typing: sharpen it once they stop. */
+  private armSettle(m: Meta): void {
+    this.clearSettle(m);
+    if (m.typeTimer || !this.visible(m)) return;
+    m.settleTimer = setTimeout(() => {
+      m.settleTimer = null;
+      this.request(m.key, 'settle');
+    }, Math.max(SETTLE_MIN_MS, this.debounceFor(m) * 2));
+  }
+
+  /** A slow PC is not asked for renders faster than it can make them (bounded: a cold first render must not stall typing). */
+  private debounceFor(m: Meta): number {
+    const last = getSession(m.key, this.reg)?.elapsedMs ?? 0;
+    return Math.max(this.env.settings().debounceMs, Math.min(last, MAX_ADAPTIVE_DEBOUNCE_MS));
+  }
+
+  /** Render pixels per CSS pixel: the screen's scaling up to 2x, 1x in Power Save Mode, and never past the picture memory cap. */
+  private fullDensity(cssScale: number, width: number | undefined, height: number | undefined): number {
+    if (this.env.settings().powerSave) return 1;
+    const screen = Math.min(2, this.env.density?.() || 1);
+    if (screen <= 1 || !width || !height) return screen;
+    const fits = Math.sqrt(this.images.liveCap / (width * height * 4)) / cssScale;
+    return Math.max(1, Math.min(screen, fits));
   }
 
   /** Tab closed / file deleted: nothing of the session may survive (host slot, picture, URL, timers, queue). */
@@ -340,6 +384,8 @@ export class SessionManager {
     this.clearTypeTimer(m);
     this.scheduler.cancel(key);
     this.images.drop(key);
+    m.track?.dispose();
+    m.track = null;
     if (this.parked === key) this.parked = null;
     this.env.docs.publishMarkers(m.path, null);
     removeSession(key, this.reg);
@@ -366,6 +412,9 @@ export class SessionManager {
     void this.env.host.closeSession(hostSessionId(a));
     this.env.docs.publishMarkers(m.path, null);
     this.meta.delete(a);
+    m.track?.dispose();
+    m.track = null;
+    m.shown = null;
     m.key = b;
     m.path = newPath;
     m.renderedVersion = undefined;
@@ -414,7 +463,7 @@ export class SessionManager {
       return;
     }
     patchSession(key, { status: 'rendering', notice: null, paused: false }, this.reg);
-    this.scheduler.request(key, this.prio(key), reason === 'type' || reason === 'save' || reason === 'external');
+    this.scheduler.request(key, this.prio(key), reason === 'type' || reason === 'save' || reason === 'external' || reason === 'settle');
   }
 
   private showPaused(key: string): void {
@@ -458,7 +507,7 @@ export class SessionManager {
     m.typeTimer = setTimeout(() => {
       m.typeTimer = null;
       this.request(m.key, 'type');
-    }, this.env.settings().debounceMs);
+    }, this.debounceFor(m));
   }
 
   private dependsOn(m: Meta, dk: string): boolean {
@@ -550,6 +599,8 @@ export class SessionManager {
     const s = getSession(key, this.reg);
     if (text === undefined || !s) return;
     if (!this.env.settings().enabled) return void patchSession(key, { status: 'offline', stale: true, notice: 'XAML preview is disabled in Settings ▸ Editor ▸ XAML Preview.' }, this.reg);
+    this.clearSettle(m);
+    const reason = m.reason;
     patchSession(key, { status: 'rendering', notice: null }, this.reg);
     const version = this.env.docs.version(path);
     m.renderedVersion = version;
@@ -567,8 +618,12 @@ export class SessionManager {
       } else patchSession(key, { isolateAt: null, isolateLabel: null }, this.reg);
     }
     let built: BuiltRequest;
+    const cssScale = s.dpi / 100;
+    const size = sizeFor(send, s);
+    const full = this.fullDensity(cssScale, size.width ?? s.image?.layoutWidth, size.height ?? s.image?.layoutHeight);
+    const density = reason === 'type' ? Math.min(1, full) : full;
     try {
-      built = await this.env.build(path, send, { ...sizeFor(send, s), dpi: s.dpi, background: 'transparent' }, { askTrust: m.reason !== 'type' && m.reason !== 'external' });
+      built = await this.env.build(path, send, { ...size, dpi: s.dpi, density, background: 'transparent' }, { askTrust: reason !== 'type' && reason !== 'external' && reason !== 'settle' });
     } catch (e) {
       if (!token.cancelled) patchSession(key, { status: 'offline', notice: `Could not prepare the render request: ${e instanceof Error ? e.message : String(e)}` }, this.reg);
       return;
@@ -584,7 +639,10 @@ export class SessionManager {
     const paths = [built.csproj, req.appXamlPath, ...(req.resourceDictionaries ?? []), ...(req.assemblyPaths ?? []), ...(built.depFiles ?? [])].filter((p): p is string => !!p);
     const known = new Map(await this.mtimes([...paths, ...(m.last?.files.map(([p]) => p) ?? [])]));
     if (token.cancelled || !this.meta.has(key)) return;
-    if (!m.force && m.last && this.unchanged(key, m.last, input, known)) return this.keep(key, m, m.last, { text, version });
+    if (!m.force && m.last && this.unchanged(key, m.last, input, known)) {
+      if (density < full) this.armSettle(m);
+      return this.keep(key, m, m.last, { text, version });
+    }
     patchSession(key, { buildCsproj: built.needsBuild ? (built.csproj ?? null) : null }, this.reg);
     const forced = m.force;
     m.force = false;
@@ -604,7 +662,8 @@ export class SessionManager {
       const action = confirmAction(built.unconfirmed) ?? placeholderAction(res.placeholders, built);
       patchSession(key, { action, ...(action?.kind === 'build' && built.csproj ? { buildCsproj: built.csproj } : {}) }, this.reg);
     }
-    await this.apply(key, m, res, built, shift, isolateNote, token, { text, version });
+    await this.apply(key, m, res, built, shift, isolateNote, token, { text, version, cssScale });
+    if (density < full && res.ok && !token.cancelled && this.meta.has(key)) this.armSettle(m);
     const s2 = getSession(key, this.reg);
     const repeatable = !res.offline && !res.restart && (res.ok ? s2?.status === 'ok' : REPEATABLE_ERRORS.has(res.error?.kind ?? ''));
     if (repeatable && s2) {
@@ -636,7 +695,7 @@ export class SessionManager {
     patchSession(key, { status: last.status, stale: !!e || outdated, notice: last.notice }, this.reg);
   }
 
-  private async apply(key: string, m: Meta, res: RenderResult, built: BuiltRequest, shift: IsolateShift | null, isolateNote: string | null, token: JobToken, source: { text: string; version: number | undefined }): Promise<void> {
+  private async apply(key: string, m: Meta, res: RenderResult, built: BuiltRequest, shift: IsolateShift | null, isolateNote: string | null, token: JobToken, source: { text: string; version: number | undefined; cssScale: number }): Promise<void> {
     const reg = this.reg;
     const notes = [...(isolateNote ? [isolateNote] : []), ...built.notes].join(' ') || null;
     if (res.offline) {
@@ -657,16 +716,27 @@ export class SessionManager {
     }
     if (token.cancelled || !this.meta.has(key)) return;
     if (!bytes) return void patchSession(key, { status: 'error', error: { kind: 'internal', message: 'The host returned no image.' } }, reg);
-    const meta = { pixelWidth: res.pixelWidth ?? 0, pixelHeight: res.pixelHeight ?? 0, scale: res.scale ?? 1, layoutWidth: res.layoutWidth ?? 0, layoutHeight: res.layoutHeight ?? 0, rootType: res.rootType ?? '' };
+    const meta = { pixelWidth: res.pixelWidth ?? 0, pixelHeight: res.pixelHeight ?? 0, scale: res.scale ?? 1, layoutWidth: res.layoutWidth ?? 0, layoutHeight: res.layoutHeight ?? 0, rootType: res.rootType ?? '', cssScale: source.cssScale };
     const image = this.images.put(key, new Blob([bytes as BlobPart], { type: 'image/png' }), meta, this.visible(m));
     const prev = getSession(key, reg);
     const index = buildIndex(res.elements ?? [], (res.sourceMap ?? []).map((sp) => unshiftSpan(sp, shift)));
     this.env.docs.publishMarkers(m.path, null);
+    // XP-17: find the selected / caret element of the old picture in the new one.
+    let selectedUid: string | null = null;
+    let caretUid: string | null = null;
+    if (prev?.index && m.shown) {
+      const tracked = this.env.docs.getText(m.path) === source.text ? this.liveIndex(m.path) : null;
+      [selectedUid, caretUid] = carryUids([prev.selectedUid, prev.caretUid], { text: m.shown.text, index: prev.index }, { text: source.text, index }, tracked);
+    }
     m.shown = source;
     m.remapped = null;
+    m.track?.dispose();
+    const now = this.env.docs.getText(m.path);
+    const track = this.env.docs.track?.bind(this.env.docs);
+    m.track = track && now !== undefined ? trackIndex(index, source.text, now, (ranges) => track(m.path, ranges)) : null;
     patchSession(key, {
-      status: 'ok', stale: this.outdated(m, source), error: null, warnings, elapsedMs: res.elapsedMs, rootType: res.rootType ?? '', notice: notes, elements: res.elements ?? [], index, hoverUid: null,
-      selectedUid: null, image, imageLive: !!image, ...(!image && this.visible(m) ? { notice: 'Picture released to stay within the preview memory cap — press Refresh to show it again.' } : {}), imageBytes: decodedBytes(meta), imageKb: Math.round(bytes.length / 102.4) / 10, lastRenderAt: this.env.now(), renderCount: (prev?.renderCount ?? 0) + 1,
+      status: 'ok', stale: this.outdated(m, source), error: null, warnings, elapsedMs: res.elapsedMs, rootType: res.rootType ?? '', notice: notes, elements: res.elements ?? [], index, hoverUid: null, outlineUid: null,
+      selectedUid, caretUid, image, imageLive: !!image, ...(!image && this.visible(m) ? { notice: 'Picture released to stay within the preview memory cap — press Refresh to show it again.' } : {}), imageBytes: decodedBytes(meta), imageKb: Math.round(bytes.length / 102.4) / 10, lastRenderAt: this.env.now(), renderCount: (prev?.renderCount ?? 0) + 1,
     }, reg);
   }
 
@@ -686,6 +756,7 @@ export class SessionManager {
     const index = getSession(key, this.reg)?.index ?? null;
     if (!m || !index || !m.shown || !this.outdated(m, m.shown)) return index;
     const text = this.env.docs.getText(m.path) ?? m.shown.text;
+    if (m.track) return m.track.live(text);
     if (m.remapped?.from !== index || m.remapped.text !== text) m.remapped = { from: index, text, to: remapIndex(index, m.shown.text, text) };
     return m.remapped.to;
   }
@@ -814,7 +885,7 @@ export class SessionManager {
   resources(): { sessions: number; timers: number; listeners: number; views: number } {
     let timers = (this.prefs.pending ? 1 : 0) + (this.fsTimer ? 1 : 0);
     if (this.images.hasTimer()) timers++;
-    for (const m of this.meta.values()) if (m.typeTimer) timers++;
+    for (const m of this.meta.values()) timers += (m.typeTimer ? 1 : 0) + (m.settleTimer ? 1 : 0);
     return { sessions: this.meta.size, timers, listeners: this.globalOffs.length + this.lifeOffs.length, views: this.total };
   }
 
