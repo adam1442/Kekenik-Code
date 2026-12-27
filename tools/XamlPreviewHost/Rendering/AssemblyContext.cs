@@ -33,12 +33,20 @@ internal sealed class AssemblyContext
     /// <summary>Other failed resolutions of the current request (transitive dependencies, assembly= in XAML).</summary>
     private readonly HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> searched = new();
+    private readonly List<DependencyAssets> dependencies = new();
 
     /// <summary>Outcome for one request: did any of ITS assemblies load, else why not.</summary>
     public readonly record struct LoadResult(bool Loaded, string? Error);
 
     public bool RestartNeeded { get; private set; }
     public int LoadedCount => loaded.Count;
+
+    private static readonly HashSet<string> Platform = new(
+        ((AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string) ?? "").Split(Path.PathSeparator).Select(p => Path.GetFileNameWithoutExtension(p)),
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A dependency from an allowed directory, or part of the runtime.</summary>
+    public bool Knows(string name) => shadowByName.ContainsKey(name) || Platform.Contains(name) || dependencies.Any(d => d.Resolve(name) != null);
 
     public LoadResult Ensure(Request req, TypeResolver tr, List<string> warnings)
     {
@@ -114,6 +122,9 @@ internal sealed class AssemblyContext
             {
                 Hook();
                 string shadowFile = ShadowCopy(fi);
+                var deps = new DependencyAssets(full);
+                dependencies.Add(deps);
+                UseRuntimeAssets(deps);
                 var asm = Assembly.LoadFrom(shadowFile);
                 tr.AddAssembly(asm);
                 loaded[full] = (fi.LastWriteTimeUtc.Ticks, fi.Length);
@@ -194,6 +205,7 @@ internal sealed class AssemblyContext
     private Assembly? OnResolve(object? sender, ResolveEventArgs e)
     {
         string? name = new AssemblyName(e.Name).Name;
+        if (name != null && !shadowByName.ContainsKey(name)) AddFromDependencies(e.Name, name);
         if (name != null && shadowByName.TryGetValue(name, out var path))
         {
             try
@@ -226,6 +238,40 @@ internal sealed class AssemblyContext
         string mainSimple = Path.GetFileNameWithoutExtension(main.Name);
         shadowByName[mainSimple] = mainTarget;
         return mainTarget;
+    }
+
+    private void UseRuntimeAssets(DependencyAssets deps)
+    {
+        foreach (var (name, path) in deps.RuntimeSpecific()) Shadow(name, path);
+    }
+
+    private void AddFromDependencies(string fullName, string simple)
+    {
+        foreach (var d in dependencies)
+            if (d.Resolve(fullName) is { } path)
+            {
+                Shadow(simple, path);
+                return;
+            }
+    }
+
+    /// <summary>A copy of one dependency (never the user's own file); it wins over the folder copies.</summary>
+    private void Shadow(string name, string source)
+    {
+        try
+        {
+            var fi = new FileInfo(source);
+            if (shadowRoot == null || copiedFiles >= MaxFiles || copiedBytes + fi.Length > MaxBytes) return;
+            // next to the folder copy of the same name, so that LoadFrom's same-folder probing finds this one too
+            string dir = shadowByName.TryGetValue(name, out var old) ? Path.GetDirectoryName(old)! : Path.Combine(shadowRoot, "deps");
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, fi.Name);
+            File.Copy(source, target, true);
+            copiedFiles++;
+            copiedBytes += fi.Length;
+            shadowByName[name] = target;
+        }
+        catch (Exception e) { Log.Write("shadow copy failed for " + source + ": " + e.Message); }
     }
 
     private string CopyDirectory(string srcDir)

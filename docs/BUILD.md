@@ -59,7 +59,7 @@ If `data/` is not writable the app uses `%APPDATA%\KekenikCode\` and reports `po
 * Re-run: Actions ▸ "Build Windows portable (x64)" ▸ Run workflow. Artifact: `KekenikCode-portable-win10-x64` (zip). On failure send the full log of the failing step (`Check module name collisions`, `Build`, ...) - for Rust errors the lines starting with `error[E....]` plus the `-->` file:line; for runtime problems send `data\logs\kekenik.log`.
 
 ## XAML preview host (agent 25A)
-`tools/XamlPreviewHost` (C#, WPF) is built by two **optional** workflow steps (`actions/setup-dotnet@v4` 8.0.x and `dotnet publish … -r win-x64 --self-contained false -o dist-portable/tools/xaml-preview`), both `continue-on-error: true`: if the host fails to build, the portable ZIP is still produced (without `tools\xaml-preview`). Local build: `dotnet build tools/XamlPreviewHost -c Release` (needs the .NET SDK; on Linux/macOS it compiles thanks to `EnableWindowsTargeting`, but can only run on Windows). Protocol and limits: `docs/XAML_PREVIEW_PROTOCOL.md`.
+`tools/XamlPreviewHost` (C#, WPF) is built by two **required** workflow steps (`actions/setup-dotnet@v4` 8.0.x and `dotnet publish … -r win-x64 --self-contained false -p:PublishReadyToRun=true -o dist-portable/tools/xaml-preview`, followed by `--selftest`): the portable build fails without the host, and `scripts/assert-portable-zip.ps1` checks that it is in the ZIP. Local build: `dotnet build tools/XamlPreviewHost -c Release` (needs the .NET SDK; on Linux/macOS it compiles thanks to `EnableWindowsTargeting`, but can only run on Windows). Protocol and limits: `docs/XAML_PREVIEW_PROTOCOL.md`.
 
 
 ## Build memory (`JavaScript heap out of memory`)

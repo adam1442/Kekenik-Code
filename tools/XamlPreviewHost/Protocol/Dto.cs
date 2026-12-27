@@ -20,7 +20,8 @@ public sealed class Request
     /// <summary>Extra directories assemblies may be loaded from (in addition to projectDir).</summary>
     public List<string>? AssemblyDirs { get; set; }
     public bool LoadAssemblies { get; set; }
-    /// <summary>The editor asserts the workspace is trusted. Required for loadAssemblies to have any effect.</summary>
+    /// <summary>The user confirmed that project code may run (the host only starts in trusted workspaces at all). Required for
+    /// loadAssemblies; false = restricted preview.</summary>
     public bool Trusted { get; set; }
     /// <summary>Why loadAssemblies is false: off | untrusted | notBuilt. Only used to word warnings.</summary>
     public string? AssemblyState { get; set; }
@@ -177,6 +178,9 @@ public sealed class Response
     /// <summary>Collected while rendering; serialized as <see cref="SourceFiles"/> / <see cref="Placeholders"/> (templates fill them during layout).</summary>
     [JsonIgnore] public HashSet<string>? SourceFileSet { get; set; }
     [JsonIgnore] public HashSet<Rendering.PlaceholderInfo>? PlaceholderSet { get; set; }
+    [JsonIgnore] public ICollection<string>? DependencyFileSet { get; set; }
+    /// <summary>render: resource dictionary files (App.xaml included) loaded or tried — the editor re-renders when one changes.</summary>
+    public List<string>? DependencyFiles => DependencyFileSet is { Count: > 0 } d ? d.ToList() : null;
     /// <summary>render: project files read (or tried) for source expansion — the editor re-renders when one is saved.</summary>
     public List<string>? SourceFiles => SourceFileSet is { Count: > 0 } f ? f.ToList() : null;
     public List<Rendering.PlaceholderInfo>? Placeholders => PlaceholderSet is { Count: > 0 } p ? p.ToList() : null;

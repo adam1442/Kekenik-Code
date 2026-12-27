@@ -75,6 +75,7 @@ class FakeHost implements HostPort {
   big = new Set<string>();
   failWith: RenderResult['error'] | null = null;
   warnOnly = false;
+  reported: string[] = [];
   restartCbs = new Set<() => void>();
   visibleCalls: boolean[] = [];
   inflight = new Map<string, (r: RenderResult) => void>();
@@ -89,7 +90,7 @@ class FakeHost implements HostPort {
         if (this.failWith) return finish({ ok: false, error: this.failWith, elapsedMs: 2 });
         const big = [...this.big].some((b) => (req.xamlPath ?? '').toLowerCase().endsWith(b));
         finish({
-          ok: true, pngBase64: 'iVBORw0KGgo=', pixelWidth: big ? 4096 : 400, pixelHeight: big ? 4096 : 300, scale: 1, layoutWidth: 400, layoutHeight: 300, rootType: 'Window', elapsedMs: 3,
+          ok: true, dependencyFiles: this.reported, pngBase64: 'iVBORw0KGgo=', pixelWidth: big ? 4096 : 400, pixelHeight: big ? 4096 : 300, scale: 1, layoutWidth: 400, layoutHeight: 300, rootType: 'Window', elapsedMs: 3,
           warnings: this.warnOnly ? ['Font \'X\' not installed (line 3, column 5)'] : [],
           elements: [{ uid: 'r', type: 'Window', x: 0, y: 0, w: 400, h: 300 }, { uid: 'b', type: 'Button', name: 'ok', x: 10, y: 10, w: 100, h: 30, parentUid: 'r' }],
           sourceMap: [{ uid: 'r', startLine: 1, startCol: 1, endLine: 1, endCol: 120, tagEndLine: 1, tagEndCol: 30 }, { uid: 'b', startLine: 1, startCol: 50, endLine: 1, endCol: 70 }],
@@ -119,7 +120,7 @@ const mk = (name: string, extra = ''): string => `<Window xmlns="http://schemas.
 const files = { A: '/ws/A.xaml', B: '/ws/B.xaml', C: '/ws/C.xaml', D: '/ws/D.xaml' };
 const NO_DEPS = new Set(['/ws/c.xaml']);
 
-interface Rig { docs: FakeDocs; host: FakeHost; store: KvStore; mgr: SessionManager; reg: ReturnType<typeof createSessionStore>; urls: { created: number; live: Set<string> }; settings: { enabled: boolean; refresh: 'onSave' | 'onTypeDebounced' | 'manual'; powerSave: boolean; cap: number }; clock: { t: number }; builds: string[] }
+interface Rig { disk: Map<string, number>; reads: string[]; fs(...p: string[]): void; fsListeners: Set<unknown>; docs: FakeDocs; host: FakeHost; store: KvStore; mgr: SessionManager; reg: ReturnType<typeof createSessionStore>; urls: { created: number; live: Set<string> }; settings: { enabled: boolean; refresh: 'onSave' | 'onTypeDebounced' | 'manual'; powerSave: boolean; cap: number }; clock: { t: number }; builds: string[]; built(): void }
 function rig(store = new KvStore()): Rig {
   const docs = new FakeDocs();
   for (const [n, p] of Object.entries(files)) docs.set(p, mk(n));
@@ -128,18 +129,25 @@ function rig(store = new KvStore()): Rig {
   const settings = { enabled: true, refresh: 'onSave' as 'onSave' | 'onTypeDebounced' | 'manual', powerSave: false, cap: 48 };
   const clock = { t: 1000 };
   const builds: string[] = [];
+  const eBuilt = new Emitter<[]>();
+  const eFs = new Emitter<[string[]]>();
+  const disk = new Map<string, number>();
+  const reads: string[] = [];
   const reg = createSessionStore();
   const env: ManagerEnv = {
     docs, host, store, workspaceRoot: () => '/ws', now: () => ++clock.t, depKey: normalizeKey,
+    mtime: async (p) => disk.get(normalizeKey(p)) ?? docs.version(p) ?? null, // saving a file in the fake = a new mtime
+    onBuilt: (cb) => eBuilt.on(cb),
+    onFsChange: (cb) => eFs.on(cb),
     build: async (path, text, view) => {
       builds.push(path);
-      return { req: { xamlText: text, xamlPath: path, width: view.width, height: view.height, dpi: view.dpi, background: view.background }, deps: normalizeKey(path) === normalizeKey(files.C) ? new Set() : new Set([normalizeKey(APP)]), needsBuild: false, notes: [] };
+      return { req: { xamlText: text, xamlPath: path, ...(normalizeKey(path) === normalizeKey(files.C) ? {} : { appXamlPath: APP }), width: view.width, height: view.height, dpi: view.dpi, background: view.background, projectDir: '/ws', ...(reads.length ? { sourceBuffers: reads.map((p) => ({ path: p, text: docs.getText(p)! })) } : {}) }, deps: normalizeKey(path) === normalizeKey(files.C) ? new Set() : new Set([normalizeKey(APP)]), needsBuild: false, notes: [] };
     },
     settings: () => ({ enabled: settings.enabled, refresh: settings.refresh, debounceMs: 30, powerSave: settings.powerSave, defaults: { presetW: 1280, presetH: 720, dpi: 100, background: 'checker', showHover: true }, liveCapMb: settings.cap }),
     readBytes: async () => new Uint8Array([1, 2, 3]),
     urlApi: { create: () => { const u = `blob:fake/${++urls.created}`; urls.live.add(u); return u; }, revoke: (u) => void urls.live.delete(u) },
   };
-  return { docs, host, store, mgr: new SessionManager(env, reg), reg, urls, settings, clock, builds };
+  return { docs, host, store, mgr: new SessionManager(env, reg), reg, urls, settings, clock, builds, built: () => eBuilt.fire(), disk, reads, fs: (...p: string[]) => eFs.fire(p), fsListeners: eFs.subs };
 }
 const settle = async (r: Rig): Promise<void> => { await r.mgr.scheduler.idle(); await sleep(2); await r.mgr.scheduler.idle(); };
 const S = (r: Rig, p: string) => getSession(normalizeKey(p), r.reg);
@@ -213,7 +221,7 @@ async function main(): Promise<void> {
     check('still visible while the tool window shows it', S(r, files.A)!.suspended === false && !!S(r, files.A)!.image);
     t();
     check('suspended when the last view detaches', S(r, files.A)!.suspended === true && S(r, files.A)!.image === null);
-    eq('no listeners/timers/views left after detaching', r.mgr.resources(), { sessions: 1, timers: 0, listeners: 2, views: 0 });
+    eq('no listeners/timers/views left after detaching', r.mgr.resources(), { sessions: 1, timers: 0, listeners: 4, views: 0 });
     r.mgr.dispose();
   }
 
@@ -365,6 +373,122 @@ async function main(): Promise<void> {
     check('prefs are workspace scoped', other.size === 0);
   }
 
+  // ── NF-05: a render slower than the typing debounce is shown, with exactly one follow-up ───────────
+  {
+    const r = rig();
+    r.docs.active = files.A;
+    r.settings.refresh = 'onTypeDebounced';
+    const off = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    const n = r.host.renders.length;
+    const count = S(r, files.A)!.renderCount;
+    r.host.delay = 120;
+    r.docs.edit(files.A, mk('k1'));
+    await sleep(60); // k1 is in flight
+    r.docs.edit(files.A, mk('k2'));
+    await sleep(60);
+    r.docs.edit(files.A, mk('k3'));
+    await sleep(60); // k1 finished, the follow-up is in flight
+    check('NF-05: the running render is shown while the user keeps typing', S(r, files.A)!.renderCount === count + 1, String(S(r, files.A)!.renderCount - count));
+    check('NF-05: that picture is marked out of date', S(r, files.A)!.stale === true);
+    check('NF-05: typing does not cancel on the host', r.host.cancelled.length === 0);
+    await sleep(200); await settle(r);
+    check('NF-05: exactly one follow-up, with the latest text', r.host.renders.length === n + 2 && /k3/.test(r.host.renders.at(-1)!.text ?? ''), String(r.host.renders.length - n));
+    check('NF-05: the final picture is current', S(r, files.A)!.stale === false && S(r, files.A)!.status === 'ok');
+    r.docs.edit(files.A, mk('k4'));
+    await sleep(60);
+    r.mgr.setView(files.A, { dpi: 150 });
+    await sleep(5);
+    check('NF-05: a view-setting change still cancels', r.host.cancelled.length === 1);
+    await settle(r);
+    off(); r.mgr.dispose();
+  }
+  // ── NF-05: positions of an older text are translated or dropped, never used as they are ──────────────
+  {
+    const r = rig();
+    r.docs.active = files.A;
+    const off = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    const before = r.mgr.liveIndex(files.A)!.spans.get('b')!;
+    r.docs.set(files.A, `<!-- new -->\n${mk('A')}`);
+    const after = r.mgr.liveIndex(files.A)!.spans.get('b');
+    eq('NF-05: span follows an insertion above it', [after?.startLine, after?.startCol, after?.endCol], [2, before.startCol, before.endCol]);
+    await r.mgr.reveal(files.A, 'b', 'element');
+    eq('NF-05: reveal uses the translated position', (r.docs.revealed.at(-1)!.r as { startLine: number }).startLine, 2);
+    r.docs.set(files.A, '<Window/>');
+    const n = r.docs.revealed.length;
+    await r.mgr.reveal(files.A, 'b', 'element');
+    check('NF-05: a span inside rewritten text is not used', r.docs.revealed.length === n && r.mgr.elementText(files.A, 'b') === null);
+    off(); r.mgr.dispose();
+  }
+
+  // ── XP-14: an identical request is not rendered again ─────────────────────────────────
+  {
+    const r = rig();
+    r.docs.active = files.A;
+    const off = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    const n = r.host.renders.length;
+    r.docs.eSaved.fire(files.A); await settle(r);
+    check('XP-14: saving without a change does not render', r.host.renders.length === n && S(r, files.A)!.status === 'ok' && !S(r, files.A)!.stale);
+    r.mgr.refresh(files.A); await settle(r);
+    check('XP-14: manual refresh always renders', r.host.renders.length === n + 1);
+    r.host.crash(); await settle(r);
+    check('XP-14: a host restart always renders', r.host.renders.length === n + 2);
+    r.mgr.setView(files.A, { dpi: 150 }); await settle(r);
+    check('XP-14: a view setting is part of the request', r.host.renders.length === n + 3);
+    r.docs.set(APP, '<Application/>'); r.docs.eSaved.fire(APP); await settle(r);
+    check('XP-14: a newer dependency renders', r.host.renders.length === n + 4);
+    r.host.failWith = { kind: 'parse', message: 'bad', line: 1, col: 2 };
+    r.docs.set(files.A, mk('broken')); r.docs.eSaved.fire(files.A); await settle(r);
+    const marks = r.docs.markers.length;
+    r.docs.eSaved.fire(files.A); await settle(r);
+    check('XP-14: an unchanged broken file is not rendered again and keeps its error', r.host.renders.length === n + 5 && S(r, files.A)!.status === 'error' && S(r, files.A)!.error?.message === 'bad' && r.docs.markers.slice(marks).every((x) => !!x.m));
+    r.host.failWith = { kind: 'internal', message: 'boom' };
+    r.docs.set(files.A, mk('flaky')); r.docs.eSaved.fire(files.A); await settle(r);
+    r.docs.eSaved.fire(files.A); await settle(r);
+    check('XP-14: a failure that may not repeat is tried again', r.host.renders.length === n + 7);
+    off(); r.mgr.dispose();
+  }
+  // ── XP-15: Manual mode renders only when asked ──────────────────────────────────────
+  {
+    const r = rig();
+    r.docs.active = files.A;
+    r.settings.refresh = 'manual';
+    const a = r.mgr.attach(files.A, 'split');
+    const b = r.mgr.attach(files.B, 'split');
+    await settle(r);
+    b();
+    const n = r.host.renders.length;
+    r.docs.set(APP, '<Application/>'); r.docs.eSaved.fire(APP); r.built(); r.host.crash(); await settle(r);
+    check('XP-15: dependency save, build and restart do not render in Manual mode', r.host.renders.length === n);
+    check('XP-15: the visible session is marked out of date', S(r, files.A)!.stale === true);
+    const b2 = r.mgr.attach(files.B, 'split'); await settle(r);
+    check('XP-15: showing a hidden stale session does not render either', r.host.renders.length === n && !!S(r, files.B)!.image && S(r, files.B)!.stale);
+    r.mgr.refresh(files.A); await settle(r);
+    check('XP-15: Refresh renders', r.host.renders.length === n + 1 && !S(r, files.A)!.stale);
+    a(); b2(); r.mgr.dispose();
+  }
+
+  // ── NF-07: at most one hidden visual tree stays in the host ─────────────────────────────
+  {
+    const r = rig();
+    const off: Record<string, () => void> = {};
+    for (const n of ['A', 'B', 'C'] as const) { r.docs.active = files[n]; off[n] = r.mgr.attach(files[n], 'split'); await settle(r); }
+    const id = (p: string): string => hostSessionId(normalizeKey(p));
+    off.A();
+    eq('NF-07: the first hidden tree may stay', r.host.closed, []);
+    off.B(); off.C();
+    eq('NF-07: older hidden trees are closed', r.host.closed, [id(files.A), id(files.B)]);
+    const n = r.host.renders.length;
+    r.docs.active = files.A;
+    const again = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    await r.mgr.clickAt(files.A, 20, 20, 'element'); // the fake host answers no hit test, like a closed session
+    check('NF-07: clicking after resume works through the local hit test', r.host.renders.length === n && r.docs.revealed.length === 1 && S(r, files.A)!.selectedUid === 'b');
+    again(); r.mgr.dispose();
+  }
+
   // ── 9. dependency invalidation + crash restart ──────────────────────────────────────
   {
     const r = rig();
@@ -490,6 +614,76 @@ async function main(): Promise<void> {
     eq('manager holds nothing', r.mgr.resources(), { sessions: 0, timers: 0, listeners: 0, views: 0 });
     check('host was released (visible=false)', r.host.visibleCalls.at(-1) === false);
     check('registry empty', Object.keys(r.reg.getState().sessions).length === 0 && sessionsSummary(r.reg.getState()) === 'none');
+  }
+
+  // ── 12b. freshness: reported dictionaries, unsaved dictionaries, changes made outside the editor ──
+  {
+    const r = rig();
+    const DICT = '/ws/Themes/Colors.xaml';
+    r.host.reported = [DICT];
+    r.docs.set(DICT, '<ResourceDictionary/>');
+    r.docs.active = files.A;
+    const off = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    const count = (): number => r.host.renders.length;
+    const external = async (...paths: string[]): Promise<number> => {
+      const before = count();
+      r.fs(...paths);
+      await sleep(360);
+      await settle(r);
+      return count() - before;
+    };
+    let before = count();
+    r.docs.set(DICT, '<ResourceDictionary> </ResourceDictionary>');
+    r.docs.eSaved.fire(DICT);
+    await settle(r);
+    eq('saving a dictionary only the host reported re-renders', count() - before, 1);
+    eq('the watcher event of that save renders nothing more', await external(DICT), 0);
+    r.disk.set(normalizeKey(DICT), 500);
+    eq('a dictionary changed outside the editor re-renders once', await external(DICT, DICT), 1);
+    r.disk.set(normalizeKey(DICT), 501);
+    eq('a removed folder counts for the files in it', await external('/ws/Themes'), 1);
+    eq('an unrelated file does not render', await external('/ws/readme.md'), 0);
+    eq('a picture below the project renders although the request is unchanged', await external('/ws/img/logo.png'), 1);
+    eq('a picture elsewhere does not', await external('/other/logo.png'), 0);
+
+    r.settings.refresh = 'manual';
+    await external(files.A);
+    check('manual mode: saving the previewed file does not mark a fresh picture stale', !S(r, files.A)!.stale);
+    eq('manual mode: an external change does not render', await external('/ws/img/logo.png'), 0);
+    check('but marks the picture out of date', S(r, files.A)!.stale);
+    r.settings.refresh = 'onSave';
+
+    before = count();
+    r.reads.push(DICT);
+    r.docs.edit(DICT, '<ResourceDictionary><!--a--></ResourceDictionary>');
+    await sleep(70);
+    await settle(r);
+    eq('on save mode: typing in a dictionary does not render', count() - before, 0);
+    r.settings.refresh = 'onTypeDebounced';
+    r.docs.edit(DICT, '<ResourceDictionary><!--b--></ResourceDictionary>');
+    r.docs.edit(DICT, '<ResourceDictionary><!--c--></ResourceDictionary>');
+    check('typing in a dictionary marks the dependant out of date', S(r, files.A)!.stale);
+    await sleep(70);
+    await settle(r);
+    eq('typing mode: one debounced render of the visible dependant', count() - before, 1);
+    off();
+    before = count();
+    r.docs.edit(DICT, '<ResourceDictionary><!--d--></ResourceDictionary>');
+    await sleep(70);
+    eq('a hidden dependant waits', count() - before, 0);
+    const again = r.mgr.attach(files.A, 'split');
+    await settle(r);
+    eq('and renders when shown', count() - before, 1);
+    again();
+    r.mgr.images.flushRevokes();
+    const idle = r.mgr.resources().timers;
+    r.fs(DICT);
+    eq('a pending watcher batch is a counted timer', r.mgr.resources().timers - idle, 1);
+    r.mgr.closeSession(files.A);
+    r.mgr.images.flushRevokes();
+    eq('closing the last session drops the watcher and its timer', r.mgr.resources(), { sessions: 0, timers: 0, listeners: 0, views: 0 });
+    eq('nothing is left subscribed', r.fsListeners.size, 0);
   }
 
   // ── 13. scheduler (pure) ───────────────────────────────────────────────────────────

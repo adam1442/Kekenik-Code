@@ -76,14 +76,21 @@ jobs:
         run: npx tauri build --no-bundle --target x86_64-pc-windows-msvc
 
       - uses: actions/setup-dotnet@v4
-        continue-on-error: true
         with:
           dotnet-version: 8.0.x
 
-      - name: Build XAML preview host (optional)
-        continue-on-error: true
+      - name: Build XAML preview host
         shell: pwsh
-        run: dotnet publish tools/XamlPreviewHost -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -o dist-portable/tools/xaml-preview
+        run: |
+          dotnet publish tools/XamlPreviewHost -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -p:PublishReadyToRun=true -o dist-portable/tools/xaml-preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hostExe = Join-Path $env:GITHUB_WORKSPACE 'dist-portable/tools/xaml-preview/XamlPreviewHost.exe'
+          if (-not (Test-Path $hostExe)) { throw "XamlPreviewHost.exe was not published" }
+          $selftest = Join-Path $env:RUNNER_TEMP 'xaml-preview-selftest'
+          New-Item -ItemType Directory -Force $selftest | Out-Null
+          $p = Start-Process $hostExe -ArgumentList '--selftest','--out',"`"$selftest`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "XamlPreviewHost --selftest timed out" }
+          if ($p.ExitCode -ne 0) { throw "XamlPreviewHost --selftest failed with exit code $($p.ExitCode)" }
 
       # Profiler host (framework-dependent, needs the .NET 8+ runtime on the user's PC). Required: the build fails
       # without it. The .NET 10 SDK builds it (net8.0) and its tests.
@@ -122,11 +129,9 @@ jobs:
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'packaging/README-portable.txt') $stage
           foreach ($d in 'settings','webview','tools','logs','cache') { New-Item -ItemType Directory -Path (Join-Path $stage "data/$d") -Force | Out-Null }
           $xph = Join-Path $env:GITHUB_WORKSPACE 'dist-portable/tools/xaml-preview'
-          if (Test-Path (Join-Path $xph 'XamlPreviewHost.exe')) {
-            $dest = Join-Path $stage 'tools/xaml-preview'
-            New-Item -ItemType Directory -Path $dest -Force | Out-Null
-            Copy-Item (Join-Path $xph '*') $dest -Recurse -Force
-          }
+          $dest = Join-Path $stage 'tools/xaml-preview'
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+          Copy-Item (Join-Path $xph '*') $dest -Recurse -Force
           $prof = Join-Path $env:GITHUB_WORKSPACE 'dist-portable/tools/profiler-host'
           $dest = Join-Path $stage 'tools/profiler-host'
           New-Item -ItemType Directory -Path $dest -Force | Out-Null

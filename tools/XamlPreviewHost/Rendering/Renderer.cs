@@ -27,7 +27,22 @@ internal sealed class Renderer : IDisposable
     private readonly TypeResolver resolver = new();
     private readonly AssemblyContext assemblies = new();
     private readonly ResourceLoader resources = new();
-    private readonly Queue<string> tempFiles = new();
+    private readonly TempPngs tempFiles = new();
+    private readonly GcPolicy gc = new();
+    private readonly BindingErrorLog bindingErrors = new();
+    private bool bindingTraceAttached;
+
+    private void CaptureBindingErrors()
+    {
+        if (!bindingTraceAttached)
+        {
+            bindingTraceAttached = true;
+            PresentationTraceSources.Refresh(); // tracing is off without a debugger until then
+            PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
+            PresentationTraceSources.DataBindingSource.Listeners.Add(bindingErrors);
+        }
+        bindingErrors.Reset();
+    }
 
     /// <summary>Per-session last render state (v2). The implicit v1 session has the key "". Resource caches stay global.</summary>
     private sealed class SessionState
@@ -86,6 +101,7 @@ internal sealed class Renderer : IDisposable
         ReleaseLast();
         try
         {
+            CaptureBindingErrors();
             RenderCore(req, resp, warnings, isStale);
         }
         catch (OperationCanceledException)
@@ -119,6 +135,7 @@ internal sealed class Renderer : IDisposable
         SourceExpansion.Current = null;
         if (!resp.Ok) ReleaseLast();
         if (req.LoadAssemblies && req.Trusted) assemblies.ReportMissing(warnings);
+        bindingErrors.DrainTo(warnings);
         resp.Warnings = warnings;
         resp.ElapsedMs = sw.ElapsedMilliseconds;
         return resp;
@@ -146,23 +163,34 @@ internal sealed class Renderer : IDisposable
     {
         foreach (var s in sessions.Values) Release(s);
         sessions.Clear();
+        DeleteTempFiles();
+        // Let the decoders close the picture copies before they are deleted.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        ImageShadow.DeleteAll();
     }
+
+    public void DeleteTempFiles() => tempFiles.DeleteAll();
 
     private void ReleaseLast() => Release(cur);
 
-    private static void Release(SessionState s)
+    private void Release(SessionState s)
     {
         bool had = s.Last != null;
         s.Last?.Dispose();
         s.Last = null;
         s.Uids = new HashSet<string>();
         s.Elements = new List<ElementDto>();
-        if (had)
+        if (!had) return;
+        long ws = 0;
+        try
         {
-            GC.Collect(2, GCCollectionMode.Forced, true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, true);
+            using var p = System.Diagnostics.Process.GetCurrentProcess();
+            ws = p.WorkingSet64 / (1024 * 1024);
         }
+        catch { /* unknown */ }
+        // Never blocking: a forced gen-2 collection before every render is very slow on a weak PC.
+        if (gc.OnRelease(ws)) GC.Collect(2, GCCollectionMode.Forced, false);
     }
 
     private static bool GridPolyfillWanted(RenderOptions opt, int wpfMajor) => (opt.GridShorthand ?? "auto").ToLowerInvariant() switch
@@ -173,13 +201,17 @@ internal sealed class Renderer : IDisposable
     };
 
     /// <summary>ThemeMode (root Window, else Application/App.xaml) → Fluent dictionary merged at the lowest precedence. Mirrors ThemeModes docs.</summary>
-    private static void ApplyTheme(Request req, string text, ResourceDictionary priv, List<string> warnings, int wpfMajor)
+    private static string ApplyTheme(Request req, string text, ResourceDictionary priv, List<string> warnings, int wpfMajor, SourceCatalog buffers)
     {
         string? win = ThemeModes.ReadRaw(text, "Window");
         string? app = ThemeModes.ReadRaw(text, "Application");
-        if (app == null && !string.IsNullOrWhiteSpace(req.AppXamlPath))
+        if (app == null && !string.IsNullOrWhiteSpace(req.AppXamlPath) && !new PathResolver(Path.GetDirectoryName(req.XamlPath), req.ProjectDir).IsBlocked(req.AppXamlPath))
         {
-            try { if (File.Exists(req.AppXamlPath)) app = ThemeModes.ReadRaw(File.ReadAllText(req.AppXamlPath).TrimStart('\uFEFF'), "Application"); }
+            try
+            {
+                string? source = buffers.Buffer(req.AppXamlPath) ?? (File.Exists(req.AppXamlPath) ? File.ReadAllText(req.AppXamlPath) : null);
+                if (source != null) app = ThemeModes.ReadRaw(source.TrimStart('\uFEFF'), "Application");
+            }
             catch { /* unreadable App.xaml: no theme */ }
         }
         foreach (var raw in new[] { win, app })
@@ -188,14 +220,14 @@ internal sealed class Renderer : IDisposable
         string mode = ThemeModes.Effective(win, app);
         string? forced = ViewOverrides.Theme(req.Theme);
         if (forced != null) mode = forced; // the editor's Theme switch wins over the document
-        if (mode == "None") return;
+        if (mode == "None") return mode;
         if (wpfMajor < 9)
         {
             warnings.Add("ThemeMode=\"" + mode + "\" needs WPF of .NET 9 or newer; this host runs WPF " + wpfMajor + ", so the default Aero2 theme is used.");
-            return;
+            return mode;
         }
         string? uri = ThemeModes.FluentUri(mode);
-        if (uri == null) return;
+        if (uri == null) return mode;
         try
         {
             priv.MergedDictionaries.Insert(0, new ResourceDictionary { Source = new Uri(uri, UriKind.Absolute) });
@@ -205,6 +237,7 @@ internal sealed class Renderer : IDisposable
         {
             warnings.Add("The Fluent theme could not be loaded (" + e.GetType().Name + ": " + e.Message + "); the default Aero2 theme is used.");
         }
+        return mode;
     }
 
     private static void ThrowIfStale(Func<bool> isStale)
@@ -238,7 +271,7 @@ internal sealed class Renderer : IDisposable
         // ---- phase 2: project assemblies (trusted workspaces only)
         bool trusted = req.Trusted;
         if (req.LoadAssemblies && !trusted)
-            warnings.Add("Project assemblies were not loaded: the workspace is not trusted.");
+            warnings.Add("Project assemblies were not loaded: running project code was not confirmed.");
         var status = req.LoadAssemblies ? AssemblyStatus.Untrusted : AssemblyHints.FromState(req.AssemblyState);
         string? loadError = null;
         if (req.LoadAssemblies && trusted)
@@ -254,6 +287,8 @@ internal sealed class Renderer : IDisposable
         }
         bool asmActive = req.LoadAssemblies && trusted && assemblies.LoadedCount > 0;
         bool restrictive = !trusted;
+        resolver.Restrictive = restrictive;
+        resolver.CanLoad = assemblies.Knows;
         string reason = AssemblyHints.Reason(status, loadError);
         ThrowIfStale(isStale);
 
@@ -295,8 +330,13 @@ internal sealed class Renderer : IDisposable
             resp.PlaceholderSet = placeholders;
             resp.SourceFileSet = sources?.Files;
 
-            ApplyTheme(req, text, priv, warnings, wpfMajor);
+            session.Buffers = catalog;
+            session.SourceFiles = sources?.Files;
+            resp.DependencyFileSet = session.Loaded;
+            session.Theme = ApplyTheme(req, text, priv, warnings, wpfMajor, catalog);
+            PreviewWindow.BridgeCompiledStyle(priv); // before App.xaml: its styles may be BasedOn the Window style
             session.AddAppAndListed(req, xamlPath);
+            PreviewWindow.BridgeCompiledStyle(priv);
             ThrowIfStale(isStale);
 
             string docText = text;
@@ -361,17 +401,25 @@ internal sealed class Renderer : IDisposable
 
         // W4 view switches (capability viewOverrides): both properties inherit down the visual tree
         var flow = ViewOverrides.Flow(req.FlowDirection);
-        if (flow != null) host.Outer.FlowDirection = flow == "rtl" ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        if (flow != null)
+        {
+            host.Outer.FlowDirection = flow == "rtl" ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+            if (host.Window != null) host.Window.FlowDirection = host.Outer.FlowDirection; // beats a value set in the XAML
+        }
         var lang = ViewOverrides.Language(req.Language);
         if (lang != null)
         {
-            try { host.Outer.Language = System.Windows.Markup.XmlLanguage.GetLanguage(lang); }
+            try
+            {
+                host.Outer.Language = System.Windows.Markup.XmlLanguage.GetLanguage(lang);
+                if (host.Window != null) host.Window.Language = host.Outer.Language;
+            }
             catch (Exception e) { warnings.Add("Language '" + lang + "' was not applied: " + e.Message); }
         }
         else if (!string.IsNullOrWhiteSpace(req.Language)) warnings.Add("Language '" + req.Language + "' is not a valid BCP-47 tag; ignored.");
 
         var designInstance = pre2.DesignInstance;
-        if (asmActive && (opt.DesignDataContext ?? true) && designInstance.HasValue && host.Outer.DataContext == null)
+        if (asmActive && (opt.DesignDataContext ?? true) && designInstance.HasValue && (host.Window?.DataContext ?? host.Outer.DataContext) == null)
         {
             var di = designInstance.Value;
             Type? t = resolver.Resolve(di.Uri, di.Name);
@@ -395,6 +443,12 @@ internal sealed class Renderer : IDisposable
         }
         lw = Math.Min(Math.Ceiling(lw), MaxDip);
         lh = Math.Min(Math.Ceiling(lh), MaxDip);
+        if (host.Window is { } window && window.Padding == new Thickness(0))
+        {
+            // Bindings to the window's Width/Height see the size it has here.
+            window.Width = lw;
+            window.Height = lh;
+        }
         outer.Arrange(new Rect(0, 0, lw, lh));
         outer.UpdateLayout();
         if (opt.Flush ?? true)
@@ -435,11 +489,7 @@ internal sealed class Renderer : IDisposable
             string file = Path.Combine(opt.TempDir!, "xaml-preview-" + Environment.ProcessId + "-" + req.Id + ".png");
             File.WriteAllBytes(file, png);
             resp.PngPath = file;
-            tempFiles.Enqueue(file);
-            while (tempFiles.Count > 3)
-            {
-                try { File.Delete(tempFiles.Dequeue()); } catch { /* still in use by the editor: next time */ }
-            }
+            tempFiles.Add(file);
         }
 
         // ---- maps

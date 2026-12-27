@@ -1254,3 +1254,8 @@ Khronos toolchain (provisioning, glslang validation, SPIR-V tools), Shader Tools
 - One health score (Overview = Insights engine), wording and ignore-rule fixes, flaky WPF assertion replaced, version 0.2.0, release notes.
 - Review table: `docs/profiler/FINAL_REVIEW.md`. ⏭ Nothing has been used by hand on a Windows desktop.
 - Released **v0.2.0** (merge `81f3ea6`, release run 51974517476). ⏭ Not yet started by a person on Windows.
+
+## XAML preview fixes
+- Six chained branches (`agent/xpv-01..06`) plus a final review: startup/stability (cold-start timeout, pause after 2 timeouts, idle stop), performance on weak PCs, resource freshness, Window stand-in fidelity, restricted-preview hardening (UNC, safe types), screen-scaled rendering and selection that survives edits. The preview host is now required in the portable ZIP.
+- Details and known limits: `docs/xpv/HANDOFF-01..06.md`.
+- ⏭ Nothing has been used by hand on a Windows desktop: see "XAML preview — weak PC and release checks" in `docs/WINDOWS_TEST_CHECKLIST.md` and the manual lists in the handoffs.

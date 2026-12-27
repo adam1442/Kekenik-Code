@@ -13,6 +13,7 @@ import { useSession, useSessionView } from './sessions';
 import { SIZE_PRESETS, type RefreshMode } from './settings';
 import { useSplitPreview } from './split';
 import type { SizeMode, ZoomMode } from './viewPrefs';
+import { zoomStepView } from './zoom';
 
 const MODE_LABEL: Record<RefreshMode, string> = { onSave: 'On save', onTypeDebounced: 'While typing', manual: 'Manual' };
 const BG_LABEL: Record<PreviewBackground, string> = { checker: 'Checkerboard', white: 'White', dark: 'Dark', transparent: 'Transparent' };
@@ -37,8 +38,8 @@ export function PreviewToolbar({ path, compact }: { path: string | null; compact
   const zoomMenu = useMenu(() => [
     ...([['fit', 'Fit to window'], ['100', '100 %'], ['200', '200 %']] as [ZoomMode, string][]).map(([m, l]) => ({ id: m, label: l, checked: v.zoomMode === m, radio: true, run: () => { set({ zoomMode: m }); if (path) sessionManager.setPan(path, 0, 0); } })),
     menuSeparator('z1'),
-    { id: 'in', label: 'Zoom In', shortcut: '+', run: () => set({ zoomMode: 'custom', zoom: Math.min(16, v.zoom * 1.25) }) },
-    { id: 'out', label: 'Zoom Out', shortcut: '-', run: () => set({ zoomMode: 'custom', zoom: Math.max(0.05, v.zoom / 1.25) }) },
+    { id: 'in', label: 'Zoom In', shortcut: '+', run: () => { if (path) zoomStepView(sessionManager, path, 1); } },
+    { id: 'out', label: 'Zoom Out', shortcut: '-', run: () => { if (path) zoomStepView(sessionManager, path, -1); } },
   ]);
   const bgMenu = useMenu(() => (Object.keys(BG_LABEL) as PreviewBackground[]).map((b) => ({ id: b, label: BG_LABEL[b], checked: v.background === b, radio: true, run: () => set({ background: b }) })));
   const askCustom = async (): Promise<void> => {

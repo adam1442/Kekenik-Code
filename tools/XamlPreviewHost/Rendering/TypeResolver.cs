@@ -43,6 +43,26 @@ internal sealed class TypeResolver
 
     public IReadOnlyList<Assembly> CustomAssemblies => custom;
 
+    private bool restrictive;
+
+    /// <summary>Untrusted load: only safe framework assemblies are visible (see <see cref="XamlSafety"/>).</summary>
+    public bool Restrictive
+    {
+        get => restrictive;
+        set
+        {
+            if (restrictive == value) return;
+            restrictive = value;
+            cache.Clear();
+            knownCache.Clear();
+        }
+    }
+
+    /// <summary>Trusted load: may this assembly, named by XAML, be loaded (a dependency of the project)?</summary>
+    public Func<string, bool>? CanLoad;
+
+    private bool Visible(Assembly a) => !restrictive || !custom.Contains(a);
+
     public void AddAssembly(Assembly asm)
     {
         if (custom.Contains(asm)) return;
@@ -98,11 +118,12 @@ internal sealed class TypeResolver
             {
                 foreach (var (ns, asm) in list)
                 {
+                    if (!Visible(asm)) continue;
                     t = asm.GetType(ns + "." + local, false);
                     if (t != null) break;
                 }
             }
-            else if (ParseClr(uri, out var clrNs, out var asmName))
+            else if (ParseClr(uri, out var clrNs, out var asmName) && (!restrictive || XamlSafety.IsSafeClr(uri)))
             {
                 foreach (var asm in AssembliesFor(asmName))
                 {
@@ -124,10 +145,10 @@ internal sealed class TypeResolver
         if (string.IsNullOrEmpty(uri)) return false;
         if (uri == PresentationNs || uri == XamlNs || uri == McNs || uri == BlendNs) return true;
         if (uri == "http://www.w3.org/XML/1998/namespace") return true;
-        if (defs.ContainsKey(uri)) return true;
+        if (defs.TryGetValue(uri, out var entries)) return entries.Any(d => Visible(d.Asm));
         if (knownCache.TryGetValue(uri, out var known)) return known;
         bool result = false;
-        if (ParseClr(uri, out var ns, out var asmName) && ns.Length > 0)
+        if (ParseClr(uri, out var ns, out var asmName) && ns.Length > 0 && (!restrictive || XamlSafety.IsSafeClr(uri)))
         {
             foreach (var asm in AssembliesFor(asmName))
             {
@@ -145,6 +166,7 @@ internal sealed class TypeResolver
     /// <summary>Name of the loaded custom assembly that contains the CLR namespace (for "local" prefixes without assembly=).</summary>
     public string? FindAssemblyForClrNamespace(string clrNs)
     {
+        if (restrictive) return null;
         foreach (var asm in custom)
             if (NamespacesOf(asm).Contains(clrNs)) return asm.GetName().Name;
         return null;
@@ -165,7 +187,7 @@ internal sealed class TypeResolver
             yield return typeof(object).Assembly;
 
         foreach (var a in custom)
-            if (string.Equals(a.GetName().Name, asmName, StringComparison.OrdinalIgnoreCase)) yield return a;
+            if (Visible(a) && string.Equals(a.GetName().Name, asmName, StringComparison.OrdinalIgnoreCase)) yield return a;
 
         Assembly? found = null;
         foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
@@ -176,7 +198,8 @@ internal sealed class TypeResolver
                 break;
             }
         }
-        if (found == null)
+        // never an arbitrary name from XAML
+        if (found == null && (XamlSafety.IsSafeAssembly(asmName) || (!restrictive && CanLoad?.Invoke(asmName) == true)))
         {
             try { found = Assembly.Load(new AssemblyName(asmName)); }
             catch { found = null; }

@@ -4,7 +4,7 @@
 It renders XAML with the **real WPF engine** and returns a PNG, an element map and a source map. The editor integration is part 25B.
 It runs **only while a preview is open** (no permanent RAM cost), shows no window, and never writes to stdout except framed messages.
 
-Location in the portable ZIP: `tools\xaml-preview\XamlPreviewHost.exe` (built by an optional CI step with `continue-on-error: true`).
+Location in the portable ZIP: `tools\xaml-preview\XamlPreviewHost.exe` (built by a required CI step).
 Needs a .NET *desktop* runtime ≥ 8 (any newer major works).
 
 ## 1. Transport
@@ -46,7 +46,7 @@ Request (all optional except one of `xamlText` / `xamlPath`):
 | `options` | see below |
 
 `options`: `promoteDesignAttributes` (true), `tolerateUnknownTypes` (true), `assignUids` (true), `pngInlineLimitKb` (192),
-`tempDir`, `restartAfterRenders` (150), `restartWorkingSetMb` (700), `timeoutMs` (10 000, 1 000…120 000), `maxElements` (5 000),
+`tempDir`, `restartAfterRenders` (150), `restartWorkingSetMb` (450), `timeoutMs` (10 000, 1 000…120 000), `maxElements` (5 000),
 `designDataContext` (true), `flush` (true).
 
 Response:
@@ -61,6 +61,7 @@ Response:
   "sourceMap":[{"uid":"kk3","startLine":22,"startCol":9,"endLine":22,"endCol":75,"tagEndLine":22,"tagEndCol":60}],  // ORIGINAL text, 1-based, end exclusive
   "warnings":["…"],"elapsedMs":84,
   "sourceFiles":["C:/ws/App/Views/Card.xaml"],                    // §4a: files read (or tried); saving one should re-render
+  "dependencyFiles":["C:/ws/App/App.xaml","C:/ws/App/Themes/Colors.xaml"], // dictionaries loaded or tried (cached ones too); a change should re-render. Optional, absent = none
   "placeholders":[{"name":"Badge","reason":"unresolved"}],        // §4a: project types still shown as placeholders
   "restart":true,"hint":"restart: …" }                            // optional lifecycle hint
 ```
@@ -85,8 +86,12 @@ smallest element rectangle containing the point (transparent panel areas are inv
 
 * One STA dispatcher renders **one request at a time**. A newer `render` cancels queued (not started) older `render`s; a newer `hitTest` cancels queued `hitTest`s.
   A running render is not interrupted but checks for a newer queued render between phases and then answers `cancelled`.
+* References to another machine (`\\server\share`, `//server`, `file://server`) are dropped with a warning before any file access (attributes, property element text, dictionaries, fonts, source types). Only the share the previewed project itself lives on is allowed. `pack://application:,,,` is unaffected.
+* Temp pictures (`pngPath`) are deleted on shutdown (a response with `restart:true` carries `pngBase64` instead); the editor removes leftovers older than 5 minutes when it first creates the temp folder.
+* WPF never opens a referenced picture file itself: it loads a copy from `%TEMP%/kk-xaml-images/<pid>` (keyed by path, time and size), so the file is not locked and a changed picture is picked up. After a released tree the host only starts background collections (every 10 releases or +150 MB working set).
+* stdin/stdout carry frames only. After opening the raw streams the host points `Console.Out` at stderr (first 64 K characters) and `Console.In` at an empty reader, so loaded project code cannot corrupt the protocol.
 * Watchdog: each render has `timeoutMs`. On expiry the response `{error.kind:"timeout", restart:true}` is sent; if the dispatcher is still stuck 1.5 s later the process exits (code 4).
-* Memory guard: after `restartAfterRenders` renders or when the working set exceeds `restartWorkingSetMb` the response carries `restart:true`. The editor should restart the host
+* Memory guard: the working set after the first render is the baseline. The response carries `restart:true` when the working set exceeds `max(restartWorkingSetMb, baseline + 200 MB)`, or after `restartAfterRenders` renders if it also grew by 50 MB or more. The editor should restart the host
   *after* showing that result. The previous visual tree is released and the GC forced at the start of every render.
 * `restart:true` is also sent when a loaded project assembly changed on disk (loaded assemblies cannot be unloaded).
 
@@ -99,12 +104,12 @@ The tolerant tag scanner (`XmlScanner`) never throws; edits are non-overlapping 
 | Uid | `Uid="kkN"` is inserted after the element name of every **UIElement** start tag (type resolved by reflection; placeholders count). Existing `x:Uid`/`Uid` is never replaced, only mapped. Plain `Uid` is used instead of `x:Uid` (same property; no dependency on the `x` prefix) |
 | removed | `x:Class`, `x:Subclass`, `x:ClassModifier`, `x:FieldModifier`; every **event attribute** (decided by reflection on the element type — CLR event, `…Event` routed-event field, `Add…Handler` — with a known-events fallback list; attached events `Mouse.MouseEnter` too); `<EventSetter>` elements; the XML declaration (the stream is re-encoded as UTF-8) |
 | kept | `mc:Ignorable="d"` and all other `d:` attributes (ignorable) |
-| d: promotion | `d:Text/Content/ItemsSource/Width/Height` become real attributes when the real one is absent and the value is not `{d:SampleData}/{d:DesignInstance}/{d:DesignData}`; `d:DataContext` only when it is a plain value. `d:DesignWidth/DesignHeight` on the root give the default layout size |
+| d: promotion | `d:X` **replaces** the real `X` for every publicly settable property of the element (placeholders: layout properties only); `d:Content` / `d:Text` / `d:ItemsSource` also replace the content and property elements. Values `{d:SampleData}/{d:DesignInstance}/{d:DesignData}` (and any markup `d:DataContext`) keep the real attribute. `d:DesignWidth/Height` size the root |
 | resource URIs | `Source/UriSource/ImageSource/Icon` values ending in an image/xaml extension (or `pack://`) are resolved (relative to the file, to `projectDir`, `pack://application:,,,/[Asm;component/]path`) and rewritten to `file:///`. Not found → attribute removed + warning. `http(s)` → removed (no network). `MediaElement/WebBrowser/Frame` `Source` removed. `FontFamily="/Fonts/#Vazir"` is rewritten to an absolute `file:///…/Fonts/#Vazir` |
 | merged dictionaries | `<ResourceDictionary Source="…"/>` children are **lifted out**, loaded by the host (own preprocessing, cache) and merged into the private dictionary in document order (flattened) |
 | missing resources | `{StaticResource K}` for a key the parser cannot find is turned into `{DynamicResource K}` and the render retried (warning, not a crash). Binding `Converter` is not a dependency property, so a missing *converter* is still an error |
 | unknown types | elements whose xmlns/type cannot be resolved (custom controls, third-party libraries — unless assemblies are loaded) become placeholders: `Border` (empty) / `Grid` (has children) / `TextBlock` (has text) with a red tint, keeping only layout attributes (`Width Height Min/Max* Margin alignment Visibility Opacity FlowDirection Background Name Grid.* DockPanel.Dock Canvas.* Panel.ZIndex`). Their property elements are removed (`.Resources` is kept), keyed resources of unknown types are removed (references become dynamic), `Style/Template TargetType="local:X"` is removed, attributes using unresolved prefixes and markup extensions of unknown types are removed — each with a warning |
-| sandbox | when the workspace is **not trusted** (`trusted:false`): `ObjectDataProvider, XmlDataProvider, XamlReader, XamlWriter, Process, ProcessStartInfo, WebBrowser, SoundPlayerAction, WindowsFormsHost, Assembly, AppDomain, Activator` elements are removed. (WPF's built-in "restrictive" reader is an allow-list that rejects `Style/Setter/Binding/x:Static`, so it cannot be used.) |
+| sandbox | when `trusted:false` (also every request without assembly loading): `ObjectDataProvider, XmlDataProvider, XamlReader, XamlWriter, Process, ProcessStartInfo, WebBrowser, SoundPlayerAction, WindowsFormsHost, Assembly, AppDomain, Activator` are removed, except `ObjectDataProvider MethodName="GetValues" ObjectType="{x:Type sys:Enum}"` with one `x:Type` parameter and `XmlDataProvider` with inline `x:XData` and no `Source`. Objects using `x:FactoryMethod` / `x:Arguments` are removed; `mc:AlternateContent` / `mc:ProcessContent` are removed. `clr-namespace` (and so `x:Static` / `x:Type`) reaches only WPF assemblies and the `System`, `System.Collections*`, `System.ComponentModel`, `System.Globalization`, `System.Text` namespaces of the core assemblies. Rules: `Rendering/XamlSafety.cs`. (WPF's built-in "restrictive" reader is an allow-list that rejects `Style/Setter/Binding/x:Static`, so it cannot be used.) |
 
 ## 4a. Source expansion (UserControls and custom controls without a build)
 
@@ -128,10 +133,10 @@ sandbox when untrusted). Older hosts ignore the three request fields.
 
 ## 5. Hosting, resources, layout, capture
 
-* Root `Window`: never shown. Its `Content` is moved into a `ContentPresenter` inside a `Border`; `Window.Resources`, `Background` (default `WindowBrush`), fonts, `Foreground`, `FlowDirection`, `Language`, `Padding`, a local `DataContext` and `Width/Height` (default 800×450, or `SizeToContent` → measured) are carried over. `Title`, `Icon`, chrome are not drawn. The window object is closed after the render.
+* Root `Window`: never shown or created. The preprocessor renames it (with its `Window.*` property elements) to the stand-in control `PreviewWindow`, which is part of the rendered tree, and points `TargetType=Window`, `AncestorType=Window` and `{x:Type Window}` at it (in the document, App.xaml, dictionaries and source controls). So `DynamicResource`, `RelativeSource`, `ElementName` and Window styles work, and the window is itself an element of the map (type `Window`). Compiled Window styles (Fluent) contribute their setters, not their template. A project class derived from `Window` (loaded assemblies) keeps the old path: its `Content` is moved into the host.
 * `Page`: same (size from `WindowWidth/Height`). Other `FrameworkElement` roots (UserControl, panels, controls): hosted in the `Border`; size = `Width/Height` or `d:DesignWidth/DesignHeight`, else measured (fallback 300×300 with a warning).
 * `ResourceDictionary` / `Application` (App.xaml) roots: rendered as a **resource gallery** (swatches for brushes/colors, type names for the rest, ≤150 rows). `DataTemplate` roots: rendered with an empty data object.
-* Resources: App.xaml `Application.Resources` (its xmlns declarations are copied to a synthetic `<ResourceDictionary>`), then `resourceDictionaries`, are loaded into one private `ResourceDictionary` which becomes `Resources` of the host `Border`. **While the document is parsed that dictionary is temporarily merged into the host process' own `Application.Resources`** (parse-time `{StaticResource}` lookups only see Application scope) and removed right after the load; it is never persistent. Parsed dictionaries are cached (≤16, validated by file time+length).
+* Resources: App.xaml `Application.Resources` (its xmlns declarations are copied to a synthetic `<ResourceDictionary>`), then `resourceDictionaries`, are loaded into one private `ResourceDictionary` which becomes `Resources` of the host `Border`. **While the document is parsed that dictionary is temporarily merged into the host process' own `Application.Resources`** (parse-time `{StaticResource}` lookups only see Application scope) and removed right after the load; it is never persistent. Parsed dictionaries are cached (≤192 entries / 8 M source characters; entries of the running render are never evicted). An entry is reused only while its own buffer or file (time+length), its merged dictionaries (transitively), the source files and pictures it was parsed from and, when it uses `{StaticResource}`, everything merged before it (and the theme) are unchanged. Dictionaries with an unresolved reference are not cached.
 * Layout: `Measure → Arrange → UpdateLayout`, then one dispatcher pump at `Background` priority (`options.flush`) and `UpdateLayout` again. `Loaded` events do not fire (the tree is not in a PresentationSource); storyboards/triggers on `Loaded` therefore never start (nothing animates); `MediaElement` is not loaded; images load from files only.
 * Capture: `RenderTargetBitmap(Pbgra32, dpi)` → `PngBitmapEncoder`. Background drawn first. Caps: 4 096 px per side (DPI is lowered, warning) and 4 096 DIPs layout; `OutOfMemoryException` → `oom` + restart hint.
 
@@ -184,15 +189,15 @@ Verified on the build machine (Linux, .NET SDK 8.0.428, `EnableWindowsTargeting`
 7. Hit-testing an un-parented tree works.
 8. Phase 2: `LoadFrom` + `AssemblyResolve` resolves dependencies and BAML `pack://…;component/` dictionaries; XmlnsDefinition resolution; `d:DesignInstance` creation.
 9. `AttachConsole` prints `--selftest` output into the parent console (the JSON file is always written).
-10. `ObjectDataProvider`-style deny-list is a text-level mitigation, **not a sandbox**: `x:Static` can read any static property of loaded types, and trusted mode runs arbitrary project code.
+10. The sandbox is a text-level mitigation, **not a security boundary**: `x:Static` can read static properties of the allowed framework types, and trusted mode runs arbitrary project code. XAML never makes the host load an assembly by an arbitrary name: only safe framework names, or (trusted) the runtime and the project's output folders.
 
 ## 10. Build
 
 ```
 dotnet build tools/XamlPreviewHost -c Release
-dotnet publish tools/XamlPreviewHost -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -o dist-portable/tools/xaml-preview
+dotnet publish tools/XamlPreviewHost -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -p:PublishReadyToRun=true -o dist-portable/tools/xaml-preview
 ```
-CI: `actions/setup-dotnet@v4` (8.0.x, no prerelease) + the publish step, both `continue-on-error: true`; the packaging step copies `dist-portable/tools/xaml-preview` into `tools\xaml-preview` of the ZIP if `XamlPreviewHost.exe` exists.
+CI (portable and release workflows): `actions/setup-dotnet@v4` (8.0.x), the publish step and `XamlPreviewHost.exe --selftest`, all required; the packaging step copies `dist-portable/tools/xaml-preview` into `tools\xaml-preview` of the ZIP and `scripts/assert-portable-zip.ps1` checks it.
 A build on a non-Windows machine needs `-p:EnableWindowsTargeting=true` (already set in the csproj).
 
 

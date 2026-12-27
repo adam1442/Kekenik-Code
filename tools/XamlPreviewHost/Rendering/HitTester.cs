@@ -12,13 +12,21 @@ internal static class ElementMapper
     {
         var list = new List<ElementDto>();
         truncated = false;
-        var stack = new Stack<(DependencyObject Node, string? ParentUid)>();
-        stack.Push((root, null));
+        var stack = new Stack<(DependencyObject Node, string? ParentUid, Rect Clip)>();
+        var whole = new Rect(new Point(-1e9, -1e9), new Point(1e9, 1e9));
+        stack.Push((root, null, whole));
 
         while (stack.Count > 0)
         {
-            var (node, parentUid) = stack.Pop();
+            var (node, parentUid, clip) = stack.Pop();
             string? myUid = parentUid;
+            // ScrollViewer, ClipToBounds, Clip and too small layout slots all end up in the visual's clip.
+            if (node is Visual v && VisualTreeHelper.GetClip(v) is { } geometry)
+            {
+                try { clip.Intersect(v.TransformToAncestor(root).TransformBounds(geometry.Bounds)); }
+                catch { /* not connected to the root */ }
+                if (clip.IsEmpty) continue; // nothing below is visible
+            }
             if (node is UIElement ue)
             {
                 if (ue.Visibility != Visibility.Visible) continue; // hidden/collapsed subtrees are not part of the picture
@@ -33,12 +41,13 @@ internal static class ElementMapper
                     try
                     {
                         Rect r = ue.TransformToAncestor(root).TransformBounds(new Rect(ue.RenderSize));
-                        if (r.Width > 0 && r.Height > 0 && !double.IsInfinity(r.Width) && !double.IsNaN(r.X))
+                        r.Intersect(clip);
+                        if (!r.IsEmpty && r.Width > 0 && r.Height > 0 && !double.IsInfinity(r.Width) && !double.IsNaN(r.X))
                         {
                             list.Add(new ElementDto
                             {
                                 Uid = uid,
-                                Type = SourceExpansion.TypeNameOf(ue) ?? ue.GetType().Name,
+                                Type = SourceExpansion.TypeNameOf(ue) ?? (ue is PreviewWindow ? "Window" : ue.GetType().Name),
                                 Name = (ue as FrameworkElement)?.Name is { Length: > 0 } nm ? nm : null,
                                 X = Math.Round(r.X, 2),
                                 Y = Math.Round(r.Y, 2),
@@ -59,7 +68,7 @@ internal static class ElementMapper
             if (node is Visual || node is Visual3D)
             {
                 int n = VisualTreeHelper.GetChildrenCount(node);
-                for (int i = n - 1; i >= 0; i--) stack.Push((VisualTreeHelper.GetChild(node, i), myUid));
+                for (int i = n - 1; i >= 0; i--) stack.Push((VisualTreeHelper.GetChild(node, i), myUid, clip));
             }
         }
         return list;

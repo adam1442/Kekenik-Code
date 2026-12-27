@@ -48,6 +48,8 @@ internal static class XamlLoader
     {
         var origIndex = new LineIndex(text);
         o.Sandbox = restrictive;
+        // an element XamlReader would resolve itself could load any assembly
+        o.TolerateUnknown |= restrictive;
         PreprocessResult pre = null!;
         var blanked = new HashSet<int>();
         for (int attempt = 0; attempt < MaxAttempts; attempt++)

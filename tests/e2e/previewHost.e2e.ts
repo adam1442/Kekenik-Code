@@ -3,6 +3,7 @@
  * Needs: `dotnet build tests/fixtures/WpfPreviewFixture/App` and KK_PREVIEW_HOST=<XamlPreviewHost.exe>.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,13 +70,15 @@ vi.mock('@/features/xaml/project/runtime/service', () => ({
 
 const { buildRequest } = await import('../../src/features/xaml/preview/requestBuilder');
 
-interface Element { uid: string; type: string; x: number; y: number; w: number; h: number }
+interface Element { uid: string; name?: string; type: string; x: number; y: number; w: number; h: number }
 interface Reply {
   ok: boolean; warnings?: string[]; error?: { message: string; detail?: string }; elements?: Element[];
-  sourceMap?: SourceSpan[]; sourceFiles?: string[]; placeholders?: { name: string; reason: string }[];
+  sourceMap?: SourceSpan[]; sourceFiles?: string[]; dependencyFiles?: string[]; placeholders?: { name: string; reason: string }[];
   /** Uid chain of the optional hit test. */
   chain?: string[];
 }
+
+let stderrSeen = '';
 
 /** One host process per call: a loaded assembly cannot be unloaded, so scenarios must not share a process. */
 function render(req: RenderRequest, hit?: (r: Reply) => { x: number; y: number }): Promise<Reply> {
@@ -90,10 +93,12 @@ function render(req: RenderRequest, hit?: (r: Reply) => { x: number; y: number }
       child.stdin.write(body);
     };
     const done = (r: Reply): void => { child.stdin.end(); resolve(r); };
-    child.stderr.on('data', (d: Buffer) => (err += d.toString()));
+    child.stderr.on('data', (d: Buffer) => { err += d.toString(); stderrSeen += d.toString(); });
     child.stdout.on('data', (d: Buffer) => {
       out = Buffer.concat([out, d]);
       for (;;) {
+        // stdout carries frames only: any stray byte of project code would make the editor drop the host.
+        if (out.length >= 15 && out.subarray(0, 15).toString() !== 'Content-Length:') return reject(new Error(`garbage on stdout: ${out.subarray(0, 120).toString()}`));
         const head = out.indexOf('\r\n\r\n');
         if (head < 0) return;
         const length = Number(/Content-Length: (\d+)/i.exec(out.subarray(0, head).toString())?.[1]);
@@ -111,6 +116,61 @@ function render(req: RenderRequest, hit?: (r: Reply) => { x: number; y: number }
     child.on('exit', (code) => reject(new Error(`host exited (${code}): ${err}`)));
     send({ type: 'render', id: 1, ...req, options: { ...req.options, timeoutMs: 60_000 } });
   });
+}
+
+/** One host that stays alive across messages (sessions, image files). */
+function openHost(): { call(message: object): Promise<Reply>; close(): void } {
+  const child = spawn(host, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+  let out = Buffer.alloc(0);
+  let id = 100;
+  const waiting = new Map<number, (r: Reply) => void>();
+  child.stdout.on('data', (d: Buffer) => {
+    out = Buffer.concat([out, d]);
+    for (;;) {
+      const head = out.indexOf('\r\n\r\n');
+      if (head < 0) return;
+      const length = Number(/Content-Length: (\d+)/i.exec(out.subarray(0, head).toString())?.[1]);
+      if (out.length < head + 4 + length) return;
+      const reply = JSON.parse(out.subarray(head + 4, head + 4 + length).toString('utf8')) as Reply & { id: number };
+      out = out.subarray(head + 4 + length);
+      waiting.get(reply.id)?.(reply);
+    }
+  });
+  return {
+    call: (message) => new Promise((resolve) => {
+      const n = ++id;
+      waiting.set(n, resolve);
+      const body = Buffer.from(JSON.stringify({ ...message, id: n }));
+      child.stdin.write(`Content-Length: ${body.length}\r\n\r\n`);
+      child.stdin.write(body);
+    }),
+    close: () => void child.stdin.end(),
+  };
+}
+
+/** A solid grey PNG (no pHYs chunk = 96 DPI, so pixels are DIPs). */
+function png(w: number, h: number): Buffer {
+  const crc = (b: Buffer): number => {
+    let c = ~0;
+    for (const v of b) {
+      c ^= v;
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return ~c >>> 0;
+  };
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // 8 bit greyscale
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.alloc((w + 1) * h))), chunk('IEND', Buffer.alloc(0))]);
 }
 
 const request = async (file: string): Promise<RenderRequest> =>
@@ -143,6 +203,13 @@ describe('preview host with a real build', () => {
     const req = await request(`${appDir}/MainWindow.xaml`);
     expect(req.assemblyPaths).toEqual([`${output}/Fixture.App.dll`]);
     rendersControls(await render(req));
+  });
+
+  it('keeps the protocol intact when project code writes to and reads from the Console', async () => {
+    stderrSeen = '';
+    rendersControls(await render(await request(`${appDir}/MainWindow.xaml`)));
+    // stderr is a separate pipe: it may arrive after the reply.
+    await vi.waitFor(() => expect(stderrSeen).toContain('fixture: Badge loaded'));
   });
 
   it('falls back to the dll when a client sends the native apphost', async () => {
@@ -214,6 +281,111 @@ describe('preview host with a real build', () => {
     } finally {
       rmSync(file);
       loaded.clear();
+    }
+  });
+
+  it('drops references to another machine before WPF can open them', async () => {
+    settings.load = false;
+    const base = await request(`${appDir}/MainWindow.xaml`);
+    settings.load = true;
+    const xaml = [
+      '<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">',
+      '  <StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="//kk-unc.invalid/s/D.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></StackPanel.Resources>',
+      '  <Image Source="\\\\kk-unc.invalid\\s\\a.png"/>',
+      '  <Image><Image.Source>file://kk-unc.invalid/s/b.png</Image.Source></Image>',
+      '  <TextBlock FontFamily="file://kk-unc.invalid/s/#X" Text="// still here"/>',
+      '</StackPanel>',
+    ].join('\n');
+    const r = await render({ ...base, xamlText: xaml });
+    expect(r.error).toBeFalsy();
+    expect(r.ok).toBe(true);
+    expect((r.warnings ?? []).filter((w) => /network access is disabled/.test(w)).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('leaves no temp picture behind when the host exits', async () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'kk-png-'));
+    const base = await request(`${appDir}/MainWindow.xaml`);
+    const r = await render({ ...base, options: { ...base.options, tempDir, pngInlineLimitKb: 0 } });
+    expect((r as Reply & { pngPath?: string }).pngPath).toBeTruthy();
+    await vi.waitFor(() => expect(readdirSync(tempDir)).toEqual([]), { timeout: 10_000 });
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('does not keep image files locked or show a stale picture between renders', async () => {
+    const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-img-')));
+    const h = openHost();
+    try {
+      const file = `${tmp}/pic.png`;
+      const xaml = '<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Image Source="pic.png" Stretch="None" HorizontalAlignment="Left"/></StackPanel>';
+      const draw = () => h.call({ type: 'render', sessionId: 'img', xamlText: xaml, xamlPath: `${tmp}/V.xaml`, projectDir: tmp, loadAssemblies: false, trusted: false, width: 200, height: 200, dpi: 96, options: { timeoutMs: 60_000 } });
+      writeFileSync(file, png(8, 8));
+      expect((await draw()).elements?.find((e) => e.type === 'Image')).toMatchObject({ w: 8, h: 8 });
+      // The user replaces the picture while the preview still shows it.
+      writeFileSync(file, png(16, 24));
+      expect((await draw()).elements?.find((e) => e.type === 'Image')).toMatchObject({ w: 16, h: 24 });
+      await h.call({ type: 'closeSession', sessionId: 'img' });
+      await vi.waitFor(() => rmSync(file), { timeout: 10_000, interval: 200 });
+      // Many renders without pictures (lazy collections): the host keeps answering.
+      for (let i = 0; i < 25; i++) expect((await h.call({ type: 'render', sessionId: 't', xamlText: `<TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="${i}"/>`, loadAssemblies: false, trusted: false, width: 800, height: 600, dpi: 96 })).ok).toBe(true);
+    } finally {
+      h.close();
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the host is still exiting */ }
+    }
+  });
+
+  it('reports the dictionaries it loaded, follows their changes and reads unsaved buffers first', async () => {
+    const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-dict-')));
+    const h = openHost();
+    const ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:s="clr-namespace:System;assembly=mscorlib"';
+    const dict = (body: string): string => `<ResourceDictionary ${ns}>${body}</ResourceDictionary>`;
+    const colors = (height: number): string => dict(`<s:Double x:Key="H">${height}</s:Double>`);
+    const app = (extra: string): string => `<Application ${ns}><Application.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Colors.xaml"/><ResourceDictionary Source="Themes/Styles.xaml"/>${extra}</ResourceDictionary.MergedDictionaries></ResourceDictionary></Application.Resources></Application>`;
+    try {
+      mkdirSync(`${tmp}/Themes`);
+      writeFileSync(`${tmp}/App.xaml`, app(''));
+      writeFileSync(`${tmp}/Themes/Colors.xaml`, colors(20));
+      // A sibling dictionary bakes the value in at parse time: it has to be parsed again when Colors changes.
+      writeFileSync(`${tmp}/Themes/Styles.xaml`, dict('<Style TargetType="Border"><Setter Property="Height" Value="{StaticResource H}"/></Style>'));
+      writeFileSync(`${tmp}/Themes/Extra.xaml`, dict('<Style TargetType="Border"><Setter Property="Height" Value="77"/></Style>'));
+      const draw = async (sourceBuffers?: { path: string; text: string }[]) => {
+        const r = await h.call({ type: 'render', sessionId: 'dict', xamlText: `<StackPanel ${ns}><Border/></StackPanel>`, xamlPath: `${tmp}/V.xaml`, projectDir: tmp, appXamlPath: `${tmp}/App.xaml`, ...(sourceBuffers ? { sourceBuffers } : {}), loadAssemblies: false, trusted: false, width: 200, height: 200, dpi: 96, options: { timeoutMs: 60_000 } });
+        expect(r.error).toBeFalsy();
+        return { height: r.elements?.find((e) => e.type === 'Border')?.h, files: (r.dependencyFiles ?? []).map((f) => path.basename(f)).sort() };
+      };
+      expect(await draw()).toEqual({ height: 20, files: ['App.xaml', 'Colors.xaml', 'Styles.xaml'] });
+      writeFileSync(`${tmp}/Themes/Colors.xaml`, colors(133));
+      expect((await draw()).height).toBe(133);
+      expect((await draw([{ path: `${tmp}/Themes/Colors.xaml`, text: colors(44) }])).height).toBe(44);
+      expect((await draw()).height).toBe(133);
+      const unsavedApp = await draw([{ path: `${tmp}/App.xaml`, text: app('<ResourceDictionary Source="Themes/Extra.xaml"/>') }]);
+      expect(unsavedApp).toEqual({ height: 77, files: ['App.xaml', 'Colors.xaml', 'Extra.xaml', 'Styles.xaml'] });
+      expect((await draw()).height).toBe(133);
+    } finally {
+      h.close();
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the host is still exiting */ }
+    }
+  });
+
+  it('parses a cached dictionary again when its picture changes or a missing merged dictionary appears', async () => {
+    const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-dictfile-')));
+    const h = openHost();
+    const ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"';
+    try {
+      writeFileSync(`${tmp}/pic.png`, png(8, 8));
+      writeFileSync(`${tmp}/Pics.xaml`, `<ResourceDictionary ${ns}><BitmapImage x:Key="Pic" UriSource="pic.png"/></ResourceDictionary>`);
+      writeFileSync(`${tmp}/Late.xaml`, `<ResourceDictionary ${ns}><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Size.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary>`);
+      const draw = async () => {
+        const r = await h.call({ type: 'render', sessionId: 'f', xamlText: `<StackPanel ${ns}><Image Source="{StaticResource Pic}" Stretch="None" HorizontalAlignment="Left"/><Border/></StackPanel>`, xamlPath: `${tmp}/V.xaml`, projectDir: tmp, resourceDictionaries: [`${tmp}/Pics.xaml`, `${tmp}/Late.xaml`], loadAssemblies: false, trusted: false, width: 200, height: 200, dpi: 96, options: { timeoutMs: 60_000 } });
+        expect(r.error).toBeFalsy();
+        return { image: r.elements?.find((e) => e.type === 'Image')?.h, border: r.elements?.find((e) => e.type === 'Border')?.h };
+      };
+      expect(await draw()).toEqual({ image: 8, border: undefined }); // the host omits a zero height
+      writeFileSync(`${tmp}/pic.png`, png(16, 24));
+      writeFileSync(`${tmp}/Size.xaml`, `<ResourceDictionary ${ns}><Style TargetType="Border"><Setter Property="Height" Value="31"/></Style></ResourceDictionary>`);
+      expect(await draw()).toEqual({ image: 24, border: 31 });
+    } finally {
+      h.close();
+      try { rmSync(tmp, { recursive: true, force: true }); } catch { /* the host is still exiting */ }
     }
   });
 
@@ -305,5 +477,164 @@ describe('preview host with a real build', () => {
     const names = (JSON.parse(readFileSync(out, 'utf8')) as { types: { name: string }[] }).types.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['AreaHeader', 'Badge']));
     rmSync(out);
+  });
+});
+
+/** RGB (hex) of one pixel of the host's PNG (8-bit RGB/RGBA, not interlaced). */
+function pixel(base64: string, x: number, y: number): string {
+  const file = Buffer.from(base64, 'base64');
+  const width = file.readUInt32BE(16);
+  const bpp = file[25] === 6 ? 4 : 3;
+  const data: Buffer[] = [];
+  for (let at = 8; at < file.length; at += 12 + file.readUInt32BE(at)) {
+    if (file.toString('ascii', at + 4, at + 8) === 'IDAT') data.push(file.subarray(at + 8, at + 8 + file.readUInt32BE(at)));
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const stride = width * bpp;
+  let prev = Buffer.alloc(stride);
+  let line = prev;
+  for (let row = 0; row <= y; row++) {
+    const start = row * (stride + 1);
+    const filter = raw[start];
+    line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? line[i - bpp]! : 0;
+      const b = prev[i]!;
+      const c = i >= bpp ? prev[i - bpp]! : 0;
+      const q = a + b - c;
+      const paeth = Math.abs(q - a) <= Math.abs(q - b) && Math.abs(q - a) <= Math.abs(q - c) ? a : Math.abs(q - b) <= Math.abs(q - c) ? b : c;
+      line[i] = (line[i]! + [0, a, b, (a + b) >> 1, paeth][filter!]!) & 255;
+    }
+    prev = line;
+  }
+  return line.subarray(x * bpp, x * bpp + 3).toString('hex');
+}
+
+describe('preview host rendering fidelity', () => {
+  const ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"';
+  const design = 'xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="d"';
+  type Shot = Reply & { pngBase64?: string };
+
+  /** Renders `xaml` as a file of a throwaway project whose App.xaml holds `appResources`. */
+  async function shot(xaml: string, appResources = '', dpi?: number): Promise<Shot> {
+    const tmp = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-fid-')));
+    try {
+      writeFileSync(`${tmp}/App.xaml`, `<Application ${ns}><Application.Resources>${appResources}</Application.Resources></Application>`);
+      const r: Shot = await render({ xamlText: xaml, xamlPath: `${tmp}/View.xaml`, projectDir: tmp, appXamlPath: `${tmp}/App.xaml`, dpi, options: { pngInlineLimitKb: 4096 } } as unknown as RenderRequest);
+      expect(r.error).toBeFalsy();
+      return r;
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  const named = (r: Reply, name: string): Element | undefined => r.elements?.find((e) => e.name === name);
+
+  it('XP-09: enum and inline XML data providers work without trust', async () => {
+    const res = '<ObjectDataProvider x:Key="days" MethodName="GetValues" ObjectType="{x:Type sys:Enum}"><ObjectDataProvider.MethodParameters><x:Type TypeName="sys:DayOfWeek"/></ObjectDataProvider.MethodParameters></ObjectDataProvider>'
+      + '<XmlDataProvider x:Key="data" XPath="Root/Item"><x:XData><Root xmlns=""><Item W="33"/></Root></x:XData></XmlDataProvider>';
+    const r = await shot(`<StackPanel ${ns} xmlns:sys="clr-namespace:System;assembly=mscorlib" Width="100"><StackPanel.Resources>${res}</StackPanel.Resources>
+      <ComboBox ItemsSource="{Binding Source={StaticResource days}}" SelectedIndex="1"/>
+      <Border x:Name="a" Height="10" HorizontalAlignment="Left" Width="{Binding Length, Source={StaticResource days}}"/>
+      <Border x:Name="b" Height="10" HorizontalAlignment="Left" Width="{Binding Source={StaticResource data}, XPath=@W}"/></StackPanel>`);
+    expect([named(r, 'a')?.w, named(r, 'b')?.w]).toEqual([7, 33]);
+    expect((r.warnings ?? []).join('\n')).not.toMatch(/removed/);
+  });
+
+  it('XP-12: hostile XAML runs nothing without trust, system resources still work', async () => {
+    const out = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-evil-')));
+    const arg = (n: string): string => `<sys:String>${out}/${n}</sys:String>`;
+    const call = (n: string): string => `<ObjectDataProvider x:Key="${n}" ObjectType="{x:Type io:Directory}" MethodName="CreateDirectory"><ObjectDataProvider.MethodParameters>${arg(n)}</ObjectDataProvider.MethodParameters></ObjectDataProvider>`;
+    const res = call('provider')
+      + `<io:DirectoryInfo x:Key="factory" x:FactoryMethod="io:Directory.CreateDirectory"><x:Arguments>${arg('factory')}</x:Arguments></io:DirectoryInfo>`
+      + `<mc:AlternateContent><mc:Choice Requires="x">${call('compat')}</mc:Choice></mc:AlternateContent>`;
+    const spaces = `xmlns:sys="clr-namespace:System;assembly=mscorlib" xmlns:io="clr-namespace:System.IO;assembly=mscorlib" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"`;
+    try {
+      const r = await shot(`<Grid ${ns} ${spaces} Width="100" Height="60" Background="{x:Static SystemColors.ControlTextBrush}"><Grid.Resources>${res}</Grid.Resources>
+        <TextBlock Tag="{x:Static io:Path.DirectorySeparatorChar}"/><Border x:Name="a" Width="{x:Static SystemParameters.SmallIconWidth}" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top"/></Grid>`);
+      expect(['provider', 'factory', 'compat'].filter((n) => existsSync(`${out}/${n}`))).toEqual([]);
+      expect(named(r, 'a')?.w).toBe(16);
+      expect(pixel(r.pngBase64!, 60, 40)).toBe('000000');
+      expect((r.warnings ?? []).join('\n')).toMatch(/removed/);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('NF-06: resolves DynamicResource on a root Window and Page from App.xaml', async () => {
+    const res = '<SolidColorBrush x:Key="Bg" Color="#0000FF"/><SolidColorBrush x:Key="Fg" Color="#FF0000"/>';
+    const content = '<Border x:Name="probe" Width="20" Height="20" Background="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}" HorizontalAlignment="Left" VerticalAlignment="Top"/>';
+    const w = await shot(`<Window ${ns} x:Class="T.View" Title="t" Width="100" Height="60" Background="{DynamicResource Bg}" Foreground="{DynamicResource Fg}">${content}</Window>`, res);
+    expect([pixel(w.pngBase64!, 60, 40), pixel(w.pngBase64!, 5, 5)]).toEqual(['0000ff', 'ff0000']);
+    const p = await shot(`<Page ${ns} x:Class="T.View" Width="100" Height="60" Background="{DynamicResource Bg}">${content.replace(/Background="[^"]*"/, '')}</Page>`, res);
+    expect(pixel(p.pngBase64!, 60, 40)).toBe('0000ff');
+  });
+
+  it('XP-06: RelativeSource AncestorType=Window finds the window', async () => {
+    const bar = (name: string, type: string, p: string): string =>
+      `<Border x:Name="${name}" Height="10" HorizontalAlignment="Left" Width="{Binding ${p}, RelativeSource={RelativeSource AncestorType=${type}}}"/>`;
+    const r = await shot(`<Window ${ns} x:Class="T.View" Title="t" Tag="40" MinWidth="70" Width="200" Height="100"><StackPanel>${bar('a', 'Window', 'Tag')}${bar('b', '{x:Type Window}', 'MinWidth')}</StackPanel></Window>`);
+    expect([named(r, 'a')?.w, named(r, 'b')?.w]).toEqual([40, 70]);
+  });
+
+  it('XP-07: keeps the NameScope of the window and applies a Window style of App.xaml', async () => {
+    const style = '<Style TargetType="Window"><Setter Property="Background" Value="#00FF00"/><Setter Property="Tag" Value="30"/></Style>';
+    const r = await shot(`<Window ${ns} x:Class="T.View" x:Name="win" Width="200" Height="100"><Border x:Name="a" Height="10" HorizontalAlignment="Left" Width="{Binding Tag, ElementName=win}"/></Window>`, style);
+    expect(named(r, 'a')?.w).toBe(30);
+    expect(pixel(r.pngBase64!, 100, 60)).toBe('00ff00');
+  });
+
+  it('NF-08: says that Loaded animations do not run', async () => {
+    const r = await shot(`<Grid ${ns} Width="100" Height="60"><Border x:Name="fade" Opacity="0"><Border.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:1"/></Storyboard></BeginStoryboard></EventTrigger></Border.Triggers></Border></Grid>`);
+    expect((r.warnings ?? []).join('\n')).toMatch(/Loaded.*<Border>.*Opacity/);
+  });
+
+  it('XP-23: d: attributes replace the real ones', async () => {
+    const r = await shot(`<StackPanel ${ns} ${design} Width="200">
+      <Border x:Name="a" Height="10" Width="20" d:Width="60" HorizontalAlignment="Left"/>
+      <Border x:Name="b" Height="10" Visibility="Collapsed" d:Visibility="Visible"/>
+      <Border x:Name="c" Height="10" Background="#FF0000" d:Background="#0000FF"/>
+      <Button x:Name="e" Height="20" d:Content="designed">real</Button>
+      <TextBlock x:Name="f" d:Text="short" HorizontalAlignment="Left"><TextBlock.Text>a much longer text that is replaced</TextBlock.Text></TextBlock>
+    </StackPanel>`);
+    expect([named(r, 'a')?.w, named(r, 'b')?.h, named(r, 'e')?.h]).toEqual([60, 10, 20]);
+    expect(named(r, 'f')!.w).toBeLessThan(60);
+    expect(pixel(r.pngBase64!, 100, 25)).toBe('0000ff');
+    expect((r.warnings ?? []).join('\n')).not.toMatch(/ignored/);
+  });
+
+  it('XP-27: element rectangles are clipped by their ancestors', async () => {
+    const item = (name: string): string => `<Border x:Name="${name}" Height="40"/>`;
+    const r = await shot(`<StackPanel ${ns} Width="100" Height="200"><ScrollViewer x:Name="sv" Height="50" VerticalScrollBarVisibility="Hidden"><StackPanel>${item('a')}${item('b')}${item('c')}</StackPanel></ScrollViewer><Canvas Width="30" Height="30" ClipToBounds="True" HorizontalAlignment="Left"><Border x:Name="wide" Width="80" Height="10"/></Canvas></StackPanel>`);
+    expect([named(r, 'a')?.h, named(r, 'b')?.h, named(r, 'c'), named(r, 'wide')?.w]).toEqual([40, 10, undefined, 30]);
+  });
+
+  it('applies a Window template of App.xaml and styles that are BasedOn the Fluent window style', async () => {
+    const template = '<Style TargetType="{x:Type Window}"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type Window}"><Grid Background="#FF00FF"><ContentPresenter/></Grid></ControlTemplate></Setter.Value></Setter></Style>';
+    const t = await shot(`<Window ${ns} x:Class="T.View" Width="100" Height="60"/>`, template);
+    expect(pixel(t.pngBase64!, 50, 30)).toBe('ff00ff');
+    const based = '<Style TargetType="Window" BasedOn="{StaticResource {x:Type Window}}"><Setter Property="Tag" Value="25"/></Style>';
+    const f = await shot(`<Window ${ns} x:Class="T.View" ThemeMode="Dark" Width="100" Height="60"><Border x:Name="a" Height="10" HorizontalAlignment="Left" Width="{Binding Tag, RelativeSource={RelativeSource AncestorType=Window}}"/></Window>`, based);
+    expect(named(f, 'a')?.w).toBe(25);
+    expect((f.warnings ?? []).join('\n')).not.toMatch(/ignored|not found/);
+    expect(pixel(f.pngBase64!, 50, 40)).toMatch(/^[0-4]/); // the dark window brush of the theme
+  });
+
+  it('reports binding errors as warnings, once, and only for the render that has them', async () => {
+    const bad = await shot(`<StackPanel ${ns} Width="100" Height="60" Tag="s"><TextBlock x:Name="t" Text="{Binding Nope, ElementName=t}"/><TextBlock Text="{Binding Tag, ElementName=missing}"/></StackPanel>`);
+    const text = (bad.warnings ?? []).join('\n');
+    expect(text).toMatch(/Binding error: .*Nope/);
+    expect(text).toMatch(/Binding error: .*missing/);
+    expect(text).not.toMatch(/HashCode/);
+    const good = await shot(`<StackPanel ${ns} Width="100" Height="60"><TextBlock Text="ok"/></StackPanel>`);
+    expect((good.warnings ?? []).join('\n')).not.toMatch(/Binding error/);
+  });
+
+  it('XP-19: a scaled screen gets more pixels and the same element rectangles', async () => {
+    const xaml = `<Grid ${ns} Width="100" Height="60"><Border x:Name="a" Width="20" Height="10"/></Grid>`;
+    const one = await shot(xaml);
+    const r = await shot(xaml, '', 144);
+    const size = r as Shot & { scale?: number; pixelWidth?: number; pixelHeight?: number };
+    expect([size.scale, size.pixelWidth, size.pixelHeight]).toEqual([1.5, 150, 90]);
+    expect(r.elements?.map((e) => [e.w, e.h])).toEqual(one.elements?.map((e) => [e.w, e.h]));
   });
 });

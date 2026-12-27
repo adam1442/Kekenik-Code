@@ -10,7 +10,7 @@
  */
 export interface UrlApi { create(b: Blob): string; revoke(u: string): void }
 
-export interface ImageMeta { pixelWidth: number; pixelHeight: number; scale: number; layoutWidth: number; layoutHeight: number; rootType: string }
+export interface ImageMeta { pixelWidth: number; pixelHeight: number; scale: number; layoutWidth: number; layoutHeight: number; rootType: string; /** CSS px per DIP at 100 % zoom (the DPI setting); absent = `scale`. */ cssScale?: number }
 export interface PreviewImage extends ImageMeta { url: string; blob: Blob }
 
 export interface BudgetOptions {
