@@ -85,8 +85,15 @@ public class CaptureUnitTests
         Assert.Equal(0, Runtime(8).Keywords & RuntimeKeywords.AllocationSampling);
         Assert.Equal(System.Diagnostics.Tracing.EventLevel.Verbose, Runtime(8).Level);
         foreach (var id in CaptureProfiles.Ids) Assert.Contains(CaptureProfiles.Get(id, new CaptureOptions()).Providers, p => p.Name == CaptureProfiles.Counters);
-        Assert.DoesNotContain(CaptureProfiles.Get("cpu", new CaptureOptions()).Providers, p => p.Name.StartsWith("System.Net"));
-        Assert.Contains(CaptureProfiles.Get("cpu", new CaptureOptions(NetworkEvents: true)).Providers, p => p.Name == "System.Net.Http");
+        // Nothing reads network, GC survival or wait-handle events, so no setting or runtime may turn them on.
+        foreach (var id in CaptureProfiles.Ids)
+            foreach (var major in new[] { 8, 9, 10 })
+            {
+                var providers = CaptureProfiles.Get(id, new CaptureOptions(major, NetworkEvents: true, GcSurvival: true)).Providers;
+                Assert.DoesNotContain(providers, p => p.Name.StartsWith("System.Net", StringComparison.Ordinal));
+                var keywords = providers.Single(p => p.Name == CaptureProfiles.Runtime).Keywords;
+                Assert.Equal(0, keywords & (RuntimeKeywords.GCHeapSurvivalAndMovement | RuntimeKeywords.WaitHandle));
+            }
         Assert.Throws<ProtocolException>(() => CaptureProfiles.Get("nope", new CaptureOptions()));
     }
 

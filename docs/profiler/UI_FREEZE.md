@@ -36,7 +36,7 @@ Each sample votes with its duration. Within a stack the **outermost** matching f
 | `sleep` | `System.Threading.Thread.Sleep` | `Thread.Sleep` on the UI thread |
 | `syncOverAsync` | `Task.Wait`, `Task.InternalWait`, `Task.SpinThenBlockingWait`; only while the thread is not running: `Task.get_Result` / `GetResultCore`, `TaskAwaiter.GetResult` (table: `WaitClassifier.cs`) | waiting for a task (`.Result`, `.Wait()`, `GetResult()`) |
 | `lock` | `Monitor.Enter/ReliableEnter/TryEnter`, `Lock.Enter/TryEnter`, `SemaphoreSlim.Wait`, `ReaderWriterLockSlim.`, `Mutex.` | waiting for a lock |
-| `syncIo` | `System.IO.File.*`, `FileStream`, `RandomAccess`, `StreamReader.Read`, `StreamWriter`, `Directory`, `Socket.Receive/Send/Connect`, `NetworkStream.Read`, `HttpClient.Send`, `Dns.GetHost`, `SqlClient` | disk or network on the UI thread |
+| `syncIo` | `System.IO.File.*`, `FileStream`, `RandomAccess`, `StreamReader.Read`, `StreamWriter`, `Directory`, `Socket.Receive/Send/Connect/Accept/Poll/Select`, pipe reads, `NetworkStream.Read`, `HttpClient.Send`, `Dns.GetHost`, `SqlClient` | disk or network on the UI thread |
 | `busy` | none of the above, running managed code | the UI thread is computing |
 | `unknown` | none of the above, outside managed code | native work or an unrecognised wait |
 

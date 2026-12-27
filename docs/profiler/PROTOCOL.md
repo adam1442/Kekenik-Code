@@ -92,7 +92,7 @@ type SessionStartParams = { mode: 'attach'|'launch'; pid: number|null; exePath: 
   sessionsDir: string /* <data>/profiler */; workspaceKey: string };
 type RecordingSettings = { durationSeconds: number; maxDurationSeconds: number; bufferMB: number; maxFileMB: number; quotaMB: number;
   goals: ('cpu'|'memory'|'freeze'|'exceptions'|'startup')[]; profile: 'quick'|'cpu'|'memory'|'startup'|'full'|null;
-  counterIntervalSeconds: number; networkEvents: boolean; gcSurvival: boolean };    // 0 / null = default
+  counterIntervalSeconds: number; networkEvents: boolean; gcSurvival: boolean };    // 0 / null = default; the two booleans are accepted and ignored
 'session.stop':   { params: { sessionId; sessionsDir: null; workspaceKey: null }; result: { session: Session } };
 'session.list':   { params: { sessionsDir; workspaceKey; offset; limit /* ≤ 200 */ }; result: { total: number; sessions: Session[] } };
 'session.open':   { params: { sessionsDir; workspaceKey; sessionId }; result: { session: Session } };
