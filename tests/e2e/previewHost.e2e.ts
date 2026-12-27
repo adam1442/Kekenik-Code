@@ -529,6 +529,37 @@ describe('preview host rendering fidelity', () => {
   }
   const named = (r: Reply, name: string): Element | undefined => r.elements?.find((e) => e.name === name);
 
+  it('XP-09: enum and inline XML data providers work without trust', async () => {
+    const res = '<ObjectDataProvider x:Key="days" MethodName="GetValues" ObjectType="{x:Type sys:Enum}"><ObjectDataProvider.MethodParameters><x:Type TypeName="sys:DayOfWeek"/></ObjectDataProvider.MethodParameters></ObjectDataProvider>'
+      + '<XmlDataProvider x:Key="data" XPath="Root/Item"><x:XData><Root xmlns=""><Item W="33"/></Root></x:XData></XmlDataProvider>';
+    const r = await shot(`<StackPanel ${ns} xmlns:sys="clr-namespace:System;assembly=mscorlib" Width="100"><StackPanel.Resources>${res}</StackPanel.Resources>
+      <ComboBox ItemsSource="{Binding Source={StaticResource days}}" SelectedIndex="1"/>
+      <Border x:Name="a" Height="10" HorizontalAlignment="Left" Width="{Binding Length, Source={StaticResource days}}"/>
+      <Border x:Name="b" Height="10" HorizontalAlignment="Left" Width="{Binding Source={StaticResource data}, XPath=@W}"/></StackPanel>`);
+    expect([named(r, 'a')?.w, named(r, 'b')?.w]).toEqual([7, 33]);
+    expect((r.warnings ?? []).join('\n')).not.toMatch(/removed/);
+  });
+
+  it('XP-12: hostile XAML runs nothing without trust, system resources still work', async () => {
+    const out = slash(mkdtempSync(path.join(os.tmpdir(), 'kk-evil-')));
+    const arg = (n: string): string => `<sys:String>${out}/${n}</sys:String>`;
+    const call = (n: string): string => `<ObjectDataProvider x:Key="${n}" ObjectType="{x:Type io:Directory}" MethodName="CreateDirectory"><ObjectDataProvider.MethodParameters>${arg(n)}</ObjectDataProvider.MethodParameters></ObjectDataProvider>`;
+    const res = call('provider')
+      + `<io:DirectoryInfo x:Key="factory" x:FactoryMethod="io:Directory.CreateDirectory"><x:Arguments>${arg('factory')}</x:Arguments></io:DirectoryInfo>`
+      + `<mc:AlternateContent><mc:Choice Requires="x">${call('compat')}</mc:Choice></mc:AlternateContent>`;
+    const spaces = `xmlns:sys="clr-namespace:System;assembly=mscorlib" xmlns:io="clr-namespace:System.IO;assembly=mscorlib" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"`;
+    try {
+      const r = await shot(`<Grid ${ns} ${spaces} Width="100" Height="60" Background="{x:Static SystemColors.ControlTextBrush}"><Grid.Resources>${res}</Grid.Resources>
+        <TextBlock Tag="{x:Static io:Path.DirectorySeparatorChar}"/><Border x:Name="a" Width="{x:Static SystemParameters.SmallIconWidth}" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top"/></Grid>`);
+      expect(['provider', 'factory', 'compat'].filter((n) => existsSync(`${out}/${n}`))).toEqual([]);
+      expect(named(r, 'a')?.w).toBe(16);
+      expect(pixel(r.pngBase64!, 60, 40)).toBe('000000');
+      expect((r.warnings ?? []).join('\n')).toMatch(/removed/);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
   it('NF-06: resolves DynamicResource on a root Window and Page from App.xaml', async () => {
     const res = '<SolidColorBrush x:Key="Bg" Color="#0000FF"/><SolidColorBrush x:Key="Fg" Color="#FF0000"/>';
     const content = '<Border x:Name="probe" Width="20" Height="20" Background="{Binding (TextElement.Foreground), RelativeSource={RelativeSource Self}}" HorizontalAlignment="Left" VerticalAlignment="Top"/>';

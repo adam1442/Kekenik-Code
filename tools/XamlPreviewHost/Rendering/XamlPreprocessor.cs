@@ -41,6 +41,8 @@ internal sealed partial class XamlPreprocessor
     private readonly Dictionary<XNode, (string Name, Type Type)> sourceElements = new();
     private int uidCounter;
     private bool standIn;
+    /// <summary>Set for an untrusted load (see <see cref="XamlSafety"/>).</summary>
+    private RestrictedPlan? restricted;
     private bool gridPolyfillNoted;
     private readonly Dictionary<string, IReadOnlyList<string>> fontDirCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -65,6 +67,11 @@ internal sealed partial class XamlPreprocessor
     {
         var roots = XmlScanner.Scan(src);
         RemoveXmlDeclaration();
+        if (o.Sandbox)
+        {
+            restricted = XamlSafety.Analyze(roots, src);
+            foreach (var w in restricted.Warnings) Warn(w);
+        }
         if (roots.Count > 0) Walk(roots[0], new NsScope(null), null);
         foreach (var w in LoadedAnimations.Warnings(roots)) Warn(w);
         res.Text = EditMap.Apply(src, edits, res.Warnings, out var map);
@@ -125,6 +132,17 @@ internal sealed partial class XamlPreprocessor
             res.RootUri = uri;
         }
 
+        if (restricted != null && restricted.Removed.TryGetValue(n, out var removal))
+        {
+            var keyScope = new NsScope(scope);
+            if (KeyOf(removal.Keyed, keyScope) is { } rk) res.RemovedKeys.Add(rk);
+            Warn(removal.Reason);
+            Remove(n);
+            return;
+        }
+        // raw XML of an XmlDataProvider: not XAML, nothing in it is rewritten
+        if (local == "XData" && uri == TypeResolver.XamlNs) return;
+
         // <Image.Source>\\server\a.png</Image.Source>, <BitmapImage>…, <Setter.Value>…
         if (n.Parent != null && n.EndTagStart >= 0 && n.Children.Count == 0 && local.Substring(local.LastIndexOf('.') + 1) is "Source" or "UriSource" or "ImageSource" or "Icon" or "Cursor" or "FontFamily" or "Value" or "BitmapImage" or "BitmapFrame" or "Uri"
             && paths.IsBlocked(XmlText.Decode(src.Substring(n.TagEnd, n.EndTagStart - n.TagEnd))))
@@ -178,7 +196,7 @@ internal sealed partial class XamlPreprocessor
         }
 
         // ---- whole-element removals (decided before any other edit of this element)
-        if (o.Sandbox && Denied.Contains(local))
+        if (o.Sandbox && Denied.Contains(local) && !restricted!.Allowed.Contains(n))
         {
             string? dk = KeyOf(n, scope);
             if (dk != null) res.RemovedKeys.Add(dk);
@@ -292,7 +310,7 @@ internal sealed partial class XamlPreprocessor
             a =>
             {
                 SplitName(a.Name, out var p, out var l);
-                return p.Length > 0 && scope.Lookup(p) == TypeResolver.BlendNs && !paths.IsBlocked(XmlText.Decode(a.Value)) ? l : null;
+                return p.Length > 0 && scope.Lookup(p) == TypeResolver.BlendNs && restricted?.Attrs.Contains(a) != true && !paths.IsBlocked(XmlText.Decode(a.Value)) ? l : null;
             },
             p => placeholder ? PlaceholderKeep.Contains(p) : Promotable.Contains(p) || (type != null && HasPublicSetter(type, p)));
         string? userUid = ProcessAttrs(n, scope, type, placeholder, kept, source, design);
@@ -312,6 +330,9 @@ internal sealed partial class XamlPreprocessor
                 Warn("Duplicate Uid '" + userUid + "' is not mapped to a source range.");
             }
         }
+        // Inline XML loads on another thread by default: the picture would be captured without the data.
+        if (local == "XmlDataProvider" && n.Attr("IsAsynchronous") == null && n.Children.Any(c => c.Local == "XData"))
+            inject.Append(" IsAsynchronous=\"False\"");
         if (inject.Length > 0) edits.Add(new Edit(n.NameEnd, 0, inject.ToString()));
 
         if (skipChildren) return;

@@ -60,7 +60,7 @@ preview process”* (choice stored per workspace; Settings page has *Forget asse
 are sent. The assembly is the newest output in `bin\\{Debug,Release}\\<tfm>[\\<rid>]`; inside one folder `<Assembly>.dll` always wins and `.exe` is used only
 when there is no dll (.NET Framework), because on .NET the `.exe` is the native apphost. Fallback: `dotnet msbuild -getProperty:TargetPath`. If none exists the panel offers **Build then preview**.
 For a **class library**, `assemblyDirs` also gets the output folders (≤3) of workspace projects that reference it, so NuGet dependencies are found; each such project needs its own assembly confirmation.
-Without the opt-in the request carries `loadAssemblies:false, trusted:false`, so the host strips `ObjectDataProvider`, `XamlReader`, … (see protocol §4).
+Without the opt-in the request carries `loadAssemblies:false, trusted:false`, so the host strips `ObjectDataProvider`, `XamlReader`, `x:FactoryMethod`, non-framework types, … (see protocol §4; enum-values and inline-XML providers stay). A “No” to the question is remembered until the IDE is closed; only **Confirm…** asks again.
 
 ## Limitations (by design of the host)
 * **No live code-behind**: `x:Class` is removed, event handlers never run, constructors / `DataContext` set in C# do not exist (use `d:DataContext` / `d:DesignInstance` with assemblies loaded).

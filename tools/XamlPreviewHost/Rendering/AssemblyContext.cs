@@ -40,6 +40,13 @@ internal sealed class AssemblyContext
     public bool RestartNeeded { get; private set; }
     public int LoadedCount => loaded.Count;
 
+    private static readonly HashSet<string> Platform = new(
+        ((AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string) ?? "").Split(Path.PathSeparator).Select(p => Path.GetFileNameWithoutExtension(p)),
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A dependency from an allowed directory, or part of the runtime.</summary>
+    public bool Knows(string name) => shadowByName.ContainsKey(name) || Platform.Contains(name);
+
     public LoadResult Ensure(Request req, TypeResolver tr, List<string> warnings)
     {
         missing.Clear();

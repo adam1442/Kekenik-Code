@@ -32,7 +32,7 @@ internal sealed partial class XamlPreprocessor
                 continue;
             }
 
-            if (design.Replaced.Contains(a))
+            if (restricted?.Attrs.Contains(a) == true || design.Replaced.Contains(a))
             {
                 RemoveAttr(a);
                 continue;

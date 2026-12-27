@@ -271,6 +271,8 @@ internal sealed class Renderer : IDisposable
         }
         bool asmActive = req.LoadAssemblies && trusted && assemblies.LoadedCount > 0;
         bool restrictive = !trusted;
+        resolver.Restrictive = restrictive;
+        resolver.CanLoad = assemblies.Knows;
         string reason = AssemblyHints.Reason(status, loadError);
         ThrowIfStale(isStale);
 
