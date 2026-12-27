@@ -15,6 +15,7 @@ export const MEM = {
   snap: {
     take: 'Take snapshot',
     taking: 'Taking snapshot…',
+    inProgress: 'Another snapshot is already being taken. Wait for it to finish.',
     cancel: 'Cancel',
     collect: 'Collect garbage first',
     collectHint: 'Removes objects nobody uses any more, so you only see what your app is really keeping. Your app pauses for a moment.',
