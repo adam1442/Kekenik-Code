@@ -18,6 +18,8 @@ public static class HostService
         server.Register("env.check", async (p, ct) =>
         {
             var q = p is null ? null : Read<EnvCheckParams>(p);
+            // The first thing the IDE asks when the profiler opens: a host has no data folder before that.
+            DumpFiles.RemoveAbandoned(q?.DataDir);
             var result = await EnvCheck.RunAsync(q?.DataDir, ct).ConfigureAwait(false);
             return q?.Pid is { } pid ? result with { Warnings = [.. result.Warnings, .. SnapshotWarnings(pid, result)] } : result;
         });
@@ -54,6 +56,7 @@ public static class HostService
         server.Register("session.list", (p, _) =>
         {
             var q = Read<SessionListParams>(p);
+            DumpFiles.RemoveAbandoned(q.SessionsDir);
             return Task.FromResult<object>(SessionStore.List(q.SessionsDir, q.WorkspaceKey, q.Offset, q.Limit));
         });
         server.Register("session.open", (p, _) =>
@@ -110,7 +113,12 @@ public static class HostService
             return Task.CompletedTask;
         });
         server.Register("snapshot.take", async (p, ct) => await heap.TakeAsync(Read<SnapshotTakeParams>(p), ProtocolServer.CurrentRequestId, ct).ConfigureAwait(false));
-        server.Register("snapshot.list", (p, _) => Task.FromResult<object>(SnapshotService.List(Read<HeapParams>(p))));
+        server.Register("snapshot.list", (p, _) =>
+        {
+            var q = Read<HeapParams>(p);
+            DumpFiles.RemoveAbandoned(q.SessionsDir);
+            return Task.FromResult<object>(SnapshotService.List(q));
+        });
         server.Register("snapshot.delete", async (p, ct) => await heap.DeleteAsync(Read<HeapParams>(p), ct).ConfigureAwait(false));
         server.Register("snapshot.rename", (p, _) => Task.FromResult<object>(heap.Rename(Read<HeapParams>(p))));
         foreach (var type in new[] { "heap.summary", "heap.types", "heap.instances", "heap.object", "heap.diff", "heap.trend",

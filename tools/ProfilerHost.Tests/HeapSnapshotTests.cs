@@ -350,6 +350,37 @@ public sealed class HeapSnapshotTests(Measurements measured) : IDisposable, ICla
         }
     }
 
+    [Fact]
+    public void Abandoned_dumps_are_removed_but_not_the_one_a_running_host_writes()
+    {
+        var workspace = SessionStore.WorkspaceDir(_dir, "ws");
+        string Snapshot(string parent, string id, bool claimFile, TimeSpan age)
+        {
+            var dir = Path.Combine(parent, SnapshotStore.Folder, id);
+            Directory.CreateDirectory(dir);
+            var dump = Path.Combine(dir, DumpFiles.Dump);
+            File.WriteAllText(dump, "memory");
+            File.SetLastWriteTimeUtc(dump, DateTime.UtcNow - age);
+            if (claimFile) File.WriteAllText(Path.Combine(dir, DumpFiles.Lock), "");
+            return dir;
+        }
+        var killed = Snapshot(workspace, "snap-killed", true, TimeSpan.Zero);
+        var inSession = Snapshot(Path.Combine(_dir, "other", "s1"), "snap-session", true, TimeSpan.Zero);
+        var running = Snapshot(workspace, "snap-running", false, TimeSpan.FromHours(1));
+        var young = Snapshot(workspace, "snap-young", false, TimeSpan.Zero);
+        var old = Snapshot(workspace, "snap-old", false, TimeSpan.FromHours(1));
+        using (DumpFiles.Claim(running))
+        {
+            Assert.Equal(3, DumpFiles.RemoveAbandoned(_dir));
+            Assert.Equal([false, false, true, false], new[] { killed, inSession, young, old }.Select(d => File.Exists(Path.Combine(d, DumpFiles.Dump))));
+            SnapshotStore.RemoveLeftovers(_dir, "ws", TimeSpan.Zero);
+            Assert.True(File.Exists(Path.Combine(running, DumpFiles.Dump)));
+        }
+
+        Assert.Equal(1, DumpFiles.RemoveAbandoned(_dir)); // its host is gone now
+        Assert.False(File.Exists(Path.Combine(running, DumpFiles.Dump)));
+    }
+
     private sealed class Broken(Func<CancellationToken, Task> act) : IHeapSource
     {
         public string Kind => "dump";

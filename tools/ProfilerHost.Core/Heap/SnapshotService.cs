@@ -58,7 +58,7 @@ public static class SnapshotStore
 
     /// <summary>Half-written files a killed host can leave in a snapshot folder.</summary>
     public static readonly string[] TempFiles =
-        [InfoFile + ".tmp", HeapFile + ".tmp", HeapFile + ".values.tmp", "heap.kdom.tmp", "capture.dmp.tmp"];
+        [InfoFile + ".tmp", HeapFile + ".tmp", HeapFile + ".values.tmp", "heap.kdom.tmp", DumpFiles.Dump, DumpFiles.Lock];
 
     public static bool IsSnapshotFolder(string dir) =>
         Path.GetFileName(dir).StartsWith("snap-", StringComparison.Ordinal) || File.Exists(Path.Combine(dir, InfoFile));
@@ -72,7 +72,7 @@ public static class SnapshotStore
     {
         foreach (var dir in Parents(sessionsDir, workspaceKey, null).Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories).ToList())
         {
-            if (File.Exists(Path.Combine(dir, InfoFile)) || !IsSnapshotFolder(dir)) continue;
+            if (File.Exists(Path.Combine(dir, InfoFile)) || !IsSnapshotFolder(dir) || DumpFiles.IsClaimed(dir)) continue;
             try
             {
                 var entries = new DirectoryInfo(dir).GetFileSystemInfos();
@@ -218,6 +218,7 @@ public sealed class SnapshotService(HeavyWorkGate gate, Func<string, object, Tas
         using var heavy = gate.EnterSnapshot(p.Pid);
         var (target, process) = await TargetInspector.AttachAsync(p.Pid, ct).ConfigureAwait(false);
         using var owned = process;
+        DumpFiles.RemoveAbandoned(p.SessionsDir);
         SnapshotStore.RemoveLeftovers(p.SessionsDir, p.WorkspaceKey, TimeSpan.FromMinutes(15));
 
         if (!p.Force)
