@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Analysis.Symbols;
 using ProfilerHost.Core.Capture;
@@ -17,6 +18,15 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly SymbolResolver _symbols = new();
     private (string Dir, DateTime Stamp, CpuViews Views, RuntimeViews Runtime)? _loaded;
+
+    private sealed record Baseline(Dictionary<string, MethodShare> Shares, long TotalUs, long TotalSamples, long LostEvents, bool Capped);
+
+    /// <summary>
+    /// `cpu.diff` baselines already reduced to their per-method table, so another page or a new text filter does not load
+    /// the other cache (and then this one) from disk again. Small on purpose: two tables.
+    /// </summary>
+    private const int MaxBaselines = 2;
+    private readonly List<(string Key, Baseline Value)> _baselines = [];
 
     /// <summary>The running (or last) build. It belongs to its session folder, not to the request that started it.</summary>
     private sealed class BuildJob(string dir)
@@ -101,10 +111,33 @@ public sealed class CpuService(HeavyWorkGate gate, Func<string, object, Task> em
     private async Task<(Dictionary<string, MethodShare> Shares, long TotalUs, long TotalSamples, long LostEvents, bool Partial)> ReduceAsync(
         QueryParams q, string sessionId, long requestId, CancellationToken ct)
     {
-        var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, sessionId, requestId, ct).ConfigureAwait(false);
-        var (shares, us, samples) = views.Shares(q, ct);
-        var partial = SessionStore.Open(q.SessionsDir, q.WorkspaceKey, sessionId).Partial || views.Data.Meta.Capped;
-        return (shares, us, samples, views.Data.Meta.LostEvents, partial);
+        // Read every time: the session may have been deleted or marked partial since.
+        var session = SessionStore.Open(q.SessionsDir, q.WorkspaceKey, sessionId);
+        var dir = SessionStore.SessionDir(q.SessionsDir, q.WorkspaceKey, sessionId);
+        var cache = Path.Combine(dir, CacheDir, CacheFile);
+        // Everything of the query that CpuViews.Shares depends on: a new dependency has to go into this key.
+        var filter = JsonSerializer.Serialize(new
+        {
+            q.Range, Threads = q.Threads?.Order().ToArray(), q.Samples, q.IncludeIdle, q.CollapseExternal, q.MyCodeOnly, q.UserModules,
+        });
+        string Key() => $"{dir}|{File.GetLastWriteTimeUtc(cache).Ticks}|{filter}";
+
+        var at = File.Exists(cache) ? _baselines.FindIndex(b => b.Key == Key()) : -1;
+        Baseline value;
+        if (at >= 0)
+        {
+            value = _baselines[at].Value;
+            _baselines.RemoveAt(at);
+        }
+        else
+        {
+            var views = await LoadAsync(q.SessionsDir, q.WorkspaceKey, sessionId, requestId, ct).ConfigureAwait(false);
+            var (shares, us, samples) = views.Shares(q, ct);
+            value = new(shares, us, samples, views.Data.Meta.LostEvents, views.Data.Meta.Capped);
+            if (_baselines.Count >= MaxBaselines) _baselines.RemoveAt(0);
+        }
+        _baselines.Add((Key(), value));
+        return (value.Shares, value.TotalUs, value.TotalSamples, value.LostEvents, session.Partial || value.Capped);
     }
 
     /// <summary>`insights.list`: loads (or builds) the caches of the session and reads everything the insight rules need from them.</summary>

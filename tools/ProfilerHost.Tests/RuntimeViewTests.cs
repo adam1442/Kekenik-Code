@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ProfilerHost.Core;
 using ProfilerHost.Core.Analysis.Cpu;
 using ProfilerHost.Core.Analysis.Events;
 using ProfilerHost.Core.Analysis.Symbols;
@@ -266,6 +267,57 @@ public sealed class RuntimeViewTests : IDisposable
             Assert.Equal(Enumerable.Range(1, Sites), ids);
             Assert.True(pages > 1);
         }
+    }
+
+    [Fact]
+    public void Freeze_detection_is_reused_until_the_question_changes()
+    {
+        var views = Build();
+        QueryResult Freezes(QueryParams q) => views.Query(q with { View = "ui.freezes" }, default);
+        Assert.Single(Freezes(new()).Rows);
+        // The samples stay on disk, so without them only a kept answer can be given.
+        File.Delete(Path.Combine(_dir, "cpu.kca"));
+        Assert.Single(Freezes(new()).Rows);
+        Assert.Contains(views.Query(new() { View = "timeline.markers" }, default).Rows.Cast<MarkerRow>(), m => m.Kind == "freeze");
+        Assert.ThrowsAny<IOException>(() => Freezes(new() { ThresholdMs = 200 }));
+        Assert.ThrowsAny<IOException>(() => Freezes(new() { Threads = [2] }));
+        Assert.ThrowsAny<IOException>(() => Freezes(new() { UserModules = ["Other"] }));
+    }
+
+    [Fact]
+    public async Task The_baseline_of_a_comparison_is_read_once()
+    {
+        string Session(string id, int samples)
+        {
+            var dir = Directory.CreateDirectory(SessionStore.SessionDir(_dir, "ws", id)).FullName;
+            SessionStore.Write(dir, new SessionInfo { SessionId = id, State = "analyzed" });
+            File.WriteAllText(Path.Combine(dir, SessionStore.TraceFile), "not a trace");
+            var cache = Directory.CreateDirectory(Path.Combine(dir, CpuService.CacheDir)).FullName;
+            var cpu = new CpuCacheBuilder();
+            var stack = cpu.Stack([cpu.Method(new("App.P.Work()", "App"))]);
+            for (var i = 0; i < samples; i++) cpu.Add(1, i, false, stack);
+            cpu.Write(Path.Combine(cache, CpuService.CacheFile), 1000, 0, 1, 1);
+            new EventsBuilder().Build(1).Write(Path.Combine(cache, CpuService.EventCacheFile));
+            return Path.Combine(cache, CpuService.CacheFile);
+        }
+        var before = Session("20260101-000000-aaaa", 10);
+        Session("20260101-000000-bbbb", 20);
+        using var service = new CpuService(new HeavyWorkGate(), (_, _) => Task.CompletedTask, new HostLog());
+        Task<QueryResult> Diff(string? filter = null, bool myCode = false) => service.QueryAsync(new()
+        {
+            View = "cpu.diff", SessionsDir = _dir, WorkspaceKey = "ws", SessionId = "20260101-000000-bbbb",
+            CompareSessionId = "20260101-000000-aaaa", Filter = filter, MyCodeOnly = myCode,
+        }, 1, default);
+
+        Assert.Equal(1, (await Diff()).Total);
+        // Damage the baseline but keep its time stamp: only a kept table can answer now.
+        var stamp = File.GetLastWriteTimeUtc(before);
+        File.WriteAllText(before, "damaged");
+        File.SetLastWriteTimeUtc(before, stamp);
+        Assert.Equal(1, (await Diff()).Total);
+        Assert.Equal(0, (await Diff("nothing")).Total);
+        // Another filter of the samples needs the recording again.
+        await Assert.ThrowsAnyAsync<ProtocolException>(() => Diff(myCode: true));
     }
 
     [Fact]

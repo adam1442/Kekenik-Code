@@ -463,7 +463,27 @@ public sealed class RuntimeViews(CpuViews cpu, EventCache events, SymbolResolver
             : "Thread-pool events were not recorded, so starvation was not measured. Record again with the CPU profile.", measured);
     }
 
+    /// <summary>
+    /// Freeze detection reads every sample, and the freeze list, its further pages and the timeline markers all need it.
+    /// The last few answers are kept; this object serves one session, and a few list entries are all an answer holds.
+    /// </summary>
+    private const int MaxFreezeResults = 4;
+    private readonly List<(string Key, (List<(DetectedFreeze Freeze, int ThreadId)> Found, double StartupBusyMs, int[] Threads) Result)> _freezes = [];
+
     private (List<(DetectedFreeze Freeze, int ThreadId)> Found, double StartupBusyMs, int[] Threads) Freezes(QueryParams q, double threshold, CancellationToken ct)
+    {
+        // Everything of the query the detection depends on: a new dependency has to go into this key.
+        var key = JsonSerializer.Serialize(new { threshold, Threads = q.Threads?.Order().ToArray() ?? [], UserModules = q.UserModules ?? [] });
+        var at = _freezes.FindIndex(f => f.Key == key);
+        var entry = at >= 0 ? _freezes[at] : (key, DetectFreezes(q, threshold, ct));
+        // Most recently used last; the first is dropped.
+        if (at >= 0) _freezes.RemoveAt(at);
+        else if (_freezes.Count >= MaxFreezeResults) _freezes.RemoveAt(0);
+        _freezes.Add(entry);
+        return entry.Item2;
+    }
+
+    private (List<(DetectedFreeze Freeze, int ThreadId)> Found, double StartupBusyMs, int[] Threads) DetectFreezes(QueryParams q, double threshold, CancellationToken ct)
     {
         var meta = Data.Meta.Threads;
         var watched = meta.Select((t, i) => (t, i))
