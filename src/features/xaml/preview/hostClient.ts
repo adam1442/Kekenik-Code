@@ -5,12 +5,16 @@ import { join } from '@/platform/path';
 import { patchHost, usePreviewHost } from './hostStore';
 import { runtimeHelp, runtimeMessage, wpfMajorOfHello } from './runtimeCheck';
 import { CANCELLED, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, type DiagnosticsResult, type HelloInfo, type HitTestResult, type ListFontsResult, type RenderRequest, type RenderResult } from './protocol';
-import { pvEnabled, pvHostPath, pvIdleMinutes } from './settings';
+import { pvEnabled, pvHostPath, pvIdleMinutes, pvTimeoutSeconds } from './settings';
 import { spawnTransport, type HostTransport } from './transport';
 
 const log = createLogger('xaml.preview');
-const HELLO_TIMEOUT_MS = 20_000;
+export const HELLO_TIMEOUT_MS = 40_000;
+/** The first render of a host process (JIT, WPF themes, fonts) is very slow on weak PCs. */
+export const COLD_RENDER_TIMEOUT_MS = 60_000;
 const MAX_RETRIES = 3;
+/** How long a new, render-less host waits for a first render to show up before it counts as idle. */
+export const FONT_IDLE_GRACE_MS = 3_000;
 const STDERR_KEEP = 4096;
 
 export type StartFailure = 'missing' | 'runtime' | 'start' | 'protocol' | 'disabled' | 'exited' | 'timeout';
@@ -58,6 +62,9 @@ export class PreviewHostClient {
   private hello: HelloInfo | null = null;
   private stderr = '';
   private stopping = false;
+  /** This process has answered a render (later renders get the normal timeout). */
+  private warm = false;
+  private renderSlotWaiters: (() => void)[] = [];
   private visible = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,7 +72,7 @@ export class PreviewHostClient {
   private readonly sessions = new Set<string>();
   private pumping = false;
   private consecutiveFailures = 0;
-  private readonly restartedCbs = new Set<() => void>();
+  private readonly restartedCbs = new Set<(byUser?: boolean) => void>();
   private factory: (() => Promise<HostTransport>) | null = null;
 
   constructor(factory?: () => Promise<HostTransport>) {
@@ -78,7 +85,7 @@ export class PreviewHostClient {
   }
 
   /** Fired after an automatic restart finished (the controller re-renders). */
-  onRestarted(cb: () => void): () => void {
+  onRestarted(cb: (byUser?: boolean) => void): () => void {
     this.restartedCbs.add(cb);
     return () => void this.restartedCbs.delete(cb);
   }
@@ -90,9 +97,19 @@ export class PreviewHostClient {
   /** The preview window became visible / hidden. Hidden for N minutes ⇒ the host is stopped (no permanent RAM cost). */
   setVisible(v: boolean): void {
     this.visible = v;
+    this.armIdleTimer();
+  }
+
+  private clearIdleTimer(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
-    if (!v && this.t) this.idleTimer = setTimeout(() => void this.stop('idle'), Math.max(1, pvIdleMinutes()) * 60_000);
+  }
+
+  /** (Re)starts the countdown while nobody looks at a preview; a host started or used while hidden must not live forever. */
+  private armIdleTimer(): void {
+    this.clearIdleTimer();
+    if (this.visible || !this.t || this.stopping || this.pending.size > 0) return;
+    this.idleTimer = setTimeout(() => void this.stop('idle'), Math.max(1, pvIdleMinutes()) * 60_000);
   }
 
   ensureStarted(): Promise<HelloInfo> {
@@ -107,8 +124,8 @@ export class PreviewHostClient {
       throw new PreviewError('disabled', 'XAML preview is disabled.');
     }
     if (!isTrusted()) {
-      // Loading the project's assemblies into the preview host executes workspace code.
-      patchHost({ state: 'disabled', message: 'Restricted Mode — the XAML preview loads your project’s assemblies. Trust this workspace to enable it.', help: undefined });
+      // Workspace Trust: no process is started for a restricted workspace (loading project assemblies has its own gate, see trust.ts).
+      patchHost({ state: 'disabled', message: 'Restricted Mode — the XAML preview runs a separate host process on this workspace’s files. Trust this workspace to enable it.', help: undefined });
       throw new PreviewError('disabled', 'XAML preview needs a trusted workspace.');
     }
     this.stopping = false;
@@ -134,6 +151,7 @@ export class PreviewHostClient {
       throw new PreviewError('start', msg);
     }
     this.t = transport;
+    this.warm = false;
     this.stderr = '';
     transport.onMessage((j) => this.onMessage(j));
     transport.onStderr((s) => {
@@ -146,6 +164,7 @@ export class PreviewHostClient {
       this.hello = h;
       this.consecutiveFailures = 0;
       patchHost({ state: 'ready', pid: h.pid || transport.pid, version: h.version, runtime: h.runtime, wpf: h.wpfVersion, protocol: h.protocol, capabilities: h.capabilities ?? [], wpfMajor: wpfMajorOfHello(h), message: undefined, help: undefined, startedAt: Date.now() });
+      this.armIdleTimer();
       log.info(`preview host ready: ${h.version} on ${h.runtime} (pid ${h.pid})`);
       return h;
     } catch (e) {
@@ -171,6 +190,7 @@ export class PreviewHostClient {
     this.pending.delete(m.id);
     clearTimeout(p.timer);
     p.resolve(m);
+    this.armIdleTimer();
   }
 
   private onExit(t: HostTransport, code: number | null, reason?: string): void {
@@ -178,6 +198,8 @@ export class PreviewHostClient {
     this.t = null;
     const wasReady = this.hello !== null;
     this.hello = null;
+    this.clearIdleTimer();
+    this.releaseRenderSlot();
     patchHost({ pid: undefined });
     const err = reason ? new PreviewError('exited', `Preview host protocol error: ${reason}`) : wasReady || this.stopping ? new PreviewError('exited', 'The preview host exited.') : classify(code, this.stderr);
     this.failPending(err);
@@ -216,7 +238,9 @@ export class PreviewHostClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`${msg.type} timed out after ${timeoutMs} ms`));
+        this.armIdleTimer();
       }, timeoutMs);
+      this.clearIdleTimer();
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer, type: msg.type });
       t.send(JSON.stringify({ ...msg, id }));
     });
@@ -272,17 +296,43 @@ export class PreviewHostClient {
       }
     } finally {
       this.pumping = false;
+      this.releaseRenderSlot();
     }
+  }
+
+  private releaseRenderSlot(): void {
+    for (const r of this.renderSlotWaiters.splice(0)) r();
+  }
+
+  /**
+   * The host has ONE STA thread and the client's render timer runs while a request is queued, so nothing optional may go before the
+   * first render of a process. Resolves once that render answered, or when the host stayed idle for a grace period.
+   */
+  private async afterFirstRender(t: HostTransport): Promise<void> {
+    if (this.warm) return;
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, FONT_IDLE_GRACE_MS);
+      this.renderSlotWaiters.push(done);
+    });
+    while (!this.warm && this.t === t && (this.pumping || this.waiting.size > 0)) await new Promise<void>((r) => this.renderSlotWaiters.push(r));
   }
 
   private async renderNow(req: RenderRequest): Promise<RenderResult> {
     try {
       await this.ensureStarted();
-      const timeoutMs = (req.options?.timeoutMs ?? 10_000) + 5_000;
-      const { sessionId, priority, ...v1 } = req;
-      void sessionId;
-      void priority;
-      const r = await this.request<RenderResult>({ type: 'render', ...(this.v2 ? req : v1) }, timeoutMs);
+      const normal = pvTimeoutSeconds() * 1000;
+      const timeoutMs = req.options?.timeoutMs ?? (this.warm ? normal : Math.max(COLD_RENDER_TIMEOUT_MS, normal));
+      const { sessionId, priority, ...v1 } = { ...req, options: { ...req.options, timeoutMs } };
+      // The host runs its own watchdog with `timeoutMs`; the extra 5 s lets its answer arrive first.
+      const r = await this.request<RenderResult>({ type: 'render', ...(this.v2 ? { ...v1, sessionId, priority } : v1) }, timeoutMs + 5_000);
+      if (!r.cancelled) {
+        this.warm = true;
+        this.releaseRenderSlot();
+      }
       this.consecutiveFailures = 0;
       patchHost({ renders: usePreviewHost.getState().renders + 1, lastMs: r.elapsedMs, retries: 0 });
       if (r.restart) {
@@ -295,8 +345,9 @@ export class PreviewHostClient {
       return r;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
+      const timedOut = /timed out/i.test(err.message) || (err instanceof PreviewError && err.kind === 'timeout');
       if (/timed out/i.test(err.message)) void this.kill('timeout'); // stuck host: next render starts a fresh one
-      return { ok: false, offline: true, error: { kind: 'offline', message: err.message } };
+      return { ok: false, offline: true, error: { kind: timedOut ? 'timeout' : 'offline', message: err.message } };
     }
   }
 
@@ -335,9 +386,12 @@ export class PreviewHostClient {
 
   /** Installed fonts as the host sees them; null when no v2 host is running (never starts one). */
   async listFonts(o: { projectDir?: string; refresh?: boolean } = {}): Promise<ListFontsResult | null> {
-    if (!this.t || !this.hello || !this.hasCapability('listFonts')) return null;
+    const t = this.t;
+    if (!t || !this.hello || !this.hasCapability('listFonts')) return null;
+    await this.afterFirstRender(t);
+    if (this.t !== t) return null;
     try {
-      const r = await this.request<ListFontsResult>({ type: 'listFonts', ...o }, 30_000);
+      const r = await this.request<ListFontsResult>({ type: 'listFonts', ...o, priority: 'background' }, 30_000);
       return r.ok ? r : null;
     } catch {
       return null;
@@ -382,6 +436,8 @@ export class PreviewHostClient {
     this.stopping = true;
     this.t = null;
     this.hello = null;
+    this.clearIdleTimer();
+    this.releaseRenderSlot();
     this.failPending(new PreviewError('exited', `The preview host was stopped (${reason}).`));
     if (t) await t.kill();
     patchHost({ state: 'stopped', pid: undefined });
@@ -394,7 +450,7 @@ export class PreviewHostClient {
     this.consecutiveFailures = 0;
     try {
       await this.ensureStarted();
-      this.restartedCbs.forEach((cb) => cb());
+      this.restartedCbs.forEach((cb) => cb(true));
     } catch { /* state/message already published */ }
   }
 

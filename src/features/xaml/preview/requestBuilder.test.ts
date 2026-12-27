@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseXaml } from '../parser/parse';
+import type { WpfProject } from '../project/core/project';
+import { ResourceIndex } from '../project/resources/resourceIndex';
 
 // In-memory platform: path -> mtime. Directories are implied by the file paths.
 const files = new Map<string, number>();
@@ -24,12 +27,49 @@ vi.mock('@/app/services', () => ({
   platformReady: new Promise(() => undefined),
 }));
 
-const { findOutputAssembly } = await import('./requestBuilder');
+const { appDictionaries, clearOutputCache, findOutputAssembly, netFrameworkTfm, resolveDictionaries } = await import('./requestBuilder');
+// Real ResourceIndex over in-memory files.
+const xaml = (merged: string[], root = 'ResourceDictionary') => {
+  const dict = `<ResourceDictionary><ResourceDictionary.MergedDictionaries>${merged.map((m) => `<ResourceDictionary Source="${m}"/>`).join('')}</ResourceDictionary.MergedDictionaries></ResourceDictionary>`;
+  const body = root === 'Application' ? `<Application.Resources>${dict}</Application.Resources>` : dict.replace(/^<ResourceDictionary>|<\/ResourceDictionary>$/g, '');
+  return `<${root} xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">${body}</${root}>`;
+};
+function project(texts: Record<string, string>): WpfProject {
+  const res = new ResourceIndex();
+  for (const [p, t] of Object.entries(texts)) res.setFile(p, parseXaml(t, 0));
+  const env = { ownProject: '/p', projects: [{ root: '/p', assembly: 'App' }] };
+  return { res, env: () => env } as unknown as WpfProject;
+}
+
+describe('dictionaries a preview depends on', () => {
+  const texts = {
+    '/p/App.xaml': xaml(['Themes/Colors.xaml', 'Themes/Styles.xaml'], 'Application'),
+    '/p/Themes/Colors.xaml': xaml(['Palette.xaml']),
+    '/p/Themes/Palette.xaml': xaml([]),
+    '/p/Themes/Styles.xaml': xaml([]),
+  };
+
+  it('walks the whole merged graph of App.xaml', () => {
+    expect(appDictionaries(project(texts), '/p/App.xaml')).toEqual(['/p/Themes/Palette.xaml', '/p/Themes/Colors.xaml', '/p/Themes/Styles.xaml']);
+  });
+
+  it('follows unsaved buffers of App.xaml and of a dictionary, and keeps missing files', () => {
+    const p = project(texts);
+    expect(appDictionaries(p, '/p/App.xaml', [{ path: '/p/App.xaml', text: xaml(['Themes/Styles.xaml'], 'Application') }])).toEqual(['/p/Themes/Styles.xaml']);
+    expect(appDictionaries(p, '/p/App.xaml', [{ path: '/p/Themes/Styles.xaml', text: xaml(['New.xaml']) }])).toContain('/p/Themes/New.xaml');
+  });
+
+  it('still lists the dictionaries of the previewed file, without App.xaml', () => {
+    expect(resolveDictionaries(project(texts), '/p/View.xaml', xaml(['Themes/Colors.xaml', 'App.xaml']), '/p/App.xaml')).toEqual(['/p/Themes/Palette.xaml', '/p/Themes/Colors.xaml']);
+  });
+});
+
 const find = () => findOutputAssembly('/p', 'App', '/p/App.csproj');
 
 beforeEach(() => {
   files.clear();
   run.mockClear();
+  clearOutputCache();
 });
 
 describe('findOutputAssembly', () => {
@@ -52,6 +92,19 @@ describe('findOutputAssembly', () => {
     expect(await find()).toBe('/p/bin/Release/net9.0-windows/App.dll');
   });
 
+  it('prefers a modern target framework over a newer .NET Framework build (XP-22)', async () => {
+    files.set('/p/bin/Debug/net8.0-windows/App.dll', 100);
+    files.set('/p/bin/Debug/net48/App.exe', 200);
+    files.set('/p/bin/Release/net472/win-x86/App.exe', 300);
+    expect(await find()).toBe('/p/bin/Debug/net8.0-windows/App.dll');
+  });
+
+  it('names .NET Framework output, so that the user is told (XP-22)', () => {
+    expect(netFrameworkTfm('/p/bin/Debug/net48/App.exe')).toBe('net48');
+    expect(netFrameworkTfm('C:\\p\\bin\\Release\\net472\\win-x86\\App.exe')).toBe('net472');
+    for (const tfm of ['net8.0-windows', 'net10.0', 'netcoreapp3.1', 'netstandard2.0']) expect(netFrameworkTfm(`/p/bin/Debug/${tfm}/App.dll`)).toBeNull();
+  });
+
   it('looks into a RuntimeIdentifier sub-folder', async () => {
     files.set('/p/bin/Debug/net9.0-windows/win-x64/App.dll', 100);
     files.set('/p/bin/Debug/net9.0-windows/win-x64/App.exe', 200);
@@ -68,5 +121,31 @@ describe('findOutputAssembly', () => {
     files.set('/out/App.dll', 1);
     run.mockResolvedValueOnce({ code: 0, stdout: '/out/App.dll\n', stderr: '' });
     expect(await find()).toBe('/out/App.dll');
+  });
+});
+
+describe('findOutputAssembly msbuild cache', () => {
+  it('asks once, also for "not found", until a build finishes or the csproj changes', async () => {
+    files.set('/p/App.csproj', 1);
+    expect(await find()).toBeNull();
+    expect(await find()).toBeNull();
+    expect(run).toHaveBeenCalledTimes(1);
+    files.set('/p/App.csproj', 2);
+    await find();
+    expect(run).toHaveBeenCalledTimes(2);
+    clearOutputCache();
+    await find();
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks again when a cached output was deleted', async () => {
+    files.set('/out/App.dll', 1);
+    run.mockResolvedValueOnce({ code: 0, stdout: '/out/App.dll\n', stderr: '' });
+    expect(await find()).toBe('/out/App.dll');
+    expect(await find()).toBe('/out/App.dll');
+    expect(run).toHaveBeenCalledTimes(1);
+    files.delete('/out/App.dll');
+    expect(await find()).toBeNull();
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });

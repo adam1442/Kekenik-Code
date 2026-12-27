@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Media;
 
@@ -20,6 +21,8 @@ internal sealed class HostRoot : IDisposable
     public double? W;
     public double? H;
     public ResourceDictionary? Private;
+    /// <summary>The stand-in of a root Window.</summary>
+    public PreviewWindow? Window;
     public Action? Cleanup;
 
     public void Dispose()
@@ -31,8 +34,9 @@ internal sealed class HostRoot : IDisposable
 }
 
 /// <summary>
-/// Hosts whatever XamlReader returned in a sized Border. A Window is never shown: its Content is moved into the host
-/// (Window.Resources, DataContext, Background, fonts, FlowDirection, Language and Padding are carried over).
+/// Hosts whatever XamlReader returned in a sized Border. A root Window arrives as a <see cref="PreviewWindow"/> and is
+/// hosted as it is. A project class derived from Window is never shown: its Content is moved into the host
+/// (Window.Resources, NameScope, DataContext, Background, fonts, FlowDirection, Language and Padding are carried over).
 /// </summary>
 internal static class RootHost
 {
@@ -46,6 +50,29 @@ internal static class RootHost
 
         switch (root)
         {
+            case PreviewWindow pw:
+            {
+                outer.Child = pw; // implicit styles and DynamicResource now resolve from the host's resources
+                host.Window = pw;
+                host.RootType = "Window";
+                outer.SetBinding(Border.BackgroundProperty, new Binding { Source = pw, Path = new PropertyPath(Control.BackgroundProperty), TargetNullValue = SystemColors.WindowBrush });
+                // A template of the project lays out Padding itself (or ignores it, like Window's own).
+                if (DependencyPropertyHelper.GetValueSource(pw, Control.TemplateProperty).BaseValueSource is BaseValueSource.Default or BaseValueSource.DefaultStyle)
+                    outer.SetBinding(Border.PaddingProperty, new Binding { Source = pw, Path = new PropertyPath(Control.PaddingProperty) });
+                bool autoW = pw.SizeToContent is SizeToContent.Width or SizeToContent.WidthAndHeight;
+                bool autoH = pw.SizeToContent is SizeToContent.Height or SizeToContent.WidthAndHeight;
+                host.W = autoW ? null : Dim(pw.Width) ?? pre.DesignWidth ?? DefaultWindowWidth;
+                host.H = autoH ? null : Dim(pw.Height) ?? pre.DesignHeight ?? DefaultWindowHeight;
+                // What a real window ignores or does with its frame: the host owns size and position.
+                pw.Width = double.NaN;
+                pw.Height = double.NaN;
+                pw.Margin = new Thickness(0);
+                pw.HorizontalAlignment = HorizontalAlignment.Stretch;
+                pw.VerticalAlignment = VerticalAlignment.Stretch;
+                pw.Visibility = Visibility.Visible;
+                if (!pw.AllowsTransparency) pw.Opacity = 1;
+                break;
+            }
             case Window w:
             {
                 object? content = w.Content;
@@ -53,6 +80,8 @@ internal static class RootHost
                 outer.Child = new ContentPresenter { Content = content, Resources = w.Resources };
                 outer.Background = w.Background ?? SystemColors.WindowBrush;
                 CopyInherited(outer, w);
+                CarryReferences(w, outer, Control.BackgroundProperty, Control.ForegroundProperty);
+                KeepNameScope(w, (ContentPresenter)outer.Child);
                 outer.Padding = w.Padding;
                 bool autoW = w.SizeToContent is SizeToContent.Width or SizeToContent.WidthAndHeight;
                 bool autoH = w.SizeToContent is SizeToContent.Height or SizeToContent.WidthAndHeight;
@@ -71,8 +100,10 @@ internal static class RootHost
                 outer.Child = new ContentPresenter { Content = content, Resources = p.Resources };
                 outer.Background = p.Background;
                 CopyInherited(outer, p);
-                host.W = Dim(p.WindowWidth) ?? Dim(p.Width) ?? pre.DesignWidth;
-                host.H = Dim(p.WindowHeight) ?? Dim(p.Height) ?? pre.DesignHeight;
+                CarryReferences(p, outer, Page.BackgroundProperty, Page.ForegroundProperty);
+                KeepNameScope(p, (ContentPresenter)outer.Child);
+                host.W = Dim(OfWindow(() => p.WindowWidth)) ?? Dim(p.Width) ?? pre.DesignWidth;
+                host.H = Dim(OfWindow(() => p.WindowHeight)) ?? Dim(p.Height) ?? pre.DesignHeight;
                 break;
             }
             case ResourceDictionary rd:
@@ -104,7 +135,26 @@ internal static class RootHost
         return host;
     }
 
+    /// <summary>Page.WindowWidth/Height throw unless the page is inside a window.</summary>
+    private static double OfWindow(Func<double> read)
+    {
+        try { return read(); }
+        catch (InvalidOperationException) { return double.NaN; }
+    }
+
     private static double? Dim(double v) => double.IsNaN(v) || double.IsInfinity(v) || v <= 0 ? null : v;
+
+    private static void CarryReferences(FrameworkElement from, Border to, DependencyProperty background, DependencyProperty foreground)
+    {
+        PreviewWindow.CarryResourceReference(from, background, to, Border.BackgroundProperty);
+        PreviewWindow.CarryResourceReference(from, foreground, to, TextElement.ForegroundProperty);
+    }
+
+    /// <summary>ElementName and x:Reference look names up in the root's scope, which the moved content leaves behind.</summary>
+    private static void KeepNameScope(FrameworkElement from, FrameworkElement to)
+    {
+        if (NameScope.GetNameScope(from) is { } names) NameScope.SetNameScope(to, names);
+    }
 
     private static void CopyInherited(Border target, FrameworkElement source)
     {

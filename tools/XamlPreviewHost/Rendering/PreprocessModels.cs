@@ -12,7 +12,7 @@ internal sealed class PreprocessOptions
     public string AssemblyReason = AssemblyHints.Reason(AssemblyStatus.NotRequested);
     /// <summary>Effective WPF major of the host; the Fluent dictionaries exist from 9 on.</summary>
     public int WpfMajor = int.MaxValue;
-    /// <summary>Workspace not trusted: elements that can execute code or touch the network (ObjectDataProvider, ...) are removed.</summary>
+    /// <summary>Restricted preview (the request is not <c>trusted</c>: project code was not allowed): elements that can execute code or touch the network (ObjectDataProvider, ...) are removed.</summary>
     public bool Sandbox;
     /// <summary>Host WPF major &lt; 10: expand <c>Grid ColumnDefinitions="…"</c> shorthand into property elements.</summary>
     public bool GridShorthandPolyfill;
@@ -61,6 +61,10 @@ internal sealed class PreprocessResult
     public double? DesignHeight;
     /// <summary>Absolute paths of &lt;ResourceDictionary Source="..."/&gt; children that were lifted out of the document.</summary>
     public List<string> DictionaryRefs = new();
+    /// <summary>Pictures the document references (a cached dictionary is parsed again when one changes).</summary>
+    public HashSet<string> AssetFiles = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>A referenced project file was not found.</summary>
+    public bool Unresolved;
     /// <summary>Keys of keyed resources that were removed (unresolvable types); references to them become dynamic.</summary>
     public HashSet<string> RemovedKeys = new(StringComparer.Ordinal);
     /// <summary>d:DataContext="{d:DesignInstance Type=local:Vm}" on the root: (xmlns uri, type name).</summary>

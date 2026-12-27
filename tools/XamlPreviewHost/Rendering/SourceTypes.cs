@@ -100,13 +100,20 @@ internal sealed class SourceCatalog
             if (full != null) buffers[full] = b!.Text ?? "";
         }
         Signature = byId.Count == 0 ? "" : Hash(string.Join("\n", byId.Values.Select(t => t.Id + t.Kind + t.Base + t.File + t.Theme).OrderBy(s => s, StringComparer.Ordinal))
-            + string.Join("\n", buffers.Select(b => b.Key + b.Value).OrderBy(s => s, StringComparer.Ordinal)));
+);
     }
 
     public bool IsEmpty => byId.Count == 0;
 
-    /// <summary>Changes when the map or a buffer changes (cache key of dictionaries parsed with these sources).</summary>
+    /// <summary>Changes when the type map changes (cache key of dictionaries parsed with these sources). Buffers and files are
+    /// checked per cache entry, from <see cref="Reads"/>.</summary>
     public string Signature { get; }
+
+    /// <summary>When set, collects the files <see cref="Read"/> was asked for.</summary>
+    public List<string>? Reads { get; set; }
+
+    /// <summary>Unsaved editor text of <paramref name="path"/>, null when there is none.</summary>
+    public string? Buffer(string? path) => Full(path) is { } full && buffers.TryGetValue(full, out var text) ? text : null;
 
     public SourceTypeInfo? ById(string id) => byId.TryGetValue(id, out var t) ? t : null;
 
@@ -154,6 +161,7 @@ internal sealed class SourceCatalog
             error = "it is outside the project directories";
             return null;
         }
+        Reads?.Add(full);
         try
         {
             if (!buffers.TryGetValue(full, out var text))

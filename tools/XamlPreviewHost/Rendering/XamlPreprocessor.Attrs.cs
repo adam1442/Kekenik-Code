@@ -1,3 +1,4 @@
+using XamlPreviewHost.Util;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -12,7 +13,6 @@ internal sealed partial class XamlPreprocessor
     private static readonly Regex TypeAttrPrefix = new(@"^\s*(?:\{\s*(?:\w+:)?Type\s+)?(\w+):\w", RegexOptions.CultureInvariant);
     private static readonly Regex DesignInstanceRx = new(
         @"\{\s*\w+:DesignInstance\s+(?:Type\s*=\s*)?(?:\{\s*\w+:Type\s+)?(\w+):(\w+)", RegexOptions.CultureInvariant);
-    private static readonly Regex DesignDataRx = new(@"^\{\s*\w+:(SampleData|DesignInstance|DesignData)", RegexOptions.CultureInvariant);
 
     private static readonly HashSet<string> Promotable = new(StringComparer.Ordinal)
     {
@@ -20,7 +20,7 @@ internal sealed partial class XamlPreprocessor
     };
 
     /// <summary>Handles every attribute of an element-type node. Returns the user's own Uid/x:Uid value, if any.</summary>
-    private string? ProcessAttrs(XNode n, NsScope scope, Type? type, bool placeholder, HashSet<string> kept, SourceTypeInfo? source)
+    private string? ProcessAttrs(XNode n, NsScope scope, Type? type, bool placeholder, HashSet<string> kept, SourceTypeInfo? source, DesignPlan design)
     {
         string? userUid = null;
         bool isRoot = n.Parent == null;
@@ -29,6 +29,12 @@ internal sealed partial class XamlPreprocessor
             if (a.Name == "xmlns" || a.Name.StartsWith("xmlns:", StringComparison.Ordinal))
             {
                 RewriteXmlns(a);
+                continue;
+            }
+
+            if (restricted?.Attrs.Contains(a) == true || design.Replaced.Contains(a))
+            {
+                RemoveAttr(a);
                 continue;
             }
 
@@ -49,6 +55,12 @@ internal sealed partial class XamlPreprocessor
                 else if (al == "Name") kept.Add("Name");
                 continue;
             }
+            if (ap == "xml" && al == "base" && paths.IsBlocked(XmlText.Decode(a.Value)))
+            {
+                RemoveAttr(a);
+                Warn("xml:base on a network share was removed: network access is disabled.");
+                continue;
+            }
             if (auri == TypeResolver.McNs || ap == "xml") continue;
             if (ap.Length > 0 && (auri == null || !tr.IsKnownNamespace(auri)))
             {
@@ -58,7 +70,15 @@ internal sealed partial class XamlPreprocessor
             }
             if (auri == TypeResolver.BlendNs)
             {
-                HandleDesign(n, a, al, isRoot, scope);
+                HandleDesign(a, al, isRoot, scope);
+                if (design.Promoted.Contains(a))
+                {
+                    int before = edits.Count;
+                    ApplyValueRules(n, a, al, scope);
+                    // Renamed unless the value rules removed the attribute.
+                    if (!edits.Skip(before).Any(e => e.Start == a.NameStart)) edits.Add(new Edit(a.NameStart, a.NameEnd - a.NameStart, al));
+                    kept.Add(al);
+                }
                 continue;
             }
 
@@ -114,9 +134,10 @@ internal sealed partial class XamlPreprocessor
         edits.Add(new Edit(a.ValueStart, a.ValueEnd - a.ValueStart, XmlText.Encode(nv)));
     }
 
-    private void HandleDesign(XNode n, XAttr a, string al, bool isRoot, NsScope scope)
+    private void HandleDesign(XAttr a, string al, bool isRoot, NsScope scope)
     {
         string v = XmlText.Decode(a.Value);
+        if (paths.IsBlocked(v)) return; // never promoted
         if (isRoot)
         {
             if (al == "DesignWidth" && TryDouble(v, out var dw)) res.DesignWidth = dw;
@@ -131,13 +152,6 @@ internal sealed partial class XamlPreprocessor
                 }
             }
         }
-        if (!o.PromoteDesign || !Promotable.Contains(al) || n.Attr(al) != null) return;
-        if (al == "DataContext")
-        {
-            if (v.Contains('{')) return; // only plain values are promoted
-        }
-        else if (DesignDataRx.IsMatch(v)) return; // {d:SampleData}, {d:DesignInstance} cannot be evaluated by XamlReader
-        edits.Add(new Edit(a.NameStart, a.NameEnd - a.NameStart, al));
     }
 
     private static bool TryDouble(string v, out double d) =>
@@ -147,7 +161,15 @@ internal sealed partial class XamlPreprocessor
     {
         if (!a.HasValue) return;
         string v = XmlText.Decode(a.Value);
-        string nv = v;
+        string nv = scope.Lookup("") == TypeResolver.PresentationNs ? WindowRewriter.Value(al, v) : v;
+
+        // WPF's converters would open these themselves (SMB), whatever the resolver says.
+        if (paths.IsBlocked(v) && (al is "Source" or "UriSource" or "ImageSource" or "Icon" or "Cursor" or "Value" || v.TrimStart().StartsWith('{') || PathResolver.LooksLikeResource(v)) && !al.EndsWith("FontFamily", StringComparison.Ordinal) && !IsFontFamilySetterValue(n, al))
+        {
+            RemoveAttr(a);
+            Warn("'" + v + "' skipped: network access is disabled.");
+            return;
+        }
 
         if (o.ForceDynamic.Count > 0 && v.Contains("StaticResource", StringComparison.Ordinal))
             nv = StaticRes.Replace(nv, m => o.ForceDynamic.Contains(m.Groups[1].Value) ? "{DynamicResource " + m.Groups[1].Value + "}" : m.Value);
@@ -171,10 +193,15 @@ internal sealed partial class XamlPreprocessor
             if (PathResolver.LooksLikeResource(v))
             {
                 var r = paths.Resolve(v);
-                if (r.Kind == ResolveKind.Found && r.Path != null) nv = PathResolver.ToFileUri(r.Path);
+                if (r.Kind == ResolveKind.Found && r.Path != null)
+                {
+                    res.AssetFiles.Add(r.Path);
+                    nv = PathResolver.ToFileUri(ImageShadow.Get(r.Path)); // WPF never opens the user's picture
+                }
                 else if (r.Kind == ResolveKind.ExternalAssembly && o.AllowsPack(r.Assembly)) { /* keep the pack URI */ }
                 else
                 {
+                    res.Unresolved |= r.Kind == ResolveKind.NotFound;
                     RemoveAttr(a);
                     Warn(r.Kind == ResolveKind.Network
                         ? "'" + v + "' skipped: network access is disabled."

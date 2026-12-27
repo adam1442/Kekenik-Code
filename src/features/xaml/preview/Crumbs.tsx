@@ -3,7 +3,7 @@ import { writeClipboard } from '@/ui/clipboard';
 import { collapseCrumbs, breadcrumbOf } from './isolate';
 import { sessionManager } from './runtime';
 import { getSession, sessionKey, useSession } from './sessions';
-import { MAX_ZOOM, stageSizes, zoomToRect } from './viewMath';
+import { baseSize, MAX_ZOOM, stageSizes, zoomToRect } from './viewMath';
 
 /** `Window › Grid › StackPanel › Button#Save` for the selected (or caret) element; click = select + reveal; zoom-to / isolate on the right. */
 export const Crumbs = memo(function Crumbs({ path }: { path: string }) {
@@ -18,7 +18,7 @@ export const Crumbs = memo(function Crumbs({ path }: { path: string }) {
     const el = s && uid ? s.index?.byUid.get(uid) : undefined;
     const box = stageSizes.get(sessionKey(path));
     if (!s?.image || !el || !box) return;
-    const r = zoomToRect(el, s.image.scale / (window.devicePixelRatio || 1), box, MAX_ZOOM);
+    const r = zoomToRect(el, baseSize(s.image).cssPerDip, box, MAX_ZOOM);
     sessionManager.setView(path, { zoomMode: 'custom', zoom: r.zoom });
     sessionManager.setPan(path, r.panX, r.panY);
   };

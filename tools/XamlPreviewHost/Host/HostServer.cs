@@ -14,7 +14,7 @@ namespace XamlPreviewHost.Host;
 /// * A newer render/hitTest request cancels queued (not yet started) older render/hitTest requests.
 /// * Each render has a watchdog (default 10 s): on timeout an error with restart:true is returned and, if the
 ///   dispatcher is still stuck 1.5 s later, the process exits (a hung STA cannot be recovered).
-/// * Memory guard: after N renders or when the working set exceeds a limit the response carries restart:true.
+/// * Memory guard (Util/MemoryGuard.cs): restart:true when the working set grew too far over its value after the first render.
 /// </summary>
 internal sealed class HostServer
 {
@@ -34,7 +34,7 @@ internal sealed class HostServer
     private readonly LinkedList<Request> queue = new();
     private readonly Renderer renderer;
     private bool busy;
-    private int renderCount;
+    private readonly MemoryGuard memory = new();
     private Request? current;
     private long cancelFlagId = -1;
     private readonly FontCatalog fonts = new();
@@ -87,6 +87,7 @@ internal sealed class HostServer
                         Send(Hello(req));
                         break;
                     case "shutdown":
+                        renderer.DeleteTempFiles();
                         Send(new Response { Type = "shutdown", Id = req.Id, Ok = true });
                         RequestExit();
                         return;
@@ -354,33 +355,49 @@ internal sealed class HostServer
         resp.SessionId ??= req.SessionId;
         resp.SessionCount = renderer.SessionCount;
         ApplyMemoryGuard(resp, opt);
+        if (resp.Restart == true) InlinePicture(resp); // the editor stops us at once, which deletes the temp files
         if (Interlocked.Exchange(ref inflight.Answered, 1) == 0) Send(resp);
     }
 
     private void ApplyMemoryGuard(Response resp, RenderOptions opt)
     {
-        renderCount++;
-        int maxRenders = Math.Max(5, opt.RestartAfterRenders ?? 150);
-        long maxWs = (long)Math.Max(128, opt.RestartWorkingSetMb ?? 450) * 1024 * 1024;
         long ws = 0;
         try
         {
             using var p = Process_Current();
-            ws = p.WorkingSet64;
+            ws = p.WorkingSet64 / (1024 * 1024);
         }
         catch { /* ignore */ }
-        resp.WorkingSetMb = ws / (1024 * 1024);
+        if (memory.NeedsCollect(ws))
+        {
+            try
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                using var p = Process_Current();
+                ws = p.WorkingSet64 / (1024 * 1024);
+            }
+            catch { /* keep the first reading */ }
+        }
+        resp.WorkingSetMb = ws;
 
-        if (renderCount >= maxRenders)
+        if (memory.Check(ws, opt.RestartWorkingSetMb, opt.RestartAfterRenders) is { } hint)
         {
             resp.Restart = true;
-            resp.Hint = "restart: " + renderCount + " renders since start";
+            resp.Hint = hint;
         }
-        else if (ws > maxWs)
+    }
+
+    private static void InlinePicture(Response resp)
+    {
+        if (resp.PngPath == null) return;
+        try
         {
-            resp.Restart = true;
-            resp.Hint = "restart: working set " + (ws / (1024 * 1024)) + " MB";
+            resp.PngBase64 = Convert.ToBase64String(File.ReadAllBytes(resp.PngPath));
+            resp.PngPath = null;
         }
+        catch (Exception e) { Log.Write("could not inline the picture: " + e.Message); }
     }
 
     private static Process Process_Current() => System.Diagnostics.Process.GetCurrentProcess();

@@ -40,6 +40,9 @@ internal sealed partial class XamlPreprocessor
     /// <summary>Elements replaced by the host element of a source type: their property elements follow.</summary>
     private readonly Dictionary<XNode, (string Name, Type Type)> sourceElements = new();
     private int uidCounter;
+    private bool standIn;
+    /// <summary>Set for an untrusted load (see <see cref="XamlSafety"/>).</summary>
+    private RestrictedPlan? restricted;
     private bool gridPolyfillNoted;
     private readonly Dictionary<string, IReadOnlyList<string>> fontDirCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -64,7 +67,13 @@ internal sealed partial class XamlPreprocessor
     {
         var roots = XmlScanner.Scan(src);
         RemoveXmlDeclaration();
+        if (o.Sandbox)
+        {
+            restricted = XamlSafety.Analyze(roots, src);
+            foreach (var w in restricted.Warnings) Warn(w);
+        }
         if (roots.Count > 0) Walk(roots[0], new NsScope(null), null);
+        foreach (var w in LoadedAnimations.Warnings(roots)) Warn(w);
         res.Text = EditMap.Apply(src, edits, res.Warnings, out var map);
         res.Map = map;
         return res;
@@ -123,9 +132,36 @@ internal sealed partial class XamlPreprocessor
             res.RootUri = uri;
         }
 
+        if (restricted != null && restricted.Removed.TryGetValue(n, out var removal))
+        {
+            var keyScope = new NsScope(scope);
+            if (KeyOf(removal.Keyed, keyScope) is { } rk) res.RemovedKeys.Add(rk);
+            Warn(removal.Reason);
+            Remove(n);
+            return;
+        }
+        // raw XML of an XmlDataProvider: not XAML, nothing in it is rewritten
+        if (local == "XData" && uri == TypeResolver.XamlNs) return;
+
+        // <Image.Source>\\server\a.png</Image.Source>, <BitmapImage>…, <Setter.Value>…
+        if (n.Parent != null && n.EndTagStart >= 0 && n.Children.Count == 0 && local.Substring(local.LastIndexOf('.') + 1) is "Source" or "UriSource" or "ImageSource" or "Icon" or "Cursor" or "FontFamily" or "Value" or "BitmapImage" or "BitmapFrame" or "Uri"
+            && paths.IsBlocked(XmlText.Decode(src.Substring(n.TagEnd, n.EndTagStart - n.TagEnd))))
+        {
+            Warn("<" + n.Name + "> removed: network access is disabled.");
+            Remove(n);
+            return;
+        }
+
         int dot = local.IndexOf('.');
         if (dot >= 0)
         {
+            // <Window.Resources> etc. of the root follow it to the stand-in.
+            if (n.Parent is { Parent: null } && standIn && uri == TypeResolver.PresentationNs && local.Substring(0, dot) == "Window")
+            {
+                Rename(n, WindowRewriter.TypeName + local.Substring(dot));
+                foreach (var c in n.Children) Walk(c, scope, null);
+                return;
+            }
             if (n.Parent != null && sourceElements.TryGetValue(n.Parent, out var host) && n.Parent.Local == local.Substring(0, dot))
             {
                 WalkSourceProperty(n, scope, host, local.Substring(dot + 1));
@@ -160,11 +196,11 @@ internal sealed partial class XamlPreprocessor
         }
 
         // ---- whole-element removals (decided before any other edit of this element)
-        if (o.Sandbox && Denied.Contains(local))
+        if (o.Sandbox && Denied.Contains(local) && !restricted!.Allowed.Contains(n))
         {
             string? dk = KeyOf(n, scope);
             if (dk != null) res.RemovedKeys.Add(dk);
-            Warn("<" + n.Name + "> removed: it can run code or access the network and the workspace is not trusted.");
+            Warn("<" + n.Name + "> removed: it can run code or access the network and the preview is restricted (project code was not allowed).");
             Remove(n);
             return;
         }
@@ -261,7 +297,23 @@ internal sealed partial class XamlPreprocessor
             }
         }
 
-        string? userUid = ProcessAttrs(n, scope, type, placeholder, kept, source);
+        if (n.Parent == null)
+        {
+            // The window itself can never be part of the rendered tree; a stand-in control takes its place.
+            standIn = uri == TypeResolver.PresentationNs && local == "Window";
+            if (standIn) Rename(n, WindowRewriter.TypeName);
+            inject.Append(" xmlns:").Append(WindowRewriter.Prefix).Append("=\"clr-namespace:XamlPreviewHost.Rendering;assembly=")
+                .Append(typeof(XamlPreprocessor).Assembly.GetName().Name).Append('"');
+        }
+
+        var design = !o.PromoteDesign ? new DesignPlan() : DesignPlan.For(n,
+            a =>
+            {
+                SplitName(a.Name, out var p, out var l);
+                return p.Length > 0 && scope.Lookup(p) == TypeResolver.BlendNs && restricted?.Attrs.Contains(a) != true && !paths.IsBlocked(XmlText.Decode(a.Value)) ? l : null;
+            },
+            p => placeholder ? PlaceholderKeep.Contains(p) : Promotable.Contains(p) || (type != null && HasPublicSetter(type, p)));
+        string? userUid = ProcessAttrs(n, scope, type, placeholder, kept, source, design);
 
         if (placeholder) inject.Append(PlaceholderStyle(phName!, kept));
         bool uiElement = placeholder || (type != null && typeof(UIElement).IsAssignableFrom(type));
@@ -278,11 +330,45 @@ internal sealed partial class XamlPreprocessor
                 Warn("Duplicate Uid '" + userUid + "' is not mapped to a source range.");
             }
         }
+        // Inline XML loads on another thread by default: the picture would be captured without the data.
+        if (local == "XmlDataProvider" && n.Attr("IsAsynchronous") == null && n.Children.Any(c => c.Local == "XData"))
+            inject.Append(" IsAsynchronous=\"False\"");
         if (inject.Length > 0) edits.Add(new Edit(n.NameEnd, 0, inject.ToString()));
 
-        if (!skipChildren)
-            foreach (var child in n.Children) Walk(child, scope, placeholder ? phName : null);
+        if (skipChildren) return;
+        if (design.ReplacesContent && !placeholder && n.EndTagStart >= 0) RemoveContent(n);
+        foreach (var child in n.Children)
+        {
+            if (design.ReplacesContent && !placeholder && !child.Local.Contains('.')) continue;
+            if (design.ReplacedElements.Contains(child))
+            {
+                Remove(child);
+                continue;
+            }
+            Walk(child, scope, placeholder ? phName : null);
+        }
     }
+
+    private void Rename(XNode n, string name)
+    {
+        edits.Add(new Edit(n.NameStart, n.NameEnd - n.NameStart, name));
+        if (n.EndTagStart >= 0) edits.Add(new Edit(n.EndTagStart + 2, n.Name.Length, name));
+    }
+
+    /// <summary>Removes text and child elements (property elements stay): <c>d:Text</c> / <c>d:Content</c> replace them.</summary>
+    private void RemoveContent(XNode n)
+    {
+        int pos = n.TagEnd;
+        foreach (var c in n.Children.Where(c => c.Local.Contains('.')))
+        {
+            if (c.TagStart > pos) edits.Add(new Edit(pos, c.TagStart - pos, ""));
+            pos = c.ElementEnd;
+        }
+        if (n.EndTagStart > pos) edits.Add(new Edit(pos, n.EndTagStart - pos, ""));
+    }
+
+    private static bool HasPublicSetter(Type type, string name) =>
+        type.GetProperties().Any(p => p.Name == name && p.SetMethod?.IsPublic == true);
 
     private static bool HasSettableProperty(Type type, string name) =>
         type.GetProperties().Any(p => p.Name == name && (p.SetMethod?.IsPublic == true || p.PropertyType != typeof(string)));
@@ -369,6 +455,7 @@ internal sealed partial class XamlPreprocessor
                 Remove(n);
                 break;
             default:
+                res.Unresolved = true;
                 Warn("Merged dictionary '" + v + "' was not found.");
                 Remove(n);
                 break;

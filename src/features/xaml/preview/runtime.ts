@@ -11,8 +11,9 @@ import { usePreviewBridge } from './bridge';
 import { sharedPrefs } from './prefsShared';
 import { previewHost } from './hostClient';
 import { patchHost } from './hostStore';
+import { workspaceWatcher } from '@/features/project/workspaceWatcher';
 import { OWNER, SessionManager, type DocSource, type ManagerEnv, type MarkerSpec } from './manager';
-import { buildRequest } from './requestBuilder';
+import { buildRequest, clearOutputCache } from './requestBuilder';
 import { pvDebounce, pvDefaultBackground, pvDefaultDpi, pvDefaultOverlays, pvDefaultSize, pvEnabled, pvImageCapMb, pvRefresh } from './settings';
 
 /** The editor-backed document source of the real IDE (Monaco models, EditorService events, marker pipeline). */
@@ -50,6 +51,23 @@ export function createEditorDocSource(): DocSource {
         off?.();
       };
     },
+    track: (path, ranges) => {
+      const model = EditorService.getDocument(path)?.model;
+      const m = getMonaco();
+      if (!model || !m) return null;
+      const stickiness = m.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges;
+      let ids = model.deltaDecorations([], ranges.map((r) => ({ range: new m.Range(r.startLine, r.startCol, r.endLine, r.endCol), options: { stickiness } })));
+      return {
+        current: () => ids.map((id) => {
+          const r = model.isDisposed() ? null : model.getDecorationRange(id);
+          return r && { startLine: r.startLineNumber, startCol: r.startColumn, endLine: r.endLineNumber, endCol: r.endColumn };
+        }),
+        dispose: () => {
+          if (!model.isDisposed()) model.deltaDecorations(ids, []);
+          ids = [];
+        },
+      };
+    },
     reveal: async (path, r) => {
       if (!EditorService.activeEditor || docKey(EditorService.activePath ?? '') !== docKey(path)) await EditorService.openFile(path);
       const ed = EditorService.activeEditor;
@@ -73,6 +91,14 @@ export function createEditorDocSource(): DocSource {
   };
 }
 
+/** Permanent (not tied to an open view): a build while the preview is closed must be noticed too. */
+let watchingBuilds = false;
+function forgetOutputsAfterBuilds(): void {
+  if (watchingBuilds) return;
+  watchingBuilds = true;
+  void import('@/features/build/buildService').then(({ BuildService }) => BuildService.onDidFinish(() => clearOutputCache()));
+}
+
 export function createDefaultEnv(): ManagerEnv {
   return {
     docs: createEditorDocSource(),
@@ -83,7 +109,9 @@ export function createDefaultEnv(): ManagerEnv {
       return built;
     },
     depKey: fkey,
+    onFsChange: (cb) => workspaceWatcher.subscribe((batch) => cb(batch.map((c) => c.path))),
     onBuilt: (cb) => {
+      forgetOutputsAfterBuilds();
       let off: (() => void) | null = null;
       let disposed = false;
       void import('@/features/build/buildService').then(({ BuildService }) => {
@@ -98,12 +126,14 @@ export function createDefaultEnv(): ManagerEnv {
       const [w, h] = pvDefaultSize();
       return { enabled: pvEnabled(), refresh: pvRefresh(), debounceMs: pvDebounce(), powerSave: isPowerSave(), defaults: { presetW: w, presetH: h, dpi: pvDefaultDpi(), background: pvDefaultBackground(), showHover: pvDefaultOverlays() }, liveCapMb: pvImageCapMb() };
     },
+    density: () => window.devicePixelRatio || 1,
     prefs: sharedPrefs,
     store: { get: async <T,>(k: string) => (await platform().store.get<T>(k)), set: async (k, v) => void (await platform().store.set(k, v)) },
     workspaceRoot: () => useWorkspace.getState().root,
     readBytes: (p) => platform().fs.readBytes(p),
     urlApi: { create: (b) => URL.createObjectURL(b), revoke: (u) => URL.revokeObjectURL(u) },
     now: () => Date.now(),
+    mtime: async (path) => (await platform().fs.stat(path))?.mtimeMs ?? null,
     buildProject: async (csproj) => {
       const { BuildService } = await import('@/features/build/buildService');
       await BuildService.buildProject('build', csproj);

@@ -27,7 +27,7 @@ internal static class AssemblyHints
     public static string Reason(AssemblyStatus status, string? error = null) => status switch
     {
         AssemblyStatus.Off => "\"Load project assemblies\" is turned off",
-        AssemblyStatus.Untrusted => "project assemblies are not loaded because the workspace is not trusted",
+        AssemblyStatus.Untrusted => "project assemblies are not loaded because running project code was not confirmed",
         AssemblyStatus.NotBuilt => "the project is not built yet; build it",
         AssemblyStatus.Failed => "the project assembly failed to load: " + (error ?? "unknown error"),
         AssemblyStatus.Loaded => "it was not found in the loaded assemblies; rebuild the project",

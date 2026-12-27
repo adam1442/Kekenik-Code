@@ -29,3 +29,9 @@ export function placeholderAction(placeholders: readonly PlaceholderInfo[] | und
     default: return { kind: 'build', text: `${who}: not found in the built assemblies. Rebuild the project.` };
   }
 }
+
+/** A declined confirmation can only be asked again from this button, so it is offered even without placeholders. */
+export function confirmAction(unconfirmed: readonly string[] | undefined): PlaceholderAction | null {
+  if (!unconfirmed?.length) return null;
+  return { kind: 'trust', text: `Assemblies of ${unconfirmed.join(', ')} are not loaded: not confirmed.` };
+}
