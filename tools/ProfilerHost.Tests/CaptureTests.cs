@@ -44,6 +44,27 @@ public class CaptureTests(ITestOutputHelper output)
     }
 
     [SkippableFact]
+    public async Task A_recording_that_makes_room_says_what_it_deleted_and_spares_the_pinned_one()
+    {
+        await using var bench = new Bench(); // the engine of the IDE and of `collect` on the command line
+        foreach (var id in new[] { "old", "baseline" })
+        {
+            var dir = SessionStore.SessionDir(bench.Dir, "ws", id);
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, SessionStore.TraceFile), new byte[3 * 1024 * 1024]);
+            SessionStore.Write(dir, new SessionInfo { SessionId = id, CreatedUtc = "2026-01-01T00:00:00Z", State = "saved" });
+        }
+        File.Create(Path.Combine(SessionStore.SessionDir(bench.Dir, "ws", "baseline"), ".pinned")).Dispose();
+
+        var s = await bench.RunAsync(bench.Launch(Fixtures.Dll("Startup", "net10.0"), Bench.Settings("startup") with { QuotaMB = 2 }));
+
+        var report = bench.Events.Where(e => e.Name == "sessions.evicted").Select(e => (SessionsEvictedData)e.Data).SelectMany(d => d.Sessions);
+        Assert.Equal("old", Assert.Single(report).Id);
+        Assert.True(Directory.Exists(SessionStore.SessionDir(bench.Dir, "ws", "baseline")));
+        Assert.True(Directory.Exists(SessionStore.SessionDir(bench.Dir, "ws", s.SessionId)));
+    }
+
+    [SkippableFact]
     public async Task Launch_captures_from_the_first_method()
     {
         foreach (var tfm in new[] { "net10.0", "net8.0" })
