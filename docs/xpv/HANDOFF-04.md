@@ -1,7 +1,7 @@
 # XAML preview fixes — handoff 04 (rendering fidelity)
 
 Branch `agent/xpv-04-fidelity` (from `agent/xpv-03-freshness`). Last code commit `9519c06`.
-CI run [52122656550](https://github.com/adam1442/Kekenik-Code/actions/runs/52122656550): see "CI" below.
+CI run [52122656550](https://github.com/adam1442/Kekenik-Code/actions/runs/52122656550): **success** (see "CI" below).
 
 ## Done
 | Task | Confirmed | What changed | Test (`tests/e2e/previewHost.e2e.ts`) |
@@ -22,8 +22,8 @@ Nothing.
 - With a Fluent theme the window now gets the theme's foreground and window brush (before: white, even in Dark).
 
 ## CI
-Windows (real host, `--selftest`, all e2e cases), Linux, desktop-preview and .NET 11 fixtures passed. The `.NET 10` fixture job failed only in
-`ProfilerHost.Tests.CpuAccuracyTests.CpuRatio_splits_75_25_and_points_at_the_source(net8.0)`, the flaky CPU timing test already noted in handoff 03 (this branch changes no profiler file).
+Run 52122656550: **success**, all jobs, including Windows with the real host, `--selftest` and all e2e cases. In its first attempt the `.NET 10` fixture job failed in
+`ProfilerHost.Tests.CpuAccuracyTests.CpuRatio_splits_75_25_and_points_at_the_source(net8.0)`, the flaky CPU timing test already noted in handoff 03 (this branch changes no profiler file); it passed on re-run.
 
 ## Known limits
 - Controls compiled into project or library DLLs that bind `AncestorType=Window` in their own BAML still find nothing.
