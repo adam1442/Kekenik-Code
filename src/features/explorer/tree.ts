@@ -91,6 +91,41 @@ class ExplorerTree {
   private readonly filters = new Map<string, string>();
   private readonly loading = new Map<string, Promise<void>>();
   private gen = 0;
+  private refreshQueue: Promise<void> = Promise.resolve();
+
+  /** Refreshes run one at a time: a parent reload replaces child nodes, so overlapping reloads would update stale ones. */
+  private enqueue(job: () => Promise<void>): Promise<void> {
+    const run = this.refreshQueue.then(job);
+    this.refreshQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async reload(node: ExpNode): Promise<void> {
+    await this.loading.get(node.id);
+    if (this.byId.get(node.id) !== node) return;
+    node.loaded = false;
+    await this.load(node);
+  }
+
+  /**
+   * A reload creates new, unloaded nodes while the view keeps them expanded (by id). Load the expanded ones before the
+   * new list is shown, otherwise an open folder appears empty.
+   */
+  private async restoreOpen(nodes: ExpNode[]): Promise<void> {
+    const open = new Set(useExplorer.getState().expanded);
+    for (const n of nodes) {
+      if (!open.has(n.id) || n.loaded || n.children === undefined) continue;
+      try {
+        if (n.kind === 'dir') await this.loadDir(n);
+        else if (n.kind === 'file' && n.data?.members) await this.loadMembers(n);
+        else if (n.kind === 'generated' && n.data?.root) await this.loadGenerated(n);
+        else continue;
+        n.loaded = true;
+      } catch {
+        // stays unloaded: expanding it again retries
+      }
+    }
+  }
 
   bump(): void { useTreeVersion.setState((s) => ({ version: s.version + 1 })); }
   get(id: string): ExpNode | undefined { return this.byId.get(id); }
@@ -235,6 +270,7 @@ class ExplorerTree {
       if (getSetting<boolean>('generated.showNode')) kids.push(this.reg({ id: `gen:${path}`, kind: 'generated', name: 'Generated', projectPath: path, children: [], loaded: false, secondary: 'read-only', data: { root: true } }, node));
     }
     kids.push(...(await this.dirChildren(dirname(path), node, path, [basename(path)])));
+    await this.restoreOpen(kids);
     node.children = kids;
   }
 
@@ -264,7 +300,9 @@ class ExplorerTree {
 
   private async loadDir(node: ExpNode): Promise<void> {
     this.unregDeep(node);
-    node.children = await this.dirChildren(node.path as string, node, node.projectPath, []);
+    const kids = await this.dirChildren(node.path as string, node, node.projectPath, []);
+    await this.restoreOpen(kids);
+    node.children = kids;
   }
 
   async dirChildren(dir: string, parent: ExpNode, projectPath: string | undefined, hideFiles: string[]): Promise<ExpNode[]> {
@@ -278,7 +316,9 @@ class ExplorerTree {
       if (hidden.has(e.name) && !(e.kind === 'dir' && (l === 'bin' || l === 'obj'))) return opts.showHidden;
       return !hideSet.has(l);
     };
+    const g = this.gen;
     let entries = (await fs.readDir(dir)).filter(visible);
+    if (g !== this.gen) return []; // the tree was rebuilt meanwhile: do not register stale nodes
     const filter = this.filters.get(dir)?.toLowerCase();
     if (filter) entries = entries.filter((e) => e.name.toLowerCase().includes(filter));
     const mk = (e: DirEntry): ExpNode => ({ id: e.kind === 'dir' ? idOfDir(e.path) : idOfFile(e.path), kind: e.kind === 'dir' ? 'dir' : 'file', name: e.name, path: e.path, projectPath, children: e.kind === 'dir' ? [] : undefined, loaded: e.kind === 'dir' ? false : undefined });
@@ -325,27 +365,26 @@ class ExplorerTree {
   }
 
   /** Reloads every already-loaded node showing `dir` (watcher / after file operations). */
-  async refreshDir(dir: string): Promise<void> {
-    const key = normalizeKey(dir);
-    const targets: ExpNode[] = [];
-    for (const n of this.byId.values()) {
-      if (!n.loaded || !n.path || (n.kind !== 'dir' && n.kind !== 'root' && n.kind !== 'project')) continue;
-      const nodeDir = n.kind === 'project' ? dirname(n.path) : n.path;
-      if (normalizeKey(nodeDir) === key) targets.push(n);
-    }
-    for (const n of targets) {
-      n.loaded = false;
-      await this.load(n);
-    }
+  refreshDir(dir: string): Promise<void> {
+    return this.enqueue(async () => {
+      const key = normalizeKey(dir);
+      const targets: ExpNode[] = [];
+      for (const n of this.byId.values()) {
+        if (!n.loaded || !n.path || (n.kind !== 'dir' && n.kind !== 'root' && n.kind !== 'project')) continue;
+        const nodeDir = n.kind === 'project' ? dirname(n.path) : n.path;
+        if (normalizeKey(nodeDir) === key) targets.push(n);
+      }
+      for (const n of targets) await this.reload(n);
+    });
   }
 
   /** Reloads project nodes (dependencies) after the models changed. */
-  async refreshProjects(): Promise<void> {
-    for (const n of Array.from(this.byId.values())) {
-      if (n.kind !== 'project' || !n.loaded) continue;
-      n.loaded = false;
-      await this.load(n);
-    }
+  refreshProjects(): Promise<void> {
+    return this.enqueue(async () => {
+      for (const n of Array.from(this.byId.values())) {
+        if (n.kind === 'project' && n.loaded) await this.reload(n);
+      }
+    });
   }
 
   /** Walks from the owning project down to `path`, loading every directory on the way; returns ids to expand. */

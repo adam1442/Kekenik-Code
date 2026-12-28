@@ -197,7 +197,10 @@ class Manager {
       const sync = new DocumentSync(monaco, client, new Set(profile.languages));
       this.sync = sync;
       this.adapters = registerAdapters(monaco, client, sync, profile.languages, getLspSettings);
-      const offWatch = await startFileWatcher(client, workspace.root);
+      const offWatch = await startFileWatcher(client, workspace.root, {
+        reloadProjects: profile.id === 'roslyn',
+        announce: (paths, send) => sync.reopen(paths, send),
+      });
       if (stale()) return offWatch();
       this.offWatch = offWatch;
       this.offSettings ??= onLspSettingsChanged((n, o) => this.settingsChanged(n, o));
