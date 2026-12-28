@@ -3,6 +3,7 @@ import type * as M from 'monaco-editor';
 import { Emitter } from '@/core/events';
 import { createLogger } from '@/core/log';
 import { docEvents } from '@/features/editor/service/documents';
+import { normalizeKey } from '@/platform/path';
 import { modelPath, toLspRange, wireUri } from './adapters/convert';
 import type { LspClient } from './LspClient';
 
@@ -63,6 +64,18 @@ export class DocumentSync {
   }
   openModels(): M.editor.ITextModel[] {
     return Array.from(this.open.values(), (o) => o.model);
+  }
+
+  /**
+   * Closes the open documents among `paths`, runs `between`, then opens them again. Servers ignore a “file created”
+   * event for an open document (and may have loaded it as a loose file), so it has to be re-announced.
+   */
+  reopen(paths: readonly string[], between: () => void): void {
+    const keys = new Set(paths.map(normalizeKey));
+    const models = this.openModels().filter((m) => keys.has(normalizeKey(modelPath(m))));
+    models.forEach((m) => this.close(m));
+    between();
+    models.forEach((m) => this.maybeOpen(m));
   }
 
   dispose(): void {
