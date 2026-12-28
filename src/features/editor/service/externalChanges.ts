@@ -5,7 +5,7 @@ import { Emitter } from '@/core/events';
 import { basename, dirname, isUnder, normalizeKey } from '@/platform/path';
 import type { FsChange, Unsubscribe } from '@/platform/types';
 import { useWorkspace } from '@/state/workspace.store';
-import { docEvents, getDoc, getDocState, invalidateEditorConfig, patchDoc, refreshEditorConfig, reloadDoc } from './documents';
+import { docEvents, getDoc, getDocState, invalidateEditorConfig, listDocs, patchDoc, refreshEditorConfig, reloadDoc } from './documents';
 
 const log = createLogger('editor.external');
 
@@ -56,10 +56,24 @@ export async function ensureWatching(path: string): Promise<void> {
   watched.set(key, { root, off });
 }
 
+/** Drops file watchers that no longer serve anything (the closed workspace's folder, files that were closed): they cost memory and CPU. */
+function pruneWatchers(): void {
+  const root = useWorkspace.getState().root;
+  const docs = listDocs();
+  for (const [key, w] of watched) {
+    if (root && (isUnder(w.root, root, true) || isUnder(root, w.root, true))) continue;
+    if (docs.some((d) => isUnder(w.root, d.path, true))) continue;
+    w.off();
+    watched.delete(key);
+  }
+}
+
 export function startExternalWatch(): () => void {
   const sub = docEvents.opened.event((doc) => void ensureWatching(doc.path));
   const unsubWs = useWorkspace.subscribe((s, prev) => {
-    if (s.root && s.root !== prev.root) void ensureWatching(`${s.root}/.`);
+    if (s.root === prev.root) return;
+    pruneWatchers();
+    if (s.root) void ensureWatching(`${s.root}/.`);
   });
   return () => {
     sub();

@@ -10,10 +10,11 @@ export interface WorkspaceState {
   name: string;
   /** Delegates to features/project/workspaceOpen (discovery rules, chooser dialog, session restore). */
   openWorkspace(path: string): Promise<void>;
-  closeWorkspace(): void;
+  /** Closes the project completely (tabs, sessions, caches). Resolves `false` when cancelled because of unsaved changes. */
+  closeWorkspace(): Promise<boolean>;
 }
 
-export const useWorkspace = create<WorkspaceState>((set) => ({
+export const useWorkspace = create<WorkspaceState>(() => ({
   kind: 'none',
   name: '',
   openWorkspace: async (path) => {
@@ -21,8 +22,8 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     const m = await import('@/features/project/workspaceOpen');
     await m.openWorkspace(path);
   },
-  closeWorkspace: () => {
-    set({ root: undefined, entryFile: undefined, kind: 'none', name: '' });
-    void import('@/features/project/workspaceOpen').then((m) => m.onWorkspaceClosed());
+  closeWorkspace: async () => {
+    const m = await import('@/features/project/workspaceClose');
+    return m.closeWorkspaceCompletely();
   },
 }));

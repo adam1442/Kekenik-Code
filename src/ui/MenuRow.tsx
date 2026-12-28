@@ -1,6 +1,7 @@
 import { Fragment, memo, type ReactNode } from 'react';
 import { UiIcon } from './icons/UiIcon';
 import { FileIcon } from './icons/FileIcon';
+import { ProjectBadge } from './ProjectBadge';
 import type { SymbolId } from './icons/sprite';
 import type { LabelParts } from './menuLabels';
 import type { MenuItem } from './menuStore';
@@ -27,9 +28,10 @@ export const MenuRow = memo(function MenuRow(p: MenuRowProps) {
   if (it.separator) return <div className="menu-sep" role="separator" />;
   if (it.header) return <div className="menu-header" role="presentation">{it.label}</div>;
 
-  const glyph = p.showIcons && (it.symbol || it.icon);
+  const glyph = it.badge ? true : p.showIcons && (it.symbol || it.icon);
   let lead: ReactNode = null;
-  if (glyph) lead = it.symbol ? <FileIcon symbol={it.symbol as SymbolId} size={16} /> : it.icon ? <UiIcon name={it.icon} size={16} /> : null;
+  if (it.badge) lead = <ProjectBadge name={it.label} badge={it.badge} size={16} />;
+  else if (glyph) lead = it.symbol ? <FileIcon symbol={it.symbol as SymbolId} size={16} /> : it.icon ? <UiIcon name={it.icon} size={16} /> : null;
   else if (it.radio) lead = it.checked ? <span className="mi-dot" /> : null;
   else if (it.checked) lead = <UiIcon name="check" size={16} strokeWidth={2} />;
 

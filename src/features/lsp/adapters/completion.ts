@@ -8,6 +8,7 @@ import { anchorProvisional, applyProvisional, applyResolved, buildCtx, finishAft
 import { bareName, classifyKind, labelIsGeneric, commitCharsFor } from '@/features/editor/intelligence/completionPlan';
 import { COMPLEX_EDIT_COMMAND, parseComplexEdit } from '@/features/editor/intelligence/complexEdit';
 import { intel } from '@/features/editor/intelligence/settings';
+import { isMemberAccessPrefix } from '@/features/editor/intelligence/memberAccess';
 import { trackCompletionClosers } from '@/features/editor/intelligence/attach';
 
 interface ItemDefaults {
@@ -130,6 +131,8 @@ export const completionAdapter: Adapter = ({ monaco, client, languages, settings
       const cfg = intel();
       const finishing = cfg.autoParens || cfg.autoGenerics || cfg.autoSemicolon;
       const wordStart = { lineNumber: position.lineNumber, column: word.startColumn };
+      // After `.` only members of the receiver are meaningful - server snippets (kind Snippet) would just bury them.
+      const memberAccess = isMemberAccessPrefix(model.getLineContent(position.lineNumber).slice(0, word.startColumn - 1));
       const afterNew = /\bnew\s+(?:[\p{L}\p{N}_]+\.)*$/u.test(model.getLineContent(position.lineNumber).slice(0, word.startColumn - 1));
       let ctxMemo: ReturnType<typeof buildCtx> | undefined;
       const getCtx = (): ReturnType<typeof buildCtx> => (ctxMemo === undefined ? (ctxMemo = buildCtx(model, wordStart, position)) : ctxMemo);
@@ -138,6 +141,7 @@ export const completionAdapter: Adapter = ({ monaco, client, languages, settings
         const format: number | undefined = it.insertTextFormat ?? d?.insertTextFormat;
         const isSnippet = format === 2;
         if (isSnippet && !allowSnippets) continue;
+        if (memberAccess && it.kind === 15) continue;
         let range: RangeLike = fallback;
         const cls = classifyKind(it.kind);
         let text = it.insertText ?? '';

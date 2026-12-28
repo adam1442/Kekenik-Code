@@ -87,8 +87,8 @@ function MenuPanel({ items: rawItems, options, x, y, anchor, depth, autoFocus, b
   const showFilter = depth === 0 && filterOpt !== false && countSelectable(rawItems) > (filterOpt?.minItems ?? AUTO_FILTER_MIN);
   const items = useMemo(() => (showFilter ? filterMenuItems(rawItems, query) : rawItems), [rawItems, query, showFilter]);
   const labels = useMemo(() => labelParts(items), [items]);
-  const hasIcons = prefs.icons && items.some((i) => i.icon || i.symbol);
-  const slot = hasIcons || items.some((i) => i.checked !== undefined);
+  const hasIcons = prefs.icons && items.some((i) => i.icon || i.symbol || i.badge);
+  const slot = hasIcons || items.some((i) => i.badge || i.checked !== undefined);
   const hasSticky = items.some((i) => i.sticky);
 
   const setActive = useCallback((i: number) => {

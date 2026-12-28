@@ -36,7 +36,7 @@ export function registerCoreActions(): void {
     id: 'workspace.close',
     title: 'Close Project',
     category: 'File',
-    run: () => useWorkspace.getState().closeWorkspace(),
+    run: async () => { await useWorkspace.getState().closeWorkspace(); },
   });
 
   for (const d of toolWindows.list()) {

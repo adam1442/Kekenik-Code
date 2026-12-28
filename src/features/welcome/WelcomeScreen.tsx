@@ -9,7 +9,8 @@ import { useWorkspace } from '@/state/workspace.store';
 import { Button } from '@/ui/Button';
 import { Select } from '@/ui/Select';
 import { showContextMenu } from '@/ui/menuStore';
-import { UiIcon, type UiIconName } from '@/ui/icons/UiIcon';
+import { UiIcon } from '@/ui/icons/UiIcon';
+import { ProjectBadge } from '@/ui/ProjectBadge';
 import { VirtualList } from '@/ui/VirtualList';
 import { setSetting, useSetting } from '@/features/settings/api';
 import { openSettings } from '@/features/settings/dialogStore';
@@ -20,7 +21,6 @@ import './welcome.css';
 import { writeClipboard } from '@/ui/clipboard';
 
 type Page = 'projects' | 'customize' | 'learn';
-const KIND_ICON: Record<string, UiIconName> = { solution: 'structure', project: 'package', folder: 'folder' };
 
 export function relTime(t: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - t) / 1000));
@@ -93,7 +93,7 @@ function Projects() {
             const it = r.item;
             return (
               <div className="wl-item" onDoubleClick={() => void openWorkspace(it.path)} onClick={() => void openWorkspace(it.path)} onContextMenu={(e) => menu(e, it)} title={it.path}>
-                <UiIcon name={KIND_ICON[it.kind] ?? 'folder'} size={20} />
+                <ProjectBadge name={it.name} size={28} />
                 <div className="wl-item-text"><div className="wl-name">{it.name}{it.pinned && <span className="st-badge" style={{ marginLeft: 6 }}>pinned</span>}</div><div className="wl-path">{it.path}</div></div>
                 <div className="wl-time">{relTime(it.lastOpened)}</div>
               </div>
