@@ -1,5 +1,5 @@
 // GENERATED from monaco-editor@0.58 esm/vs/editor/editor.main.js — core + the contributions we use.
-// Excluded on purpose: css/html/json/ts language features (workers), LSP client, command palette, color picker,
+// Excluded on purpose: css/html/json/ts language features (workers), LSP client, command palette,
 // GPU actions, inline completions, sticky 'section headers', drop-into-editor. See docs/DECISIONS.md D14.
 // Relative node_modules paths are used because package 'exports' of monaco-editor only expose .js files.
 import '../../../../node_modules/monaco-editor/esm/vs/editor/contrib/anchorSelect/browser/anchorSelect.js';
@@ -10,6 +10,7 @@ import '../../../../node_modules/monaco-editor/esm/vs/editor/contrib/codeAction/
 import '../../../../node_modules/monaco-editor/esm/vs/editor/contrib/codelens/browser/codelensController.js';
 import '../../../../node_modules/monaco-editor/esm/vs/editor/browser/widget/codeEditor/codeEditorWidget.js';
 import '../../../../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
+import '../../../../node_modules/monaco-editor/esm/vs/editor/contrib/colorPicker/browser/colorPickerContribution.js';
 import '../../../../node_modules/monaco-editor/esm/vs/editor/contrib/comment/browser/comment.js';
 import '../../../../node_modules/monaco-editor/esm/vs/editor/contrib/contextmenu/browser/contextmenu.js';
 import '../../../../node_modules/monaco-editor/esm/vs/editor/contrib/cursorUndo/browser/cursorUndo.js';

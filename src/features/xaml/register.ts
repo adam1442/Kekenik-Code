@@ -21,6 +21,9 @@ let hostPromise: Promise<XamlHost> | null = null;
 const ensure = (): Promise<XamlHost> => (hostPromise ??= import('./host').then((m) => m.startXaml()));
 
 registerProjectFeatures(ensure);
+
+/** For features that need the project index before any XAML file is open. */
+export const ensureXamlHost = (): Promise<unknown> => ensure();
 registerX3(ensure);
 registerCodeBehind(ensure, () => hostPromise !== null);
 

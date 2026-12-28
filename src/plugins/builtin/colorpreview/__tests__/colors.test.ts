@@ -51,3 +51,14 @@ describe('XAML colors', () => {
     expect(hits.every((h) => h.rgba.r === 255 && h.rgba.a === 128)).toBe(true);
   });
 });
+
+describe('editor wiring', () => {
+  it('bundles Monaco’s color picker (without it no swatch is ever drawn)', () => {
+    const core = Object.values(import.meta.glob('/src/features/editor/monaco/core.ts', { eager: true, query: '?raw', import: 'default' }))[0];
+    expect(core).toContain('colorPickerContribution.js');
+  });
+  it('boxes a bare #AARRGGBB string, but not a short issue number', () => {
+    expect(findCsColors('var x = "#FF00AA00";')).toHaveLength(1);
+    expect(findCsColors('var issue = "#123";')).toHaveLength(0);
+  });
+});

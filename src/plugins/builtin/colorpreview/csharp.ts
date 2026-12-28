@@ -203,7 +203,9 @@ export function findCsColors(text: string, lookup: Lookup = () => null): Hit[] {
       if (rgba) add({ start: s.start, end: s.end, rgba, note: `resource "${s.value}" (edit it in XAML)` });
       continue;
     }
-    if (taken.has(s.start) || !s.value.startsWith('#') || !/colou?r|brush|fill|stroke|background|foreground/i.test(before)) continue;
+    if (taken.has(s.start) || !s.value.startsWith('#')) continue;
+    // #RRGGBB / #AARRGGBB is a color wherever it stands; the short forms need a hint on the line (`"#123"` may be an issue number)
+    if (s.value.length < 7 && !/colou?r|brush|fill|stroke|background|foreground/i.test(before)) continue;
     const p = unity ? null : parseWpfColor(s.value);
     const rgba = unity ? parseRgbaHex(s.value) : p?.rgba;
     if (rgba) add({ start: s.start, end: s.end, rgba, write: (c) => (unity ? formatRgbaHex(c) : formatWpfColor(c, p)) });

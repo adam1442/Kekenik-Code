@@ -2,6 +2,7 @@ import type * as Monaco from 'monaco-editor';
 import { runInScope } from '@/core/registrationScope';
 import { enableColorDecorators } from '@/features/editor/colorDecorators';
 import { registerSettings } from '@/features/settings/registry';
+import { ensureXamlHost } from '@/features/xaml/register';
 import { parseXaml } from '@/features/xaml/parser/parse';
 import { getRuntime } from '@/features/xaml/project/runtime/service';
 import { fromMonacoColor, toMonacoColor } from '@/features/xaml/x3/colors/model';
@@ -15,6 +16,8 @@ import { findXamlColorHits, resourceLookup } from './xaml';
 
 const MAX_CHARS = 400_000;
 
+const NEEDS_INDEX = /(?:Static|Dynamic)Resource|FindResource|Resources\s*\[|SetResourceReference/;
+
 function scan(model: Monaco.editor.ITextModel): Hit[] {
   const text = model.getValue();
   if (text.length > MAX_CHARS) return [];
@@ -26,6 +29,8 @@ function scan(model: Monaco.editor.ITextModel): Hit[] {
   return colorsEnabled() ? findXamlColorHits(parseXaml(text, model.getVersionId()), path, project) : [];
 }
 
+const signature = (hits: Hit[]): string => hits.map((h) => `${h.start}:${h.rgba.r},${h.rgba.g},${h.rgba.b},${h.rgba.a}`).join(';');
+
 export function activateInApp(ctx: PluginContext): void {
   runInScope(ctx.subscriptions, () => registerSettings(COLOR_SETTINGS));
   ctx.subscriptions.add(enableColorDecorators());
@@ -36,8 +41,37 @@ export function activateInApp(ctx: PluginContext): void {
         const b = model.getPositionAt(h.end);
         return new m.Range(a.lineNumber, a.column, b.lineNumber, b.column);
       };
+      const shown = new Map<Monaco.editor.ITextModel, string>();
+      let regs: Monaco.IDisposable[] = [];
+      let unsubscribe: (() => void) | null = null;
+      let disposed = false;
+      const register = (): void => {
+        regs.forEach((r) => r.dispose());
+        regs = ['xaml', 'csharp'].map((lang) => m.languages.registerColorProvider(lang, provider));
+      };
+      // Monaco only asks again when the text or the providers change: registering again repaints the boxes.
+      const onIndexChanged = (): void => {
+        for (const [model, before] of shown) {
+          if (model.isDisposed()) shown.delete(model);
+          else if (signature(scan(model)) !== before) return register();
+        }
+      };
+      const prepare = async (model: Monaco.editor.ITextModel): Promise<void> => {
+        if (!NEEDS_INDEX.test(model.getValue())) return;
+        await ensureXamlHost();
+        const runtime = getRuntime();
+        if (!runtime || disposed) return;
+        unsubscribe ??= runtime.onDidChange(onIndexChanged);
+        // not awaited: literals must not wait for the project to load
+        void runtime.ensureProject(fromFileUri(model.uri.toString())).then(() => !disposed && onIndexChanged());
+      };
       const provider: Monaco.languages.DocumentColorProvider = {
-        provideDocumentColors: (model) => scan(model).map((h) => ({ range: rangeOf(model, h), color: toMonacoColor(h.rgba) })),
+        provideDocumentColors(model) {
+          const hits = scan(model);
+          shown.set(model, signature(hits));
+          void prepare(model).catch((e: unknown) => console.error('[color-preview]', e));
+          return hits.map((h) => ({ range: rangeOf(model, h), color: toMonacoColor(h.rgba) }));
+        },
         provideColorPresentations(model, info) {
           const start = model.getOffsetAt({ lineNumber: info.range.startLineNumber, column: info.range.startColumn });
           const end = model.getOffsetAt({ lineNumber: info.range.endLineNumber, column: info.range.endColumn });
@@ -51,8 +85,15 @@ export function activateInApp(ctx: PluginContext): void {
           return [{ label: text, textEdit: { range, text } }];
         },
       };
-      const regs = ['xaml', 'csharp'].map((lang) => m.languages.registerColorProvider(lang, provider));
-      return { dispose: () => regs.forEach((r) => r.dispose()) };
+      register();
+      return {
+        dispose() {
+          disposed = true;
+          unsubscribe?.();
+          regs.forEach((r) => r.dispose());
+          shown.clear();
+        },
+      };
     }),
   );
 }
