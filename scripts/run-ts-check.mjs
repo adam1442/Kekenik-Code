@@ -16,7 +16,10 @@ await build({
     // W5: only the bare `monaco-editor` import is external; deep `monaco-editor/esm/...` paths are bundled (the Monarch compiler is pure).
     b.onResolve({ filter: /^monaco-editor$/ }, (a) => ({ path: a.path, external: true }));
     b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default class {}', loader: 'js' }));
+    // Stylesheets (Monaco's deep modules import them) are replaced by an empty module: a relative `./x.css` marked external can never be
+    // resolved from the temp output folder, and any lazily bundled `import()` that reaches Monaco would otherwise break the whole check.
+    b.onResolve({ filter: /\.css$/ }, (a) => ({ path: a.path, namespace: 'css-stub' }));
+    b.onLoad({ filter: /.*/, namespace: 'css-stub' }, () => ({ contents: '', loader: 'js' }));
   } }],
-  external: ['*.css'],
 });
 process.exit(spawnSync(process.execPath, [out], { stdio: 'inherit' }).status ?? 1);
