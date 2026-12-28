@@ -5,7 +5,9 @@ import { basename, dirname, extname, join } from '@/platform/path';
 import type { DirEntry } from '@/platform/types';
 import { notify } from '@/state/notifications.store';
 import { useWorkspace } from '@/state/workspace.store';
-import { chooseDialog } from './dialogs';
+import { chooseDialog, confirmDialog } from './dialogs';
+import { closeWorkspaceCompletely } from './workspaceClose';
+import { useRecentWorkspaces } from '@/state/recentWorkspaces.store';
 import { fileIndex } from './fileIndex';
 import { cancelProjectLoading, loadProjectsInBackground, modelFor, reloadProject, useProjects } from './projectStore';
 import { isProjectFile, projectService } from './projectService';
@@ -88,9 +90,12 @@ function pickDefaultStartup(): void {
   s.setStartup(runnable?.path ?? (s.refs.length === 1 ? s.refs[0].path : undefined));
 }
 
-export async function activateWorkspace(d: WorkspaceDescriptor): Promise<void> {
+/** Returns `false` when the previous workspace could not be closed (the user cancelled on unsaved changes). */
+export async function activateWorkspace(d: WorkspaceDescriptor): Promise<boolean> {
   // Workspace Trust: decide before anything is loaded (menu, drag & drop, CLI arguments and session restore all arrive here).
   await (await import('@/features/trust/trustFlow')).resolveTrustForOpen(d.rootDir);
+  // Another project is open: close it completely first (tabs, documents, sessions, caches) so nothing of it leaks into the new one.
+  if (useWorkspace.getState().kind !== 'none' && !(await closeWorkspaceCompletely())) return false;
   teardown();
   useWorkspace.setState({ root: d.rootDir, entryFile: d.entryPath, kind: d.kind, name: d.name });
   const session = await loadSession(d.rootDir);
@@ -128,6 +133,7 @@ export async function activateWorkspace(d: WorkspaceDescriptor): Promise<void> {
   });
   void fileIndex.start(d.rootDir);
   void rememberLastWorkspace(d.entryPath ?? d.rootDir);
+  return true;
 }
 
 /** Re-reads the solution file only (tree state is kept by the explorer). */
@@ -164,12 +170,35 @@ export async function openWorkspace(path: string, opts: OpenOptions = {}): Promi
   try {
     const d = await resolveWorkspace(path, opts);
     if (!d) return false;
-    await activateWorkspace(d);
-    return true;
+    return await activateWorkspace(d);
   } catch (e) {
     notify({ kind: 'error', title: 'Cannot open workspace', message: e instanceof Error ? e.message : String(e) });
     return false;
   }
+}
+
+/**
+ * Opens a project from a list of recent projects while another one is open: asks first, then closes the current project completely
+ * and loads the new one. Without an open project it simply opens it. Resolves `true` when the new project was opened.
+ */
+export async function switchWorkspace(path: string): Promise<boolean> {
+  const st = await (await platformReady).fs.stat(path).catch(() => null);
+  if (!st) {
+    notify({ kind: 'error', title: 'Project not found', message: `${path} no longer exists. It was removed from the recent projects.` });
+    useRecentWorkspaces.getState().remove(path);
+    return false;
+  }
+  const ws = useWorkspace.getState();
+  if (ws.kind !== 'none') {
+    const target = useRecentWorkspaces.getState().items.find((i) => i.path === path)?.name ?? basename(path, extname(path));
+    const ok = await confirmDialog({
+      title: 'Switch Project',
+      message: `Do you want to close the current project “${ws.name}” and open “${target}”? All open files and tool window contents of the current project will be closed.`,
+      confirmLabel: 'Close and Open',
+    });
+    if (!ok) return false;
+  }
+  return openWorkspace(path);
 }
 
 /** Command-line arguments (Tauri passes them through agent 9): first non-flag argument wins. */

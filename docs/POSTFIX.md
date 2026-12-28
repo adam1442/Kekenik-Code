@@ -25,3 +25,8 @@ Tokens: `$EXPR$` expression · `$END$` final caret · `$LEN$` Length/Count · `$
 ## Limits
 Comments inside argument lists are not skipped by the scanner; a string literal nested in an interpolation hole `$"{a["x"]}"` confuses the lexer; types are heuristics (no semantic model); `1.5.` style number dots are treated as member chains.
 Self-tests: 43 checks, run by `npm test` (`tests/selfChecks.test.ts`).
+
+
+## Type names and namespaces
+
+Postfix templates operate on values. They are not offered after a type or namespace expression (`Console.`, `Math.`, `string.`, `System.IO.Path.`, a class declared in the current file); see `src/features/postfix/typeExpr.ts`.

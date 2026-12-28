@@ -4,17 +4,16 @@ import { platform, platformReady } from '@/app/services';
 import { notify } from '@/state/notifications.store';
 import { useWorkspace } from '@/state/workspace.store';
 import { IconButton } from '@/ui/IconButton';
-import { menuSeparator, showMenuBelow } from '@/ui/menuStore';
+import { menuHeader, menuSeparator, showMenuBelow, type MenuItem } from '@/ui/menuStore';
 import { UiIcon } from '@/ui/icons/UiIcon';
+import { badgeFor, ProjectBadge } from '@/ui/ProjectBadge';
+import { useRecentWorkspaces } from '@/state/recentWorkspaces.store';
+import { switchWorkspace } from '@/features/project/workspaceOpen';
 
-const BADGE_COLORS = ['#9B59E8', '#E8743B', '#3C8DEB', '#2FA86B', '#D6477B', '#C79A1F'];
+export { badgeFor };
 
-export function badgeFor(name: string): { letters: string; color: string } {
-  const letters = (name.match(/[\p{L}\p{N}]/gu)?.slice(0, 2).join('') ?? '?').toUpperCase();
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return { letters, color: BADGE_COLORS[h % BADGE_COLORS.length] };
-}
+/** Number of recent projects offered in the project dropdown. */
+export const PROJECT_MENU_RECENTS = 5;
 
 export function ProjectWidget() {
   const name = useWorkspace((s) => s.name);
@@ -24,15 +23,25 @@ export function ProjectWidget() {
     <button
       className="widget"
       aria-haspopup="menu"
-      onClick={(e) =>
-        showMenuBelow(e.currentTarget, [
+      onClick={(e) => {
+        const { root, entryFile } = useWorkspace.getState();
+        const current = entryFile ?? root;
+        const recents = useRecentWorkspaces.getState().items.filter((i) => i.path !== current).slice(0, PROJECT_MENU_RECENTS);
+        const items: MenuItem[] = [];
+        if (recents.length > 0) {
+          items.push(menuHeader('recent-h', 'Recent Projects'));
+          for (const r of recents) items.push({ id: `recent:${r.path}`, label: r.name, badge: badgeFor(r.name), run: () => void switchWorkspace(r.path) });
+          items.push(menuSeparator('recent-s'));
+        }
+        items.push(
           { id: 'folder', label: 'Open Folder…', run: () => void executeAction('workspace.openFolder', undefined, 'toolbar') },
           menuSeparator('s'),
           { id: 'close', label: 'Close Project', disabled: !hasRoot, run: () => void executeAction('workspace.close', undefined, 'toolbar') },
-        ])
-      }
+        );
+        showMenuBelow(e.currentTarget, items, { dynamic: true, filter: false });
+      }}
     >
-      <span className="badge" style={{ background: badge.color }}>{badge.letters}</span>
+      <ProjectBadge name={name || 'KC'} badge={badge} />
       <span className="widget-label">{name || 'No project'}</span>
       <UiIcon name="chevron-down" size={14} />
     </button>

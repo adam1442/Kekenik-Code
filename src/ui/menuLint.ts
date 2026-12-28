@@ -36,7 +36,7 @@ export function lintMenu(items: readonly MenuItem[], path = 'menu', top = true):
     }
   });
   // icon column: either (almost) everything has an icon or nothing does
-  const withIcon = sel.filter((i) => i.icon || i.symbol).length;
+  const withIcon = sel.filter((i) => i.icon || i.symbol || i.badge).length;
   if (sel.length >= 4 && withIcon > 0 && withIcon < sel.length) out.push({ level: 'info', path, message: `${sel.length - withIcon} of ${sel.length} items have no icon` });
   return out;
 }

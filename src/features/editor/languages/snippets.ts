@@ -1,5 +1,7 @@
 import type * as Monaco from 'monaco-editor';
 import defaultSnippets from './snippets.json';
+import { inLineCommentOrString, isMemberAccessPrefix } from '../intelligence/memberAccess';
+import { lex } from '@/features/postfix/csLex';
 
 /**
  * Live templates (Rider terminology). Stored as plain JSON so the Settings dialog (agent 8) can edit them:
@@ -22,14 +24,19 @@ export function getDefaultLiveTemplates(): LiveTemplate[] {
   return defaultSnippets as LiveTemplate[];
 }
 
+/** Merged defaults + user list, rebuilt only when the user list changes (the provider runs on every keystroke). */
+let merged: LiveTemplate[] | null = null;
+
 export function setUserLiveTemplates(list: LiveTemplate[]): void {
   user = list.filter((t) => t && typeof t.prefix === 'string' && Array.isArray(t.body));
+  merged = null;
 }
 
 export function getLiveTemplates(): LiveTemplate[] {
+  if (merged) return merged;
   const map = new Map(getDefaultLiveTemplates().map((t) => [t.prefix, t]));
   for (const t of user) map.set(t.prefix, t);
-  return Array.from(map.values());
+  return (merged = Array.from(map.values()));
 }
 
 /** Registers the snippet completion provider for the given languages. Returns a disposer. */
@@ -38,6 +45,16 @@ export function registerSnippetProvider(monaco: typeof Monaco, languageIds: stri
     monaco.languages.registerCompletionItemProvider(id, {
       provideCompletionItems(model, position) {
         const word = model.getWordUntilPosition(position);
+        // Live templates are statement/member level constructs: never offer them after `.` (`Console.` must list Console's members only),
+        // inside comments or inside string literals.
+        const before = model.getLineContent(position.lineNumber).slice(0, word.startColumn - 1);
+        if (isMemberAccessPrefix(before)) return { suggestions: [] };
+        if (inLineCommentOrString(before)) return { suggestions: [] };
+        if (id === 'csharp' && model.getValueLength() < 300_000) {
+          // Multi-line block comments / verbatim and raw strings.
+          const head = model.getValueInRange({ startLineNumber: 1, startColumn: 1, endLineNumber: position.lineNumber, endColumn: word.startColumn });
+          if (lex(head, head.length, false).state !== 'code') return { suggestions: [] };
+        }
         const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
         return {
           suggestions: getLiveTemplates().map((t) => ({

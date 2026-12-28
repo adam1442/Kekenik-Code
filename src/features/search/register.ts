@@ -115,7 +115,7 @@ const SCHEMES_LABEL = SCHEME_TITLES;
 function openRecent(): MenuItem[] {
   const items = useRecentWorkspaces.getState().items.slice(0, 12);
   if (!items.length) return [{ id: 'recent-none', label: 'No Recent Projects', disabled: true }];
-  return [...items.map((r): MenuItem => ({ id: r.path, label: `${r.pinned ? '📌 ' : ''}${r.name}`, shortcut: undefined, symbol: r.kind === 'folder' ? 'folder' : 'sln', run: () => void useWorkspace.getState().openWorkspace(r.path) })), menuSeparator('recent-sep'), { id: 'recent-clear', label: 'Clear Recent Projects', run: () => useRecentWorkspaces.getState().clear() }];
+  return [...items.map((r): MenuItem => ({ id: r.path, label: `${r.pinned ? '📌 ' : ''}${r.name}`, shortcut: undefined, symbol: r.kind === 'folder' ? 'folder' : 'sln', run: () => void import('@/features/project/workspaceOpen').then((m) => m.switchWorkspace(r.path)) })), menuSeparator('recent-sep'), { id: 'recent-clear', label: 'Clear Recent Projects', run: () => useRecentWorkspaces.getState().clear() }];
 }
 
 /** View ▸ Tool Windows: EVERY window (hidden ones included); the check means “icon is shown in the sidebar”. */

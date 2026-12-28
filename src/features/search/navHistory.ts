@@ -43,6 +43,12 @@ async function goTo(loc: NavLoc): Promise<void> {
   }
 }
 
+/** Forgets every location, Recent Files / Recent Edits entry and the current position (the workspace was closed). */
+export function resetNavHistory(): void {
+  current = null;
+  useNav.setState({ back: [], forward: [], edits: [], locations: [], recentFiles: [], recentEdited: [] });
+}
+
 export const nav = {
   canBack: (): boolean => useNav.getState().back.length > 0,
   canForward: (): boolean => useNav.getState().forward.length > 0,

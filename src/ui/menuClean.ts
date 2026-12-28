@@ -21,10 +21,10 @@ function tidy(list: readonly MenuItem[], prefs: MenuPrefs): MenuItem[] {
       const sub = cleanMenu(it.submenu, prefs);
       if (!sub.some(isSel)) continue; // empty submenu (or all children hidden)
       const base = sub === it.submenu ? it : { ...it, submenu: sub };
-      mapped.push(prefs.icons && !it.icon && !it.symbol ? withGuessedIcon(base) : base);
+      mapped.push(prefs.icons && !it.icon && !it.symbol && !it.badge ? withGuessedIcon(base) : base);
       continue;
     }
-    mapped.push(prefs.icons && !it.icon && !it.symbol && it.checked === undefined ? withGuessedIcon(it) : it);
+    mapped.push(prefs.icons && !it.icon && !it.symbol && !it.badge && it.checked === undefined ? withGuessedIcon(it) : it);
   }
   const out: MenuItem[] = [];
   for (let n = 0; n < mapped.length; n++) {

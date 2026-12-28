@@ -5,6 +5,7 @@ import { EditorService } from '@/features/editor/service/EditorService';
 import { inNonCode } from './csLex';
 import { scanExpression } from './exprScan';
 import { appliesTo, inferKinds } from './exprKind';
+import { isTypeNameExpression } from './typeExpr';
 import { activeTemplates, renderExample, type PostfixTemplate } from './templates';
 import { buildSnippet, suggestName } from './snippet';
 
@@ -41,6 +42,8 @@ export function registerPostfixProvider(monaco: typeof M): M.IDisposable {
       if (getSetting<boolean>('postfix.disableInCommentsAndStrings') && inNonCode(text, dotOffset)) return undefined;
       const scan = scanExpression(text, dotOffset);
       if (!scan || !scan.text.trim()) return undefined;
+      // `Console.` / `System.IO.Path.` / a class declared in this file: members only, postfix templates need a value.
+      if (isTypeNameExpression(scan.text, text, scan.start)) return undefined;
 
       const typeAware = getSetting<boolean>('postfix.typeAware') !== false;
       const info = inferKinds(scan.text, text, scan.start);

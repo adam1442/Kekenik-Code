@@ -12,6 +12,8 @@ export interface MenuItem {
   icon?: UiIconName;
   /** FileIcon sprite id (file/project/code symbols) — alternative to `icon`. */
   symbol?: string;
+  /** Coloured project badge (letters on a coloured tile) shown instead of an icon: recent-project entries. */
+  badge?: { letters: string; color: string };
   shortcut?: string;
   disabled?: boolean;
   /** Checkbox state (or the selected radio when `radio` is set). */
