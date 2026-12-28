@@ -3,11 +3,9 @@ import { registerFormatter } from '@/features/editor/service/saveService';
 import { notify } from '@/state/notifications.store';
 import { nodeAt } from '../../parser/queries';
 import type { XamlLanguageServiceLike } from '../../adapterTypes';
-import { findCsColors, formatCsColor } from '../colors/csColors';
-import { colorPresentations, findXamlColors, fromMonacoColor, parseWpfColor, toMonacoColor } from '../colors/model';
 import { formatXaml, formatXamlRange, type FormatOptions } from '../format';
 import { availableActions } from '../refactor/registry';
-import { colorsEnabled, csharpColorsEnabled, formatOnSave, getFormatSettings } from '../settings';
+import { formatOnSave, getFormatSettings } from '../settings';
 import { snippetBody, XAML_SNIPPETS } from '../snippets/xamlSnippets';
 import { getXamlSettings } from '../../settings';
 import { resolveWpfMajorFor } from '../../service/wpfVersion';
@@ -15,53 +13,11 @@ import { buildCtx, type RunEnv } from './runner';
 
 type M = typeof Monaco;
 type Model = Monaco.editor.ITextModel;
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 function rangeOf(m: M, model: Model, start: number, end: number): Monaco.Range {
   const a = model.getPositionAt(start);
   const b = model.getPositionAt(end);
   return new m.Range(a.lineNumber, a.column, b.lineNumber, b.column);
-}
-
-/** Color swatches/pickers (XAML always, C# opt-in). Recomputation is throttled to one run per 300 ms per model. */
-function colorProviders(env: RunEnv): Monaco.IDisposable[] {
-  const m = env.monaco;
-  const lastRun = new Map<string, number>();
-  const throttle = async (model: Model, token: Monaco.CancellationToken): Promise<boolean> => {
-    const k = model.uri.toString();
-    const wait = 300 - (Date.now() - (lastRun.get(k) ?? 0));
-    if (wait > 0) await sleep(wait);
-    lastRun.set(k, Date.now());
-    return !token.isCancellationRequested;
-  };
-  const xaml: Monaco.languages.DocumentColorProvider = {
-    async provideDocumentColors(model, token) {
-      if (!colorsEnabled() || !env.featuresOn(model)) return [];
-      if (!(await throttle(model, token))) return [];
-      const doc = env.service.parse(model.getValue(), model.getVersionId(), model.uri.toString());
-      return findXamlColors(doc).map((h) => ({ color: toMonacoColor(h.parsed.rgba), range: rangeOf(m, model, h.range.start, h.range.end) }));
-    },
-    provideColorPresentations(model, info) {
-      const prev = parseWpfColor(model.getValueInRange(info.range));
-      return colorPresentations(fromMonacoColor(info.color), prev).map((label) => ({ label, textEdit: { range: info.range, text: label } }));
-    },
-  };
-  const cs: Monaco.languages.DocumentColorProvider = {
-    async provideDocumentColors(model, token) {
-      if (!csharpColorsEnabled() || model.getValueLength() > 400_000) return [];
-      if (!(await throttle(model, token))) return [];
-      return findCsColors(model.getValue()).map((h) => ({ color: toMonacoColor(h.rgba), range: rangeOf(m, model, h.range.start, h.range.end) }));
-    },
-    provideColorPresentations(model, info) {
-      const off = model.getOffsetAt({ lineNumber: info.range.startLineNumber, column: info.range.startColumn });
-      const hit = findCsColors(model.getValue()).find((h) => h.range.start === off);
-      if (!hit) return [];
-      const c = fromMonacoColor(info.color);
-      const label = formatCsColor(hit, c);
-      return [{ label, textEdit: { range: info.range, text: label } }];
-    },
-  };
-  return [m.languages.registerColorProvider('xaml', xaml), m.languages.registerColorProvider('csharp', cs)];
 }
 
 function formatOptions(model: Model, tabSize: number, insertSpaces: boolean): Partial<FormatOptions> {
@@ -171,5 +127,5 @@ function snippetProvider(env: RunEnv): Monaco.IDisposable[] {
 }
 
 export function installX3Providers(env: RunEnv): Monaco.IDisposable[] {
-  return [...colorProviders(env), ...formatProviders(env), ...codeActionProvider(env), ...snippetProvider(env)];
+  return [...formatProviders(env), ...codeActionProvider(env), ...snippetProvider(env)];
 }

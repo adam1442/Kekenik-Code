@@ -13514,7 +13514,7 @@
     {
       "key": "xaml.colors.csharp",
       "type": "boolean",
-      "default": false,
+      "default": true,
       "title": "Color swatches in C#",
       "category": [
         "Editor",

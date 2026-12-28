@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "kekenik.color-preview",
+  "name": "color-preview",
+  "displayName": "Color Preview",
+  "version": "1.0.0",
+  "publisher": "Kekenik",
+  "description": "Context-aware color swatches and picker for C# and XAML (WPF, Avalonia, MAUI, System.Drawing, SkiaSharp, Unity), including Static/Dynamic resources.",
+  "kind": "builtin",
+  "engines": { "kekenik": ">=0.0.1", "api": 1 },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "categories": ["Visualization"],
+  "keywords": ["color", "picker", "swatch", "xaml", "csharp"],
+  "activationEvents": ["onStartup"],
+  "needsReload": false,
+  "core": false,
+  "capabilities": { "untrustedWorkspaces": "supported" }
+}
