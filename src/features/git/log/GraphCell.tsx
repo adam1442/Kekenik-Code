@@ -1,10 +1,10 @@
 import { memo, useLayoutEffect, useRef } from 'react';
+import { useActiveTheme } from '@/features/themes/active';
 import { LANE_COLORS, type GraphRow } from '../graph/layout';
 
 export const LANE_W = 14;
 export const ROW_H = 24;
 
-const col = (i: number): string => LANE_COLORS[i % LANE_COLORS.length] ?? '#888';
 const cx = (lane: number): number => lane * LANE_W + LANE_W / 2 + 2;
 
 /**
@@ -13,6 +13,7 @@ const cx = (lane: number): number => lane * LANE_W + LANE_W / 2 + 2;
  */
 export const GraphCell = memo(function GraphCell({ row, lanes, merge }: { row: GraphRow; lanes: number; merge: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const themeVersion = useActiveTheme((s) => s.version);
   const w = lanes * LANE_W + 6;
   useLayoutEffect(() => {
     const c = ref.current;
@@ -25,6 +26,12 @@ export const GraphCell = memo(function GraphCell({ row, lanes, merge }: { row: G
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, ROW_H);
     g.lineWidth = 1.6;
+    // Lane colors come from the theme (`git-lane-0` … `git-lane-7`); canvas needs the resolved value.
+    const style = getComputedStyle(c);
+    const col = (i: number): string => {
+      const n = i % LANE_COLORS.length;
+      return style.getPropertyValue(`--git-lane-${n}`).trim() || (LANE_COLORS[n] ?? '#888');
+    };
     const mid = ROW_H / 2;
     const line = (x1: number, y1: number, x2: number, y2: number, color: string): void => {
       g.strokeStyle = color;
@@ -42,10 +49,10 @@ export const GraphCell = memo(function GraphCell({ row, lanes, merge }: { row: G
     g.arc(cx(row.lane), mid, merge ? 3.5 : 4.2, 0, Math.PI * 2);
     g.fill();
     if (merge) {
-      g.strokeStyle = getComputedStyle(c).getPropertyValue('--bg-tool') || '#2b2d30';
+      g.strokeStyle = style.getPropertyValue('--bg-tool') || '#2b2d30';
       g.lineWidth = 1.5;
       g.stroke();
     }
-  }, [row, w, merge]);
+  }, [row, w, merge, themeVersion]);
   return <canvas ref={ref} className="git-graph" style={{ width: w, height: ROW_H }} aria-hidden />;
 });

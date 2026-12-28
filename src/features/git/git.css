@@ -1,4 +1,5 @@
-:root { --git-add: #5fad65; --git-mod: #4d8dd8; --git-del: #f75464; --git-untracked: #e08855; }
+/* :where() has zero specificity, so a theme file always overrides these defaults. */
+:where(:root) { --git-add: #5fad65; --git-mod: #4d8dd8; --git-del: #f75464; --git-untracked: #e08855; }
 .git-dim { color: var(--text-2); }
 .pad { padding: 8px 10px; display: block; }
 .grow { flex: 1; min-width: 0; }
@@ -19,7 +20,7 @@
 .git-badge { display: inline-block; min-width: 16px; text-align: center; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 3px; background: var(--hover); }
 .git-badge.s-A { color: var(--git-add); } .git-badge.s-M, .git-badge.s-R { color: var(--git-mod); } .git-badge.s-D, .git-badge.s-U { color: var(--git-del); }
 .git-banner { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; background: var(--hover); color: var(--text-2); flex: none; }
-.git-banner.warn { background: #4a2f2f; color: #f3b0b0; }
+.git-banner.warn { background: var(--git-warn-bg, #4a2f2f); color: var(--git-warn-fg, #f3b0b0); }
 .git-norepo { padding: 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .git-commit { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .git-toolbar { display: flex; align-items: center; gap: 2px; padding: 3px 6px; flex: none; font-size: 12px; }
@@ -72,8 +73,8 @@
 .git-graph { flex: none; display: block; }
 .git-subject { flex: 1; min-width: 40px; } .git-author { width: 120px; flex: none; color: var(--text-2); } .git-date { width: 96px; flex: none; color: var(--text-2); text-align: right; }
 .git-chips { display: inline-flex; gap: 4px; flex: none; }
-.git-chip { font-size: 10.5px; padding: 0 6px; border-radius: 9px; background: #2d4a73; color: #cfe0ff; white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
-.git-chip.remote { background: #4a3a6b; color: #e0d2ff; } .git-chip.tag { background: #6b5a1d; color: #ffeaa0; } .git-chip.head { background: var(--accent); color: #fff; } .git-chip.current { outline: 1px solid #fff5; }
+.git-chip { font-size: 10.5px; padding: 0 6px; border-radius: 9px; background: var(--git-chip-bg, #2d4a73); color: var(--git-chip-fg, #cfe0ff); white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.git-chip.remote { background: var(--git-remote-bg, #4a3a6b); color: var(--git-remote-fg, #e0d2ff); } .git-chip.tag { background: var(--git-tag-bg, #6b5a1d); color: var(--git-tag-fg, #ffeaa0); } .git-chip.head { background: var(--accent); color: #fff; } .git-chip.current { outline: 1px solid #fff5; }
 .git-chip.path { background: var(--hover); color: var(--text); display: inline-flex; gap: 4px; } .git-chip.path button { background: none; border: 0; color: inherit; cursor: pointer; }
 .git-more { margin: 2px 8px; } .git-statusline { padding: 2px 8px; font-size: 11px; flex: none; }
 .git-details { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -106,7 +107,7 @@
 .git-conflict-marker { background: rgba(247, 84, 100, 0.18); } .git-conflict-ours { background: rgba(95, 173, 101, 0.16); } .git-conflict-theirs { background: rgba(77, 141, 216, 0.18); }
 .git-conflict-actions { font-size: 11px; color: var(--text-2); padding: 2px 12px; } .git-conflict-actions a { color: var(--accent); cursor: pointer; text-decoration: none; }
 .kk-tab-name[data-deco] { color: inherit; } .kk-tab-name[data-deco='modified'], .kk-tab-name[data-deco='added'], .kk-tab-name[data-deco='untracked'], .kk-tab-name[data-deco='conflict'], .kk-tab-name[data-deco='renamed'] { color: var(--deco-color); }
-.kk-tab-name[data-deco='modified'] { --deco-color: #4d8dd8; } .kk-tab-name[data-deco='added'], .kk-tab-name[data-deco='renamed'] { --deco-color: #5fad65; } .kk-tab-name[data-deco='untracked'] { --deco-color: #e08855; } .kk-tab-name[data-deco='conflict'] { --deco-color: #f75464; }
+.kk-tab-name[data-deco='modified'] { --deco-color: var(--git-mod); } .kk-tab-name[data-deco='added'], .kk-tab-name[data-deco='renamed'] { --deco-color: var(--git-add); } .kk-tab-name[data-deco='untracked'] { --deco-color: var(--git-untracked); } .kk-tab-name[data-deco='conflict'] { --deco-color: var(--git-conflict, #f75464); }
 .git-actions .btn, .git-actions button { white-space: nowrap; }
 
 /* Hunk staging dialog (10C) */

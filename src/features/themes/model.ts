@@ -2,6 +2,8 @@ import darkJson from './builtin/islands-dark.json';
 import lightJson from './builtin/islands-light.json';
 import firouzehJson from './builtin/firouzeh-night.json';
 import emberJson from './builtin/ember-forge.json';
+import riderDarkJson from './builtin/rider-islands-dark.json';
+import riderLightJson from './builtin/rider-islands-light.json';
 
 /** Theme file format (`data/themes/<folder>/theme.json`). Full reference: docs/THEMES.md. */
 export type ThemeType = 'dark' | 'light';
@@ -65,6 +67,8 @@ export const BUILTIN_THEMES: Record<string, ThemeFile> = {
   'islands-light': lightJson as unknown as ThemeFile,
   'firouzeh-night': firouzehJson as unknown as ThemeFile,
   'ember-forge': emberJson as unknown as ThemeFile,
+  'rider-islands-dark': riderDarkJson as unknown as ThemeFile,
+  'rider-islands-light': riderLightJson as unknown as ThemeFile,
 };
 export const DEFAULT_THEME_ID: Record<ThemeType, string> = { dark: 'islands-dark', light: 'islands-light' };
 

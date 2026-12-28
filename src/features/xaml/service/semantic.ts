@@ -98,7 +98,13 @@ function attributeTokens(cat: Catalog, el: XamlElement, info: ReturnType<typeof 
   const le = a.name.localRange.end;
   switch (ai.kind) {
     case 'property': c.add(ls, le, 'property'); break;
-    case 'attached': c.add(ls, le, 'xamlAttachedProperty'); break;
+    case 'attached': {
+      // `Grid.Row`: the owner type and the property are separate tokens so each gets its own color.
+      const dot = a.name.local.lastIndexOf('.');
+      if (dot > 0) c.add(ls, ls + dot, 'class');
+      c.add(ls + dot + 1, le, 'xamlAttachedProperty');
+      break;
+    }
     case 'event': c.add(ls, le, 'event'); break;
     case 'directive': case 'xml': c.add(ls, le, 'keyword'); break;
     default: break;

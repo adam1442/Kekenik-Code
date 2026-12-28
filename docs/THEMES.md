@@ -21,7 +21,7 @@ data/
   Invalid files are listed under *Problems* on the Themes page; the previous look stays.
 * Files may contain `//` and `/* */` comments and trailing commas.
 
-Built-in themes: `islands-dark`, `islands-light`, `firouzeh-night`, `ember-forge`. A built-in that has no folder in `data/themes`
+Built-in themes: `islands-dark`, `islands-light`, `firouzeh-night`, `ember-forge`, `rider-islands-dark`, `rider-islands-light`. A built-in that has no folder in `data/themes`
 (for example after an update) is still listed; **Restore default themes** writes all of them.
 
 ## File format
@@ -65,6 +65,12 @@ Built-in themes: `islands-dark`, `islands-light`, `firouzeh-night`, `ember-forge
 Any CSS custom property can be set (also your own). The ones the IDE uses: `accent`, `accent-fg`, `accent-hover`, `accent-pressed`, `accent-subtle`, `accent-soft`, `accent-text`, `bg-canvas`, `bg-editor`, `bg-tool`, `bg-toolbar`, `bg-popup`, `bg-raised`, `bg-menu`, `bg-input`, `text`, `text-2`, `text-disabled`, `text-inverse`, `border`, `border-subtle`, `border-strong`, `hover`, `pressed`, `selection`, `selection-inactive`, `focus-ring`, `stripe-active`, `tab-active`, `error`, `warn`, `ok`, `info`, `tooltip-bg`, `scrollbar`, `scrollbar-hover`, `scrim`, `elev`, `menu-shadow`, `git-add`, `git-del`, `git-mod`, `link`, `git-add`, `git-del`, `git-mod`, `link`.
 Values may use `var(--other)` and `color-mix()`. Non-color tokens (`r-control`, `font-ui`, `row-h` …, see `src/styles/tokens.css`)
 can be overridden the same way. `appearance.accent` (Settings) still overrides `accent` at runtime.
+
+#### Debugger and Git colors (optional)
+`debug-bp`, `debug-bp-line`, `debug-current`, `debug-current-line`, `debug-current-border`, `debug-exception-line`,
+`git-untracked`, `git-conflict`, `git-warn-bg`, `git-warn-fg`, `git-chip-bg`, `git-chip-fg`, `git-remote-bg`, `git-remote-fg`,
+`git-tag-bg`, `git-tag-fg`, `git-lane-0` … `git-lane-7` (commit graph). A theme that omits them keeps the built-in look.
+Inlay hint colors come from `editor.colors` (`editorInlayHint.*`) unless overridden in Settings.
 
 ### `editor.colors`
 Monaco color ids (63 are set by the default themes). See the VS Code "Theme Color" reference for all ids.

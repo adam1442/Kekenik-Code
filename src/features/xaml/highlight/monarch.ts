@@ -104,7 +104,7 @@ export const xamlMonarch: Monaco.languages.IMonarchLanguage = {
       [/xmlns(?![\w:.\-])/, 'attribute.name.xmlns'],
       [/(x|d|mc|xml)(:)([A-Za-z_][\w.\-]*)/, ['tag.prefix', 'delimiter.xml', 'attribute.name.directive']],
       [/([A-Za-z_][\w\-]*)(:)(?=[A-Za-z_])/, ['tag.prefix', 'delimiter.xml']],
-      [/([A-Za-z_][\w\-]*)(\.)([A-Za-z_][\w\-]*)/, ['attribute.name.attached', 'delimiter.xml', 'attribute.name.attached']],
+      [/([A-Za-z_][\w\-]*)(\.)([A-Za-z_][\w\-]*)/, ['type.markup', 'delimiter.xml', 'attribute.name.attached']],
       [/[A-Za-z_\u00C0-\uFFFF][\w\-\u00C0-\uFFFF]*/, 'attribute.name'],
       [/=/, 'delimiter.xml'],
       [/"/, 'attribute.value', '@dq'],
