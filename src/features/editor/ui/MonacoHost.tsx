@@ -5,6 +5,7 @@ import { notify } from '@/state/notifications.store';
 import { useSettings } from '@/state/settings.store';
 import { showContextMenu } from '@/ui/menuStore';
 import { attachSmartTyping, registerEditingCommands } from '../intelligence/attach';
+import { useColorDecorators } from '../colorDecorators';
 import { applyToEditor, buildEditorOptions, useEditorSettings, type EditorSettings } from '../editorSettings';
 import { buildEditorMenu, registerEditorActions } from '../monaco/editorMenu';
 import { getMonaco, loadMonaco, type MonacoNS } from '../monaco/loader';
@@ -68,6 +69,7 @@ export function MonacoHost({ groupId, path }: Props) {
   const shownRef = useRef<string | null>(null);
   const [ready, setReady] = useState<boolean>(false);
   const settings = useEditorSettings();
+  const colorUsers = useColorDecorators((s) => s.users);
   const theme = useSettings((s) => s.theme);
   const colorScheme = useActiveTheme((s) => s.version);
   const overridesVersion = useThemeOverrides((s) => s.version);
@@ -179,7 +181,7 @@ export function MonacoHost({ groupId, path }: Props) {
     const ed = edRef.current;
     if (!ready || !ed) return;
     applyToEditor(ed, settings, { persian: !!doc?.persian, large: doc?.large ?? 'normal', readOnly: !!doc?.readOnly });
-  }, [ready, settings, doc?.persian, doc?.large, doc?.readOnly]);
+  }, [ready, settings, colorUsers, doc?.persian, doc?.large, doc?.readOnly]);
 
   useEffect(() => {
     const monaco = getMonaco();

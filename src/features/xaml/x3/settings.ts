@@ -18,8 +18,6 @@ export const X3_DEFINITIONS: SettingDefinition[] = [
   d('xaml.format.spaceBeforeSelfClose', 'boolean', true, 'Space before />', FMT, 'Formatter'),
   d('xaml.format.maxBlankLines', 'number', 1, 'Maximum blank lines', FMT, 'Formatter', { min: 0, max: 5, step: 1 }),
   d('xaml.format.onSave', 'boolean', false, 'Format XAML on save', FMT, 'Formatter', { description: 'Runs the formatter (with the same equivalence safety net) before a .xaml file is saved.' }),
-  d('xaml.colors.enabled', 'boolean', true, 'Color swatches and pickers in XAML', XML, 'Colors', { description: 'Inline swatches for #AARRGGBB literals and named colors (alpha first, as WPF reads it).' }),
-  d('xaml.colors.csharp', 'boolean', false, 'Color swatches in C#', XML, 'Colors', { description: 'Also detect Color.FromRgb/FromArgb(...), "#AARRGGBB" strings and Brushes.Name in C# files.' }),
   d('xaml.refactor.styleProperties', 'string[]', DEFAULT_REF_SETTINGS.styleProperties, 'Properties moved by “Extract style”', XML, 'Refactoring', { description: 'Attributes of the element that become setters. Name, Grid.*, content and event attributes are never moved.' }),
   d('xaml.refactor.resourceReference', 'enum', 'static', 'Resource reference kind', XML, 'Refactoring', { enum: ['static', 'dynamic', 'ask'], description: 'What “Extract to resource” writes at the use site.' }),
   d('xaml.refactor.extractDestination', 'enum', 'ask', 'Extract destination', XML, 'Refactoring', { enum: ['ask', 'element', 'root', 'app'], description: 'Where extracted resources go (ask = quick pick, listing existing project dictionaries).' }),
@@ -50,8 +48,6 @@ export function getFormatSettings(): Partial<FormatOptions> {
 }
 
 export const formatOnSave = (): boolean => read('xaml.format.onSave', false);
-export const colorsEnabled = (): boolean => read('xaml.colors.enabled', true);
-export const csharpColorsEnabled = (): boolean => read('xaml.colors.csharp', false);
 
 export function getRefactorSettings(): RefSettings {
   const D = DEFAULT_REF_SETTINGS;

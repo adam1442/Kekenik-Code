@@ -31,6 +31,7 @@ export const BUILTIN_ORDER: readonly string[] = [
   'scratch',
   // Not a migrated feature: activates only when a shader is opened.
   'glsl',
+  'colorpreview',
 ];
 
 const manifests = import.meta.glob('./*/plugin.json', { eager: true, import: 'default' }) as Record<string, unknown>;

@@ -1,5 +1,5 @@
 import { parseXaml } from '@/features/xaml/parser/parse';
-import { findCsColors, formatCsColor } from '@/features/xaml/x3/colors/csColors';
+import { findCsColors } from '@/plugins/builtin/colorpreview/csharp';
 import { colorPresentations, findXamlColors, formatWpfColor, fromMonacoColor, parseWpfColor, toHex8, toMonacoColor } from '@/features/xaml/x3/colors/model';
 import { NAMED_COLORS } from '@/features/xaml/x3/colors/named';
 import { DEFAULT_FORMAT_OPTIONS, formatXaml, formatXamlRange, sameTree } from '@/features/xaml/x3/format';
@@ -35,7 +35,7 @@ export function colorChecks(report: Report): void {
   t('C# color scan', () => {
     const src = 'var a = Color.FromRgb(1, 2, 3);\nvar b = Brushes.Red;\nvar c = (Color)ColorConverter.ConvertFromString("#80FF0000");\n// Color.FromRgb(9,9,9)';
     const h = findCsColors(src);
-    return first(eq(h.length, 3, 'hits'), eq(formatCsColor(h[0], { r: 4, g: 5, b: 6, a: 255 }), 'Color.FromRgb(4, 5, 6)'), eq(formatCsColor(h[1], { r: 0, g: 0, b: 255, a: 255 }), 'Brushes.Blue'));
+    return first(eq(h.length, 3, 'hits'), eq(h[0].write!({ r: 4, g: 5, b: 6, a: 255 }), 'Color.FromRgb(4, 5, 6)'), eq(h[1].write!({ r: 0, g: 0, b: 255, a: 255 }), 'Brushes.Blue'));
   });
 }
 

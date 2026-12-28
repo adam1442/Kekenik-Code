@@ -6,6 +6,7 @@ import { useSettings } from '@/state/settings.store';
  * Declarative editor settings. Agent 8 renders the Settings UI from `EDITOR_SETTING_DEFS`; values live in the shared
  * settings store under `values['editor.*']` (only overrides are persisted). This file has no Monaco runtime import.
  */
+import { colorDecoratorsOn } from './colorDecorators';
 import { inlayEditorOption } from '../inlay/monacoOptions';
 import { codeLensEditorOptions } from '../codelens/monacoOptions';
 
@@ -216,7 +217,7 @@ export function buildEditorOptions(s: EditorSettings, ctx: EditorViewContext): O
     scrollbar: { verticalScrollbarSize: 12, horizontalScrollbarSize: 12, useShadows: false },
     padding: { top: 4, bottom: 4 },
     links: !large,
-    colorDecorators: false,
+    colorDecorators: colorDecoratorsOn() && !large,
     // Editing intelligence: Monaco-native pieces (everything else lives in ./intelligence).
     autoClosingBrackets: s.autoBraceCompletion ? 'languageDefined' : 'never',
     autoClosingQuotes: s.autoBraceCompletion ? 'languageDefined' : 'never',
