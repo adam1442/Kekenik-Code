@@ -181,14 +181,14 @@
       "peekViewResult.background": "#191A1C",
       "peekViewTitle.background": "#26282C",
       "editorLink.activeForeground": "#6C95EB",
-      "editorCodeLens.foreground": "#85C46C",
+      "editorCodeLens.foreground": "#737373",
       "editorGhostText.foreground": "#5F6269",
-      "editorInlayHint.foreground": "#9FA2A8",
-      "editorInlayHint.background": "#191A1C",
-      "editorInlayHint.typeForeground": "#C191FF",
-      "editorInlayHint.typeBackground": "#191A1C",
-      "editorInlayHint.parameterForeground": "#BDBDBD",
-      "editorInlayHint.parameterBackground": "#191A1C",
+      "editorInlayHint.foreground": "#767676",
+      "editorInlayHint.background": "#282A2A",
+      "editorInlayHint.typeForeground": "#767676",
+      "editorInlayHint.typeBackground": "#282A2A",
+      "editorInlayHint.parameterForeground": "#767676",
+      "editorInlayHint.parameterBackground": "#282A2A",
       "editorBracketPairGuide.activeBackground1": "#3871E188",
       "editorUnnecessaryCode.opacity": "#000000A0",
       "editor.stackFrameHighlightBackground": "#E4AD5F33",
@@ -271,7 +271,7 @@
       "prop": "66C3CC",
       "escape": "D688D4",
       "tag": "C191FF",
-      "attrName": "85C46C",
+      "attrName": "66C3CC",
       "attrValue": "C9A26D",
       "excluded": "787878",
       "error": "F57E84"
@@ -309,8 +309,8 @@
       "docTag": "487D34",
       "xamlTag": "C191FF",
       "xamlPrefix": "C191FF",
-      "xamlAttr": "85C46C",
-      "xamlAttached": "85C46C",
+      "xamlAttr": "66C3CC",
+      "xamlAttached": "39CC9B",
       "xamlDirective": "C191FF",
       "xamlValue": "C9A26D",
       "xamlMarkupExt": "C191FF"
@@ -618,19 +618,19 @@
       {
         "scope": "attribute.name",
         "settings": {
-          "foreground": "#85C46C"
+          "foreground": "#66C3CC"
         }
       },
       {
         "scope": "attribute.name.property",
         "settings": {
-          "foreground": "#85C46C"
+          "foreground": "#66C3CC"
         }
       },
       {
         "scope": "attribute.name.attached",
         "settings": {
-          "foreground": "#85C46C"
+          "foreground": "#39CC9B"
         }
       },
       {
@@ -642,7 +642,7 @@
       {
         "scope": "attribute.name.xmlns",
         "settings": {
-          "foreground": "#85C46C"
+          "foreground": "#66C3CC"
         }
       },
       {
@@ -713,7 +713,7 @@
       "excludedCode": "#787878",
       "xamlPrefix": "#C191FF",
       "xamlMarkupExtension": "#C191FF",
-      "xamlAttachedProperty": "#85C46C",
+      "xamlAttachedProperty": "#39CC9B",
       "regexText": "#C9A26D",
       "record": "#C191FF",
       "controlKeyword": "#6C95EB",
@@ -755,7 +755,7 @@
         "tokenColors": [],
         "semanticTokenColors": {
           "class": "#C191FF",
-          "property": "#85C46C",
+          "property": "#66C3CC",
           "enumMember": "#C9A26D"
         }
       },

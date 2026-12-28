@@ -271,7 +271,7 @@
       "prop": "0093A1",
       "escape": "941290",
       "tag": "6B2FBA",
-      "attrName": "248700",
+      "attrName": "0093A1",
       "attrValue": "8C6C41",
       "excluded": "949494",
       "error": "C54E58"
@@ -309,8 +309,8 @@
       "docTag": "5E9E4A",
       "xamlTag": "6B2FBA",
       "xamlPrefix": "6B2FBA",
-      "xamlAttr": "248700",
-      "xamlAttached": "248700",
+      "xamlAttr": "0093A1",
+      "xamlAttached": "00855F",
       "xamlDirective": "6B2FBA",
       "xamlValue": "8C6C41",
       "xamlMarkupExt": "6B2FBA"
@@ -618,19 +618,19 @@
       {
         "scope": "attribute.name",
         "settings": {
-          "foreground": "#248700"
+          "foreground": "#0093A1"
         }
       },
       {
         "scope": "attribute.name.property",
         "settings": {
-          "foreground": "#248700"
+          "foreground": "#0093A1"
         }
       },
       {
         "scope": "attribute.name.attached",
         "settings": {
-          "foreground": "#248700"
+          "foreground": "#00855F"
         }
       },
       {
@@ -642,7 +642,7 @@
       {
         "scope": "attribute.name.xmlns",
         "settings": {
-          "foreground": "#248700"
+          "foreground": "#0093A1"
         }
       },
       {
@@ -713,7 +713,7 @@
       "excludedCode": "#949494",
       "xamlPrefix": "#6B2FBA",
       "xamlMarkupExtension": "#6B2FBA",
-      "xamlAttachedProperty": "#248700",
+      "xamlAttachedProperty": "#00855F",
       "regexText": "#8C6C41",
       "record": "#6B2FBA",
       "controlKeyword": "#0F54D6",
@@ -755,7 +755,7 @@
         "tokenColors": [],
         "semanticTokenColors": {
           "class": "#6B2FBA",
-          "property": "#248700",
+          "property": "#0093A1",
           "enumMember": "#8C6C41"
         }
       },
