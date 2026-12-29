@@ -141,7 +141,7 @@ const fs = {
   },
   readDir: async () => [],
   /** Paths are flat keys here: a folder is every entry below its prefix. */
-  remove: async (p: string) => {
+  remove: async (p: string, _opts?: { recursive?: boolean; toTrash?: boolean }) => {
     for (const k of [...disk.keys()]) if (k === p || k.startsWith(`${p}/`)) disk.delete(k);
   },
   rename: async (from: string, to: string) => {

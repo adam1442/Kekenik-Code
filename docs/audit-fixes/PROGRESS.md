@@ -11,7 +11,7 @@
 | N-05 | انجام شد | `abb7e51` | `src/features/git/__tests__/mergeApply.test.tsx` | race با تست تأیید شد (بافر قدیمی روی نتیجه نوشته می‌شد)؛ برای فایل باز، نتیجه در مدل نوشته و با `saveDoc` ذخیره می‌شود؛ برای بافر dirty قبل از باز کردن Merge هشدار داده می‌شود |
 | C-01 | در انتظار | - | - | - |
 | C-02 | انجام شد | `3d5d8d7` | `src/features/editor/service/__tests__/saveRace.test.ts` | نسخه همراه متن گرفته می‌شود و `dirty` با آن مقایسه می‌شود؛ ذخیره‌های یک سند صف می‌شوند؛ بستن تب/پنجره اگر حین ذخیره تایپ شده باشد متوقف می‌شود |
-| C-03 | انجام شد | (این commit) | `src/features/explorer/__tests__/fileOpsDelete.test.ts` | همه‌ی تب‌های زیر مسیرها با یک `closeTabs` و یک سؤال بسته می‌شوند؛ Cancel یا ذخیره‌ی ناموفق کل حذف را متوقف می‌کند |
+| C-03 | انجام شد | (این commit) | `src/features/explorer/__tests__/fileOpsDelete.test.ts` | همه‌ی تب‌های زیر مسیرها با یک `closeTabs` و یک سؤال بسته می‌شوند؛ Cancel یا ذخیره‌ی ناموفق کل حذف را متوقف می‌کند؛ روی ویندوز `toTrash` به Recycle Bin می‌رود (`trash.rs`، بدون crate جدید) |
 | C-04 | در انتظار | - | - | - |
 | C-05 | انجام شد | `bf16e56` | `src/features/editor/service/__tests__/saveConflict.test.ts` | autosave فایلِ تغییرکرده/حذف‌شده روی دیسک را (حتی قبل از خبر watcher) نمی‌نویسد؛ ذخیره‌ی دستی دیالوگ Overwrite / Reload / Compare / Cancel دارد؛ «Keep mine» mtime واقعی دیسک را می‌پذیرد؛ اعمال نتیجه‌ی Merge بدون سؤال بازنویسی می‌کند |
 | C-06 | در انتظار | - | - | - |

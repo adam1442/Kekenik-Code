@@ -13,6 +13,8 @@ mod paths;
 mod process;
 mod store;
 mod system;
+#[cfg(windows)]
+mod trash;
 mod util;
 mod webview2;
 mod window;

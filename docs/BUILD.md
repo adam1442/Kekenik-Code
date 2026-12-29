@@ -38,7 +38,7 @@ If `data/` is not writable the app uses `%APPDATA%\KekenikCode\` and reports `po
 * **Antivirus false positives**: the exe is unsigned, built with Rust and spawns `dotnet`/`git`; heuristic engines sometimes flag that. Add the folder to the exclusion list or report the false positive to the vendor. Code signing is intentionally not part of the workflow.
 * **SmartScreen "Windows protected your PC"**: More info > Run anyway (unsigned executable, no reputation yet).
 * **Drag & drop inside the app does not work**: that is the price of native file drops on Windows; turn off "Open files dropped from Windows Explorer" in Settings > Advanced and restart.
-* **Files are not moved to the Recycle Bin**: deletion is permanent in this build.
+* **Recycle Bin**: deleting in the Explorer and Asset Manager moves items to the Recycle Bin. If that is not possible (for example a path of 240+ characters) the Explorer asks before deleting permanently.
 
 
 ## AGENT 09B notes

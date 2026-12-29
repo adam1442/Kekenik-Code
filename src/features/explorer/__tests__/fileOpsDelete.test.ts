@@ -7,6 +7,8 @@ vi.mock('@/features/editor/monaco/loader', async () => { const { h } = await imp
 vi.mock('@/features/editor/monaco/persianAwareness', () => ({ persianAwareness: { attach: () => ({ dispose() {} }), has: () => false, onDidChange: () => () => {}, reset() {} } }));
 vi.mock('@/features/editor/service/uiState', () => ({ confirmClose: async (p: string[]) => (ask.asked.push(p), ask.choice) }));
 vi.mock('@/features/history/hooks', () => ({ historyHooks: { beforeDelete: async () => {}, afterMove: async () => {} } }));
+const permanent = vi.hoisted(() => ({ ok: false }));
+vi.mock('../../project/dialogs', () => ({ confirmDialog: async () => permanent.ok }));
 vi.mock('../../project/legacySync', () => ({ syncLegacyProjects: async () => {} }));
 
 import { disposeDoc, getDoc, listDocs, openDoc } from '@/features/editor/service/documents';
@@ -70,5 +72,33 @@ describe('delete with unsaved changes (C-03)', () => {
     expect(await deleteEntries(['/w/dir'])).toBe(false);
     expect(ask.asked).toEqual([[A]]);
     expect(h.text(A)).toBe('a');
+  });
+});
+
+describe('Recycle Bin unavailable (C-03)', () => {
+  const refuse = (): void => {
+    const remove = h.platform.fs.remove;
+    vi.spyOn(h.platform.fs, 'remove').mockImplementation(async (p: string, o?: { toTrash?: boolean }) => {
+      if (o?.toTrash) throw new Error(`ETRASH: '${p}' could not be moved to the Recycle Bin (shell error 0x78)`);
+      return remove(p);
+    });
+  };
+  afterEach(() => void vi.restoreAllMocks());
+
+  it('deletes permanently only after a second confirmation', async () => {
+    refuse();
+    permanent.ok = false;
+    await deleteEntries([OTHER]);
+    expect(h.text(OTHER)).toBe('o');
+    permanent.ok = true;
+    await deleteEntries([OTHER]);
+    expect(h.disk.has(OTHER)).toBe(false);
+  });
+
+  it('a cancelled shell dialog is just an error', async () => {
+    vi.spyOn(h.platform.fs, 'remove').mockRejectedValue(new Error('ETRASH: cancelled, not deleted'));
+    permanent.ok = true;
+    await expect(deleteEntries([OTHER])).rejects.toThrow('cancelled');
+    expect(h.text(OTHER)).toBe('o');
   });
 });

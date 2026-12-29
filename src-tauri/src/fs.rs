@@ -384,12 +384,29 @@ pub async fn fs_mkdir(path: String, recursive: Option<bool>) -> Result<(), Strin
     .await
 }
 
-/// `to_trash` is accepted for contract compatibility; deletion is permanent (no Recycle Bin
-/// dependency, see docs/DECISIONS.md D-09A-6).
+/// Recycle Bin on Windows. Links are only unlinked (their target is not touched) and a non-recursive call still
+/// refuses a non-empty folder, so both go through `remove_impl`.
+#[cfg(windows)]
+fn trash_impl(path: &str, recursive: bool) -> Result<(), String> {
+    let native = to_native(path)?;
+    let meta = fs::symlink_metadata(&native).map_err(|e| io_err("fs_remove", path, &e))?;
+    if meta.file_type().is_symlink() || (meta.is_dir() && !recursive) {
+        return remove_impl(path, recursive);
+    }
+    crate::trash::move_to_recycle_bin(&native)
+}
+
+/// Other systems have no Recycle Bin support here (docs/DECISIONS.md D-09A-6): deletion is permanent.
+#[cfg(not(windows))]
+fn trash_impl(path: &str, recursive: bool) -> Result<(), String> {
+    remove_impl(path, recursive)
+}
+
 #[tauri::command]
 pub async fn fs_remove(path: String, recursive: Option<bool>, to_trash: Option<bool>) -> Result<(), String> {
-    let _ = to_trash;
-    blocking(move || remove_impl(&path, recursive.unwrap_or(false))).await
+    let recursive = recursive.unwrap_or(false);
+    let remove = if to_trash.unwrap_or(false) { trash_impl } else { remove_impl };
+    blocking(move || remove(&path, recursive)).await
 }
 
 #[tauri::command]

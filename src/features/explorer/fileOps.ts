@@ -6,6 +6,7 @@ import { disposeDoc, getDocState, listDocs } from '@/features/editor/service/doc
 import { EditorService } from '@/features/editor/service/EditorService';
 import { isPathOpen, useGroups } from '@/features/editor/service/groupsStore';
 import { basename, dirname, extname, fromFileUri, isUnder, join, normalizeKey } from '@/platform/path';
+import { confirmDialog } from '../project/dialogs';
 import { syncLegacyProjects } from '../project/legacySync';
 import { useBreakpoints } from '../debug/breakpoints';
 
@@ -101,7 +102,15 @@ export async function deleteEntries(paths: string[], toTrash = true): Promise<bo
   if (!(await EditorService.closeTabs(tabs))) return false;
   await historyHooks.beforeDelete(paths); // after the question: "Save" changes what there is to snapshot
   for (const p of paths) {
-    await fs.remove(p, { recursive: true, toTrash });
+    try {
+      await fs.remove(p, { recursive: true, toTrash });
+    } catch (e) {
+      // Only the "cannot recycle" failure may turn into a permanent delete, and only if the user says so.
+      if (!toTrash || !String(e instanceof Error ? e.message : e).includes('could not be moved to the Recycle Bin')) throw e;
+      const ok = await confirmDialog({ title: 'Delete permanently?', message: `“${basename(p)}” could not be moved to the Recycle Bin. Delete it permanently?`, confirmLabel: 'Delete permanently' });
+      if (!ok) continue;
+      await fs.remove(p, { recursive: true });
+    }
     // Closed clean documents linger for a grace period; their file is gone now.
     for (const d of listDocs()) if (isUnder(p, d.path, true)) disposeDoc(d.path);
     await syncLegacyProjects(p, null);
