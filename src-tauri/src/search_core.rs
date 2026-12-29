@@ -246,7 +246,12 @@ impl Prune {
 
 fn has_solution(root: &Path) -> bool {
     std::fs::read_dir(root)
-        .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().to_ascii_lowercase().ends_with(".sln")))
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                [".sln", ".slnx", ".slnf"].iter().any(|ext| name.ends_with(ext))
+            })
+        })
         .unwrap_or(false)
 }
 
@@ -740,5 +745,20 @@ mod tests {
         exe.extend([0u8; 64]);
         write(&r, "b.exe", &exe);
         assert!(hits_for(&r, "hello").is_empty());
+    }
+
+    #[test]
+    fn packages_dir_is_skipped_next_to_any_solution_file() {
+        for sol in ["App.sln", "App.slnx", "App.slnf", "APP.SLNX"] {
+            let r = tmp(&format!("sol-{sol}"));
+            write(&r, sol, b"<Solution />\n");
+            write(&r, "packages/a/b.txt", b"needle pkg\n");
+            write(&r, "src/keep.txt", b"needle\n");
+            assert_eq!(hits_for(&r, "needle"), vec![("keep.txt".to_string(), 1, 1, 6)], "{sol}");
+        }
+        // Without a solution file `packages/` is an ordinary folder.
+        let r = tmp("no-sol");
+        write(&r, "packages/a/b.txt", b"needle pkg\n");
+        assert_eq!(hits_for(&r, "needle").len(), 1);
     }
 }
