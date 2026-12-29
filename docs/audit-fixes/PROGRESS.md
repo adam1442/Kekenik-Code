@@ -43,7 +43,7 @@
 | L-02 | در انتظار | - | - | - |
 | L-03 | در انتظار | - | - | - |
 | L-04 | انجام شد | `9224490` | `src/features/lsp/DocumentSync.didSave.test.ts` | `didSave` فقط از `saveEvents.afterSave` فرستاده می‌شود؛ ذخیره‌ای که حین آن تایپ شده هم حالا گزارش می‌شود؛ Reload دیگر `didSave` نمی‌فرستد |
-| L-05 | در انتظار | - | - | - |
+| L-05 | انجام شد | (این commit) | `src/features/editor/service/__tests__/groupsPathCase.test.ts` | `closeTab`، `activateTab`، `setPinned`، `moveTab` از `same()` استفاده می‌کنند و املای ذخیره‌شده‌ی تب را نگه می‌دارند |
 | L-06 | در انتظار | - | - | - |
 
 ## یادداشت‌ها
