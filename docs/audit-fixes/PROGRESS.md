@@ -41,7 +41,7 @@
 | D-05 | در انتظار | - | - | - |
 | L-01 | در انتظار | - | - | - |
 | L-02 | در انتظار | - | - | - |
-| L-03 | در انتظار | - | - | - |
+| L-03 | انجام شد | (در همین commit) | `src/features/project/__tests__/fileIndexDrop.test.ts` | حذف‌های یک batch جمع می‌شوند (با شماره‌ی رویداد، تا «حذف سپس ساخت دوباره» درست بماند) و Set فقط یک بار پیمایش می‌شود؛ والدها با جست‌وجوی Map بررسی می‌شوند. benchmark با ۱۰۰هزار فایل و ۲هزار حذف: حدود ۳٫۳ ثانیه قبل از اصلاح (fail) و حدود ۰٫۱۷ ثانیه بعد (شامل debounce ۱۰۰ms؛ در سندباکس این ماشین) |
 | L-04 | انجام شد | `9224490` | `src/features/lsp/DocumentSync.didSave.test.ts` | `didSave` فقط از `saveEvents.afterSave` فرستاده می‌شود؛ ذخیره‌ای که حین آن تایپ شده هم حالا گزارش می‌شود؛ Reload دیگر `didSave` نمی‌فرستد |
 | L-05 | انجام شد | `f031769` | `src/features/editor/service/__tests__/groupsPathCase.test.ts` | `closeTab`، `activateTab`، `setPinned`، `moveTab` از `same()` استفاده می‌کنند و املای ذخیره‌شده‌ی تب را نگه می‌دارند |
 | L-06 | انجام شد | `6b961a9` | تست Rust `packages_dir_is_skipped_next_to_any_solution_file` در `search_core.rs` | `has_solution` علاوه بر `.sln`، `.slnx` و `.slnf` را هم می‌شناسد (بدون حساسیت به حروف)؛ روی کد قبلی تست fail می‌شد |
