@@ -93,7 +93,7 @@ export class TauriFs implements FileSystemService {
         notify({ kind: 'warning', title: 'Too many file changes at once', message: 'Some changes may not be shown yet. Use Reload from Disk / refresh the Explorer if the tree looks stale.', timeoutMs: 8000 });
       }
       try {
-        onChange([{ type: 'modified', path: root }]);
+        onChange([{ type: 'modified', path: root, rescan: true }]);
       } catch (e) {
         console.error('[fs.watch] listener threw', e);
       }

@@ -5,7 +5,7 @@ import { Emitter } from '@/core/events';
 import { basename, dirname, isUnder, normalizeKey } from '@/platform/path';
 import type { FsChange, Unsubscribe } from '@/platform/types';
 import { useWorkspace } from '@/state/workspace.store';
-import { docEvents, getDoc, getDocState, invalidateEditorConfig, listDocs, patchDoc, refreshEditorConfig, reloadDoc, type Doc } from './documents';
+import { docEvents, KEPT_DELETED, getDoc, getDocState, invalidateEditorConfig, listDocs, patchDoc, refreshEditorConfig, reloadDoc, type Doc } from './documents';
 
 const log = createLogger('editor.external');
 
@@ -19,7 +19,10 @@ async function refresh(doc: Doc): Promise<void> {
   try {
     const st = await (await platformReady).fs.stat(doc.path);
     if (getDoc(doc.path) !== doc) return; // closed or renamed in the meantime
-    if (!st) return patchDoc(doc.key, { external: 'deleted' });
+    if (!st) {
+      if (doc.mtimeMs !== KEPT_DELETED) patchDoc(doc.key, { external: 'deleted' }); // “Keep” already answered this
+      return;
+    }
     const state = getDocState(doc.path);
     if (Math.abs(st.mtimeMs - doc.mtimeMs) < 1) {
       if (state?.external !== 'deleted') return; // our own write
@@ -37,6 +40,13 @@ async function handle(batch: FsChange[]): Promise<void> {
   let editorConfigChanged = false;
   for (const ch of batch) {
     externalEvents.fire(ch);
+    if (ch.rescan) {
+      // The watcher overflowed (big branch switch): re-check every open file below its root, and any .editorconfig.
+      invalidateEditorConfig();
+      editorConfigChanged = true;
+      for (const d of listDocs()) if (isUnder(ch.path, d.path, true)) await refresh(d);
+      continue;
+    }
     if (basename(ch.path).toLowerCase() === '.editorconfig') {
       invalidateEditorConfig(ch.path);
       editorConfigChanged = true;

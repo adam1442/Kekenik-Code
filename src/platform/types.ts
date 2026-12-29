@@ -3,7 +3,13 @@ export interface Disposable { dispose(): void }
 
 export interface FileStat { path: string; kind: 'file' | 'dir' | 'symlink'; size: number; mtimeMs: number; readonly?: boolean }
 export interface DirEntry { name: string; path: string; kind: FileStat['kind']; size: number; mtimeMs: number }
-export type FsChange = { type: 'created' | 'modified' | 'deleted' | 'renamed'; path: string; oldPath?: string };
+export type FsChange = {
+  type: 'created' | 'modified' | 'deleted' | 'renamed';
+  path: string;
+  oldPath?: string;
+  /** Events were dropped: `path` is the watched root and anything below it may have changed. */
+  rescan?: boolean;
+};
 
 export interface FileSystemService {
   readBytes(path: string): Promise<Uint8Array>;

@@ -740,3 +740,44 @@ pub fn fs_dispose(registry: State<'_, Arc<WatchRegistry>>) -> Result<(), String>
     registry.clear();
     Ok(())
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// H-02: when Windows drops change details (the read buffer overflows), the watcher has to say so, or the
+    /// frontend never checks its open files again (`OVERFLOW_EVENT`).
+    #[test]
+    fn buffer_overflow_is_reported_as_a_rescan() {
+        let dir = std::env::temp_dir().join(format!("kk-watch-overflow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (rescan_tx, rescan_rx) = mpsc::channel::<()>();
+        let mut release = Some(release_rx);
+        let mut watcher = RecommendedWatcher::new(
+            move |res: notify::Result<notify::Event>| {
+                // Stall the first delivery so that the OS buffer fills up behind it.
+                if let Some(rx) = release.take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(60));
+                }
+                if matches!(&res, Ok(ev) if ev.need_rescan()) {
+                    let _ = rescan_tx.send(());
+                }
+            },
+            notify::Config::default(),
+        )
+        .unwrap();
+        watcher.watch(&dir, RecursiveMode::Recursive).unwrap();
+
+        for i in 0..5_000 {
+            fs::write(dir.join(format!("changed-during-a-big-branch-switch-{i:05}.cs")), b"x").unwrap();
+        }
+        release_tx.send(()).unwrap();
+
+        let rescan = rescan_rx.recv_timeout(Duration::from_secs(30));
+        drop(watcher);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(rescan.is_ok(), "events were dropped without a rescan notification");
+    }
+}
