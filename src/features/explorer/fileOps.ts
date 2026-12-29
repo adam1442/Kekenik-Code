@@ -30,6 +30,14 @@ export function retargetOpenTabs(oldPath: string, newPath: string): void {
   }
 }
 
+/** A dirty buffer already sitting at the target (its file was deleted outside) would be replaced by the moved one. */
+function assertNoUnsavedAt(src: string, target: string): void {
+  if (normalizeKey(src) === normalizeKey(target)) return;
+  if (listDocs().some((d) => isUnder(target, d.path, true) && getDocState(d.path)?.dirty)) {
+    throw new Error(`“${basename(target)}” has unsaved changes in the editor; save or close it first`);
+  }
+}
+
 export async function copyEntry(src: string, destDir: string): Promise<string> {
   const fs = (await platformReady).fs;
   const st = await fs.stat(src);
@@ -60,6 +68,7 @@ export async function moveEntry(src: string, destDir: string): Promise<string> {
   if (st.kind === 'dir' && isUnder(src, destDir, true)) throw new Error('Cannot move a folder into itself');
   const targetStat = await fs.stat(target);
   if (!targetStat) {
+    assertNoUnsavedAt(src, target);
     await fs.rename(src, target);
     retargetOpenTabs(src, target);
     useBreakpoints.getState().renamePath(src, target);
@@ -78,6 +87,7 @@ export async function renameEntry(src: string, newName: string): Promise<string>
   const fs = (await platformReady).fs;
   const target = join(dirname(src), newName);
   if (normalizeKey(target) !== normalizeKey(src) && (await exists(target))) throw new Error(`“${newName}” already exists`);
+  assertNoUnsavedAt(src, target);
   await fs.rename(src, target);
   retargetOpenTabs(src, target);
   useBreakpoints.getState().renamePath(src, target);
