@@ -5,7 +5,7 @@ import { Emitter } from '@/core/events';
 import { basename, dirname, isUnder, normalizeKey } from '@/platform/path';
 import type { FsChange, Unsubscribe } from '@/platform/types';
 import { useWorkspace } from '@/state/workspace.store';
-import { docEvents, getDoc, getDocState, invalidateEditorConfig, listDocs, patchDoc, refreshEditorConfig, reloadDoc } from './documents';
+import { docEvents, getDoc, getDocState, invalidateEditorConfig, listDocs, patchDoc, refreshEditorConfig, reloadDoc, type Doc } from './documents';
 
 const log = createLogger('editor.external');
 
@@ -14,8 +14,26 @@ export const externalEvents = new Emitter<FsChange>();
 
 const watched = new Map<string, { root: string; off: Unsubscribe }>();
 
+/** Compares an open document with the disk: gone → “deleted”, different → reload (clean) or flag (dirty / prompt). */
+async function refresh(doc: Doc): Promise<void> {
+  try {
+    const st = await (await platformReady).fs.stat(doc.path);
+    if (getDoc(doc.path) !== doc) return; // closed or renamed in the meantime
+    if (!st) return patchDoc(doc.key, { external: 'deleted' });
+    const state = getDocState(doc.path);
+    if (Math.abs(st.mtimeMs - doc.mtimeMs) < 1) {
+      if (state?.external !== 'deleted') return; // our own write
+      // The very same file is back (renamed away and back): nothing to warn about.
+      if (state.dirty && st.size === state.sizeBytes) return patchDoc(doc.key, { external: 'none' });
+    }
+    if (state?.dirty || getSetting<string>('system.fileReload') === 'prompt') patchDoc(doc.key, { external: 'changed' });
+    else await reloadDoc(doc.path);
+  } catch (err) {
+    log.warn(`cannot re-check ${doc.path}`, err);
+  }
+}
+
 async function handle(batch: FsChange[]): Promise<void> {
-  const platform = await platformReady;
   let editorConfigChanged = false;
   for (const ch of batch) {
     externalEvents.fire(ch);
@@ -24,22 +42,14 @@ async function handle(batch: FsChange[]): Promise<void> {
       editorConfigChanged = true;
       continue;
     }
-    if (ch.type === 'renamed' && ch.oldPath && getDoc(ch.oldPath)) patchDoc(normalizeKey(ch.oldPath), { external: 'deleted' });
+    // Both ends of a rename are looked up on disk: the old name may exist again (backup-then-replace), and the new name
+    // may be an open file that another tool saved by renaming a temporary file over it.
+    const from = ch.type === 'renamed' && ch.oldPath ? getDoc(ch.oldPath) : undefined;
+    if (from) await refresh(from);
     const doc = getDoc(ch.path);
-    if (!doc) continue;
-    if (ch.type === 'deleted') {
-      patchDoc(doc.key, { external: 'deleted' });
-      continue;
-    }
-    if (ch.type === 'renamed') continue;
-    const st = await platform.fs.stat(ch.path);
-    if (!st) {
-      patchDoc(doc.key, { external: 'deleted' });
-      continue;
-    }
-    if (Math.abs(st.mtimeMs - doc.mtimeMs) < 1 && getDocState(doc.path)?.external !== 'deleted') continue; // our own write
-    if (getDocState(doc.path)?.dirty || getSetting<string>('system.fileReload') === 'prompt') patchDoc(doc.key, { external: 'changed' });
-    else await reloadDoc(doc.path).catch((err) => log.warn('reload failed', err));
+    if (!doc || doc === from) continue;
+    if (ch.type === 'deleted') patchDoc(doc.key, { external: 'deleted' });
+    else await refresh(doc);
   }
   if (editorConfigChanged) void refreshEditorConfig();
 }
