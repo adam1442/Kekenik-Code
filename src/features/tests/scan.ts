@@ -2,6 +2,7 @@ import { parseCs } from '@/features/xaml/project/csindex/parser';
 import type { CsAttribute, CsMember, CsType } from '@/features/xaml/project/csindex/types';
 import type { ProjectModel } from '@/features/project/types';
 import type { ClassLoc, Framework, ProjectTests, TestEntry } from './types';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 /** Static discovery: attribute scan through the CsIndex parser (no build needed). Pure functions + one bounded file walk. */
 const TEST_ATTRS: Record<Framework, ReadonlySet<string>> = {
@@ -12,7 +13,7 @@ const TEST_ATTRS: Record<Framework, ReadonlySet<string>> = {
 const DATA_ATTRS = new Set(['Theory', 'InlineData', 'MemberData', 'ClassData', 'TestCase', 'TestCaseSource', 'DataRow', 'DynamicData', 'DataTestMethod', 'Values', 'Range', 'Combinatorial']);
 const SKIP_ATTRS = new Set(['Ignore', 'Explicit']);
 const QUICK = /\[\s*(?:[\w.]+\.)?(?:Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|InlineData|MemberData|DataRow)(?:Attribute)?\b/;
-const SKIP_DIRS = new Set(['bin', 'obj', 'node_modules', '.git', '.vs', '.idea', 'packages', 'TestResults']);
+const SKIP_DIRS = ignoredDirSet('packages', 'TestResults');
 
 export function detectFrameworks(m: Pick<ProjectModel, 'packageRefs' | 'properties'>): { frameworks: Framework[]; isTest: boolean } {
   const ids = m.packageRefs.map((p) => p.id.toLowerCase());

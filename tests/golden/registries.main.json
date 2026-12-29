@@ -9677,9 +9677,10 @@
       "default": [
         "bin",
         "obj",
-        ".git",
+        ".vs",
+        ".idea",
         "node_modules",
-        ".vs"
+        ".git"
       ],
       "title": "Ignored folders / patterns",
       "category": [

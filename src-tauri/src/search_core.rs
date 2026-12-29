@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::ignored_dirs::IGNORED_DIRS;
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, WINDOWS_1256};
 use globset::{GlobBuilder, GlobMatcher};
 use ignore::WalkBuilder;
@@ -34,8 +35,6 @@ const MATCH_BATCH: usize = 200;
 const FILE_BATCH: usize = 2000;
 const FLUSH_EVERY: Duration = Duration::from_millis(40);
 
-/// Directories that are never searched (unless `respect_gitignore` is off, then only `.git`).
-const SKIP_DIRS: [&str; 6] = ["bin", "obj", "node_modules", ".vs", ".idea", ".git"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -229,7 +228,7 @@ impl Prune {
         }
         let rel = rel_of(&self.root, path);
         if self.respect {
-            if SKIP_DIRS.contains(&lname.as_str()) {
+            if IGNORED_DIRS.contains(&lname.as_str()) {
                 return false;
             }
             // Old-style NuGet `packages/` next to a .sln, and Kekenik's own portable cache.

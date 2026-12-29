@@ -1,4 +1,5 @@
 import { fileKey, normalizePath, segmentsOf } from './pathKey';
+import { ignoredDirSet, NUGET_DIRS } from '@/platform/ignoredDirs';
 
 /**
  * Source Resolution Service: maps what the host reports (`{file,line}` from the PDB, or only `{type,member}`) to a file of the
@@ -202,7 +203,7 @@ export function lineOfMember(text: string, token: string): number | null {
   return null;
 }
 
-const SKIP = new Set(['bin', 'obj', '.git', 'node_modules', '.vs', '.idea', 'packages', '.nuget']);
+const SKIP = ignoredDirSet(...NUGET_DIRS);
 const SRC_EXT = /\.(cs|vb|fs|xaml|razor|cshtml)$/i;
 
 /** Bounded breadth-first listing of source files (never the whole disk: 20 000 entries / depth 12). */

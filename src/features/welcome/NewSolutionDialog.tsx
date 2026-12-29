@@ -13,6 +13,7 @@ import type { DotnetTemplate } from '@/features/dotnet/templateCatalog';
 import { EditorService } from '@/features/editor/service/EditorService';
 import { dirname, join } from '@/platform/path';
 import { createFromRequest, DEFAULT_OPTIONS, plan, validateName, validatePaths, type NewRequest, type Step, type TemplateOptions } from './newProject';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
 const LOC_KEY = 'newSolution.lastLocation';
 const CANDIDATE_TFMS = ['net11.0', 'net10.0', 'net9.0', 'net8.0'];
@@ -50,7 +51,7 @@ export function NewSolutionDialog({ mode, existingSolution, location, close }: N
       const sln = existingSolution ?? '';
       const slnDir = sln ? dirname(sln) : '';
       setReq((r) => ({ ...r, location: location || slnDir }));
-      if (slnDir) void platform().fs.readDir(slnDir).then((es) => setSubdirs(es.filter((e) => e.kind === 'dir' && !e.name.startsWith('.') && !['bin', 'obj', 'node_modules', 'packages', 'TestResults'].includes(e.name)).map((e) => e.name).sort((a, b) => a.localeCompare(b)))).catch(() => setSubdirs([]));
+      if (slnDir) void platform().fs.readDir(slnDir).then((es) => setSubdirs(es.filter((e) => e.kind === 'dir' && !e.name.startsWith('.') && !ignoredDirList('packages', 'TestResults').includes(e.name)).map((e) => e.name).sort((a, b) => a.localeCompare(b)))).catch(() => setSubdirs([]));
     } else if (!location) void (async () => {
       const saved = await platform().store.get<string>(LOC_KEY);
       const home = (await platform().system.info()).homeDir.replace(/\\/g, '/');

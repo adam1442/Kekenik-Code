@@ -19,6 +19,7 @@ import { registerFileIcons } from '../fileIcons';
 import type { HostDocument, HostEnv, PluginSettingDefinition } from '../host/env';
 import * as bridge from './monacoBridge';
 import { createStatusBarItem } from './statusItems';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 const capitalise = (s: string): string => (s.length <= 1 ? s.toUpperCase() : s[0].toUpperCase() + s.slice(1).toLowerCase());
 /** `ctrl+shift+k` → `Ctrl+Shift+K` (the keymap's notation); chords stay space separated. */
@@ -36,7 +37,7 @@ function toHostDocument(doc: Doc): HostDocument {
   };
 }
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'bin', 'obj', '.vs']);
+const SKIP_DIRS = ignoredDirSet();
 
 /** Binds the plugin host to the real application registries. Everything heavy is behind lazy imports/`whenMonaco`. */
 export function createAppEnv(platform: Platform): HostEnv {

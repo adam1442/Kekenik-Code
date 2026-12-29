@@ -536,7 +536,12 @@ fn contains_seq(hay: &[String], needle: &[String]) -> bool {
 
 impl IgnoreSet {
     fn new(root: &Path, user: &[String]) -> Self {
-        let mut rel: Vec<Vec<String>> = ["node_modules", "bin", "obj", ".vs"].iter().map(|s| segs(s)).collect();
+        // `.git` itself is not ignored here (its `objects`/`lfs` are, below): the app watches git state.
+        let mut rel: Vec<Vec<String>> = crate::ignored_dirs::IGNORED_DIRS
+            .iter()
+            .filter(|n| !crate::ignored_dirs::VCS_DIRS.contains(*n))
+            .map(|s| segs(s))
+            .collect();
         let abs = vec![segs(".git/objects"), segs(".git/lfs")];
         if root.file_name().map(|n| n == ".git").unwrap_or(false) {
             rel.push(segs("objects"));

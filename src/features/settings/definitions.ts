@@ -1,4 +1,5 @@
 import type { SettingDefinition, SettingType } from './types';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
 const AB = 'Appearance & Behavior';
 
@@ -61,7 +62,7 @@ export const OWN_DEFINITIONS: SettingDefinition[] = [
   d('memory.lspPrompt', 'boolean', true, 'Offer to restart the language server when it exceeds its memory cap', MEM, { group: 'Budgets' }),
 
   d('explorer.confirmDelete', 'boolean', true, 'Confirm before deleting files and folders', EXPL, { description: 'Explorer ▸ Delete asks first. Turn off to delete immediately (Undo is not available for Explorer deletes).', group: 'Confirmations' }),
-  d('explorer.hiddenNames', 'string[]', ['bin', 'obj', '.vs', '.idea', 'node_modules', '.git'], 'Hidden names', EXPL, { description: 'One name per line. Matching files and folders are hidden unless “Show hidden files” is on (bin/obj have their own option).', group: 'Hidden items' }),
+  d('explorer.hiddenNames', 'string[]', ignoredDirList(), 'Hidden names', EXPL, { description: 'One name per line. Matching files and folders are hidden unless “Show hidden files” is on (bin/obj have their own option).', group: 'Hidden items' }),
   d('system.fileReload', 'enum', 'reload', 'When an open file changes on disk', SYSTEM, { enum: ['reload', 'prompt'], enumLabels: { reload: 'Reload silently when it has no unsaved changes', prompt: 'Always ask (show the banner)' }, description: 'Files with unsaved changes always show the Reload / Keep mine banner.', group: 'Files' }),
   d('search.persianVariants', 'boolean', true, 'Match Persian/Arabic variants by default', SEARCHC, { description: 'Find in Files and the Text tab of Search Everywhere treat ك=ک, ي=ی, Arabic/Persian digits and ZWNJ as equal. The ی toggle in the Find popup overrides it per search.', group: 'Persian' }),
 

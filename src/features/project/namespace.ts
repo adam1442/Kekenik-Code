@@ -8,6 +8,7 @@
  */
 import { relative } from '@/platform/path';
 import { supportsFileScopedNamespaces } from './tfm';
+import { BUILD_DIRS } from '@/platform/ignoredDirs';
 
 export const CS_RESERVED_KEYWORDS: ReadonlySet<string> = new Set(
   ('abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while').split(' '),
@@ -17,7 +18,7 @@ const ID_PART = /[\p{L}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}\p{Cf}]/u;
 const ID_START = /[\p{L}\p{Nl}_]/u;
 
 /** Folder names that never contribute a namespace segment. */
-export const NAMESPACE_IGNORED_FOLDERS: ReadonlySet<string> = new Set(['bin', 'obj']);
+export const NAMESPACE_IGNORED_FOLDERS: ReadonlySet<string> = new Set(BUILD_DIRS);
 
 export function isValidIdentifier(s: string): boolean {
   if (!s || CS_RESERVED_KEYWORDS.has(s)) return false;

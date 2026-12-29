@@ -7,6 +7,7 @@ mod dialog;
 pub mod events;
 mod fs;
 mod http;
+mod ignored_dirs;
 mod job;
 mod logging;
 mod paths;

@@ -4,8 +4,9 @@ import { isUnder, normalize, relative } from '../path';
 import type { SearchMatch, SearchQuery, SearchService } from '../types';
 import { findMultiline } from '../multiline';
 import type { MemoryFs } from './memoryFs';
+import { ignoredDirList } from '../ignoredDirs';
 
-const ALWAYS_SKIP = ['.git', 'bin', 'obj', 'node_modules'];
+const ALWAYS_SKIP = ignoredDirList();
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

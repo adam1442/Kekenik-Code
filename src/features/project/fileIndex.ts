@@ -11,13 +11,14 @@ import { notify } from '@/state/notifications.store';
 import { create } from 'zustand';
 import { workspaceWatcher } from './workspaceWatcher';
 import type { FsChange } from '@/platform/types';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
 export type FileIndexState = 'idle' | 'indexing' | 'ready' | 'capped';
 export const FILE_INDEX_CAP = 300_000;
 const CHUNK = 2000;
 /** Watcher changes kept while the first scan runs; more than this → the scan is repeated instead (M-07). */
 const MAX_QUEUED = 100_000;
-const BASE_EXCLUDE = ['.git', 'node_modules', 'bin', 'obj', '.vs', '.idea'];
+const BASE_EXCLUDE = ignoredDirList();
 
 export const useFileIndexState = create<{ state: FileIndexState; count: number }>(() => ({ state: 'idle', count: 0 }));
 const yieldMain = (): Promise<void> => new Promise((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 50 }) : setTimeout(r, 0)));

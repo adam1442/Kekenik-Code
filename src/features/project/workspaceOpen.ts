@@ -14,8 +14,9 @@ import { isProjectFile, projectService } from './projectService';
 import { forgetLastWorkspace, loadSession, readLastWorkspace, rememberLastWorkspace } from './session';
 import { PROJECT_EXTS, SOLUTION_EXTS, type ProjectRef, type WorkspaceDescriptor } from './types';
 import { workspaceWatcher } from './workspaceWatcher';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'bin', 'obj', '.vs', '.idea']);
+const SKIP_DIRS = ignoredDirSet();
 const RUNNABLE = new Set(['console', 'web', 'wpf', 'winforms', 'worker', 'maui', 'blazor']);
 const isSolutionFile = (p: string): boolean => (SOLUTION_EXTS as readonly string[]).includes(extname(p).toLowerCase());
 const stem = (p: string): string => basename(p, extname(p));

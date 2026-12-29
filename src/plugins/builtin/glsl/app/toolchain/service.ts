@@ -24,6 +24,7 @@ import { compileContext, dataDir, detectTools, readSource, targetFor, toolMap, v
 import { appendOutput, useTools } from './store';
 import type { BatchRow, ToolsTab } from './store';
 import { linkOf, links, openView, viewPathFor, writeView } from './views';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 export const TOOL_WINDOW = 'glsl.tools';
 
@@ -254,7 +255,7 @@ export const validateMatrix = (path: string): Promise<void> =>
     useTools.setState({ matrix: { path, rows: await compileMatrix(compileContext(), source, validationSettings()) } });
   });
 
-const SKIP = new Set(['.git', 'bin', 'obj', 'node_modules', '.kekenik']);
+const SKIP = ignoredDirSet('.kekenik');
 const MAX_SHADERS = 2000;
 
 export async function workspaceShaders(root: string): Promise<string[]> {
