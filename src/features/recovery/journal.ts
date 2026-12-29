@@ -14,6 +14,7 @@ import type { JournalEntry } from './types';
 const log = createLogger('recovery.journal');
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const written = new Map<string, { dir: string; name: string; bytes: number }>();
+const removing = new Map<string, Promise<void>>();
 let warnedCap = false;
 const enc = new TextEncoder();
 
@@ -23,13 +24,17 @@ export async function recoveryRoot(): Promise<string> {
 
 const nameOf = (key: string): string => `${cyrb53(key)}.json`;
 
-async function write(path: string): Promise<void> {
+/** `false` = the buffer has unsaved changes that are NOT in the journal. */
+async function write(path: string): Promise<boolean> {
   const doc = getDoc(path);
   const st = getDocState(path);
-  if (!doc || !st) return;
-  if (!st.dirty) return void (await remove(doc.key));
+  if (!doc || !st) return true;
+  if (!st.dirty) {
+    await remove(doc.key);
+    return true;
+  }
   const text = doc.model.getValue();
-  if (text.length > 8_000_000) return;
+  if (text.length > 8_000_000) return false;
   const entry: JournalEntry = { v: 1, path, text, encoding: st.encoding, bom: st.bom, eol: st.eol, savedAt: Date.now(), diskMtime: doc.mtimeMs, diskSize: st.sizeBytes };
   const bytes = enc.encode(JSON.stringify(entry));
   const prev = written.get(doc.key)?.bytes ?? 0;
@@ -40,13 +45,14 @@ async function write(path: string): Promise<void> {
       warnedCap = true;
       notify({ kind: 'warning', title: 'Recovery journal is full', message: 'Unsaved changes of some files are no longer journaled. Save your work or raise the cap in Settings ▸ Editor ▸ Hot Exit & Recovery.', timeoutMs: 8000 });
     }
-    return;
+    return false;
   }
   const dir = join(await recoveryRoot(), wsHashFor(path));
   const fs = (await platformReady).fs;
   await fs.mkdir(dir, true);
   await fs.writeBytes(join(dir, nameOf(doc.key)), bytes, { atomic: true });
   written.set(doc.key, { dir, name: nameOf(doc.key), bytes: bytes.length });
+  return true;
 }
 
 export async function remove(key: string): Promise<void> {
@@ -54,9 +60,11 @@ export async function remove(key: string): Promise<void> {
   if (t) clearTimeout(t);
   timers.delete(key);
   const w = written.get(key);
-  if (!w) return;
+  if (!w) return removing.get(key); // a removal may still be on its way to the disk
   written.delete(key);
-  await (await platformReady).fs.remove(join(w.dir, w.name)).catch(() => undefined);
+  const done = platformReady.then((p) => p.fs.remove(join(w.dir, w.name))).catch(() => undefined).then(() => void removing.delete(key));
+  removing.set(key, done);
+  return done;
 }
 
 function arm(doc: Doc): void {
@@ -74,15 +82,21 @@ export function installJournal(): void {
   docEvents.disposed.event((key) => void remove(key));
 }
 
-/** Writes every dirty buffer now (exit with hot exit, or before the app hangs on purpose). */
-export async function flushJournal(): Promise<void> {
+/** Writes every dirty buffer now (exit with hot exit, or before the app hangs on purpose). Returns the paths that could not be journaled. */
+export async function flushJournal(): Promise<string[]> {
+  const failed: string[] = [];
   for (const doc of listDocs()) {
     if (!getDocState(doc.path)?.dirty) continue;
     const t = timers.get(doc.key);
     if (t) clearTimeout(t);
     timers.delete(doc.key);
-    await write(doc.path).catch((e) => log.warn('flush failed', e));
+    const ok = await write(doc.path).catch((e) => {
+      log.warn('flush failed', e);
+      return false;
+    });
+    if (!ok) failed.push(doc.path);
   }
+  return failed;
 }
 
 /** All journal entries of the current workspace (and files outside any workspace). */

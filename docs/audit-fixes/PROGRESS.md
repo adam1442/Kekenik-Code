@@ -14,7 +14,7 @@
 | C-03 | انجام شد | `2ecde95`، `6a14e4a` | `src/features/explorer/__tests__/fileOpsDelete.test.ts` | همه‌ی تب‌های زیر مسیرها با یک `closeTabs` و یک سؤال بسته می‌شوند؛ Cancel یا ذخیره‌ی ناموفق کل حذف را متوقف می‌کند؛ روی ویندوز `toTrash` به Recycle Bin می‌رود (`trash.rs`، بدون crate جدید) |
 | C-04 | انجام شد | `96ee6f0` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | `renameDoc`: مدل جدید با URI جدید و همان متن، EOL، encoding، BOM و وضعیت dirty؛ مدل و ژورنال قدیم حذف می‌شوند؛ undo history منتقل نمی‌شود؛ Rename روی مسیری که سند dirty دارد رد می‌شود |
 | C-05 | انجام شد | `bf16e56` | `src/features/editor/service/__tests__/saveConflict.test.ts` | autosave فایلِ تغییرکرده/حذف‌شده روی دیسک را (حتی قبل از خبر watcher) نمی‌نویسد؛ ذخیره‌ی دستی دیالوگ Overwrite / Reload / Compare / Cancel دارد؛ «Keep mine» mtime واقعی دیسک را می‌پذیرد؛ اعمال نتیجه‌ی Merge بدون سؤال بازنویسی می‌کند |
-| C-06 | در انتظار | - | - | - |
+| C-06 | انجام شد | (این commit) | `src/features/recovery/__tests__/exitJournal.test.ts` | `write`/`flushJournal` نتیجه برمی‌گردانند؛ اگر سندی ژورنال نشود (بیش از ۸ میلیون کاراکتر، سقف، خطای نوشتن) Save / Don't Save / Cancel برای همان فایل‌ها نشان داده می‌شود و بقیه در ژورنال می‌مانند |
 | H-01 | در انتظار | - | - | - |
 | H-02 | در انتظار | - | - | - |
 | H-03 | انجام شد | `a8ec8d0` | `src/features/cleanup/__tests__/formatOnSaveSettings.test.ts` | هر formatter تنظیم خودش را بررسی می‌کند؛ `editor.formatOnSave` حذف و به `format.onSave=lsp` منتقل شد (در load و import)؛ `format.onSave` حالا scope `workspace` دارد؛ golden registries به‌روز شد |
