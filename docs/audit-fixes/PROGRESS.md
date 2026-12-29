@@ -32,7 +32,7 @@
 | M-09 | در انتظار | - | - | - |
 | M-10 | در انتظار | - | - | - |
 | M-11 | در انتظار | - | - | - |
-| I-01 | انجام شد؛ در انتظار تأیید CI | `fix(I-01)` | `tests/ciRustTests.test.ts` | job «rust tests (windows)» در `ci-check.yml`: `cargo test --locked`؛ `cargo clippy` فعلاً `continue-on-error` |
+| I-01 | انجام شد؛ CI سبز | `1feda5f` | `tests/ciRustTests.test.ts` | job «rust tests (windows)» در `ci-check.yml`: `cargo test --locked`؛ `cargo clippy` فعلاً `continue-on-error` |
 | I-02 | در انتظار | - | - | - |
 | D-01 | در انتظار | - | - | - |
 | D-02 | در انتظار | - | - | - |
@@ -45,3 +45,11 @@
 | L-04 | در انتظار | - | - | - |
 | L-05 | در انتظار | - | - | - |
 | L-06 | در انتظار | - | - | - |
+
+## یادداشت‌ها
+
+### مرحله 0 (I-01)
+- CI برای `1feda5f` (run 52509248889، تلاش دوم): همه‌ی jobها سبز. در «rust tests (windows)»، 30 تست pass شد (از جمله `search_core`).
+- تلاش اول: «fixture accuracy (.NET 10)» در `CpuAccuracyTests.CpuRatio_splits_75_25_and_points_at_the_source` (net10.0، خط 73) fail شد و با اجرای دوباره، بدون تغییر کد، pass شد. تست ناپایدار (flaky) و خارج از محدوده‌ی I-01 است.
+- `cargo clippy` بدون خطا و با 8 هشدار تمام می‌شود؛ پس از رفع آن‌ها می‌توان `continue-on-error` را برداشت (و `-D warnings` افزود).
+- manifest مربوط به Common Controls v6 فقط در CI کنار باینری تست گذاشته می‌شود (`build.rs` تغییر نکرده). احتمالاً `cargo test` محلی روی ویندوز بدون آن با خطای `0xC0000139` اجرا نمی‌شود (در این ریپو آزمایش نشده).
