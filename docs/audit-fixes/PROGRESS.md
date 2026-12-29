@@ -31,7 +31,7 @@
 | M-08 | در انتظار | - | - | - |
 | M-09 | در انتظار | - | - | - |
 | M-10 | در انتظار | - | - | - |
-| M-11 | در انتظار | - | - | - |
+| M-11 | انجام شد | `fix(M-11)` | `src/features/editor/service/__tests__/autosaveFormat.test.ts` | ذخیره‌ی خودکار (هر دو حالت onBlur و afterDelay) با `auto:true`: بدون formatter و بدون dotnet format پس از ذخیره؛ خطوط دارای cursor از Trim و final newline مستثنا هستند |
 | I-01 | انجام شد؛ CI سبز | `1feda5f` | `tests/ciRustTests.test.ts` | job «rust tests (windows)» در `ci-check.yml`: `cargo test --locked`؛ `cargo clippy` فعلاً `continue-on-error` |
 | I-02 | در انتظار | - | - | - |
 | D-01 | در انتظار | - | - | - |

@@ -26,21 +26,24 @@ export function registerFormatter(fn: Formatter): IDisposable {
 }
 
 /** Fired after every successful save with the exact bytes written (Local History, format-on-save follow-ups). */
-export const saveEvents = { afterSave: new Emitter<{ path: string; bytes: Uint8Array }>() };
+export const saveEvents = { afterSave: new Emitter<{ path: string; bytes: Uint8Array; auto?: boolean }>() };
 
 export interface SaveOptions {
   encoding?: EncodingId;
   bom?: boolean;
   /** Skip format / trim / final newline (used by "Save with encoding"). */
   raw?: boolean;
-  /** Autosave: never asks, and never writes over a file that changed or disappeared on disk. */
+  /** Autosave: no formatting, caret lines are not trimmed, never asks, and never writes over a file that changed or disappeared on disk. */
   auto?: boolean;
   /** The caller already decided that the buffer replaces whatever is on disk (merge result). */
   overwrite?: boolean;
 }
 
-/** Trailing-whitespace and final-newline edits are applied as a normal (undoable) edit BEFORE encoding. */
-async function applyWhitespaceEdits(path: string): Promise<void> {
+/**
+ * Trailing-whitespace and final-newline edits are applied as a normal (undoable) edit BEFORE encoding.
+ * `keepCaretLines`: an autosave fires while the user is in the middle of typing, so lines with a caret stay as they are.
+ */
+async function applyWhitespaceEdits(path: string, keepCaretLines: boolean): Promise<void> {
   const doc = getDoc(path);
   if (!doc) return;
   const monaco = await loadMonaco();
@@ -48,9 +51,12 @@ async function applyWhitespaceEdits(path: string): Promise<void> {
   const trim = doc.props.trim_trailing_whitespace ?? s.trimWhitespace;
   const finalNl = doc.props.insert_final_newline ?? s.finalNewline;
   const model = doc.model;
+  const caretLines = new Set<number>(
+    keepCaretLines ? monaco.editor.getEditors().filter((e) => e.getModel() === model).flatMap((e) => (e.getSelections() ?? []).map((s) => s.positionLineNumber)) : [],
+  );
   const ops: editor.IIdentifiedSingleEditOperation[] = [];
-  if (trim) for (const m of model.findMatches('[ \\t]+$', false, true, false, null, false)) ops.push({ range: m.range, text: '' });
-  if (finalNl) {
+  if (trim) for (const m of model.findMatches('[ \\t]+$', false, true, false, null, false)) if (!caretLines.has(m.range.startLineNumber)) ops.push({ range: m.range, text: '' });
+  if (finalNl && !caretLines.has(model.getLineCount())) {
     const last = model.getLineCount();
     const col = model.getLineMaxColumn(last);
     if (col > 1) ops.push({ range: new monaco.Range(last, col, last, col), text: model.getEOL() });
@@ -97,7 +103,7 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
     const monaco = await loadMonaco();
     const platform = await platformReady;
     if (!opts.raw) {
-      if (getEditorSettings().formatOnSave || getSetting<string>('format.onSave') !== 'off') {
+      if (!opts.auto && (getEditorSettings().formatOnSave || getSetting<string>('format.onSave') !== 'off')) {
         for (const f of formatters) {
           try {
             await f({ path, model: doc.model });
@@ -106,7 +112,7 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
           }
         }
       }
-      await applyWhitespaceEdits(path);
+      await applyWhitespaceEdits(path, !!opts.auto);
     }
     const encoding = opts.encoding ?? st.encoding;
     const bom = opts.bom ?? st.bom;
@@ -143,7 +149,7 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
       patchDoc(doc.key, { dirty: doc.model.getAlternativeVersionId() !== version, encoding, bom, external: 'none', sizeBytes: bytes.length });
       docEvents.dirtyChanged.fire(doc);
     }
-    saveEvents.afterSave.fire({ path, bytes });
+    saveEvents.afterSave.fire({ path, bytes, auto: opts.auto });
     return true;
   } catch (err) {
     log.error('save failed', err);
