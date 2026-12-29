@@ -4,11 +4,11 @@
 
 | شناسه | وضعیت | commit | تست | توضیح |
 |---|---|---|---|---|
-| N-01 | انجام شد | `fix(N-01)` | `src/features/editor/ui/__tests__/diffLayout.test.ts` | `.kk-hist-diff` به flex column تبدیل شد؛ `DiffView` خودش `diff.css` را import می‌کند و `height:100%` دارد. بررسی در Chromium: History از 0 به 420px، Recovery از 0 به 521px؛ Overlay/Compare/Log غیرصفر |
-| N-02 | انجام شد | `fix(N-02)` | `src/features/editor/ui/__tests__/diffView.test.tsx` | خطای باز کردن سمت working داخل پنجره نمایش داده می‌شود و ادیتور/مدل‌ها dispose می‌شوند؛ سند read-only در diff هم read-only است |
-| N-03 | انجام شد | `fix(N-03)` | `src/features/git/__tests__/dialogErrors.test.tsx` | متن خطای git و دکمه‌ی Retry در Compare، فهرست فایل‌های تغییرکرده و Merge |
-| N-04 | انجام شد | `fix(N-04)` | `src/features/editor/ui/__tests__/diffView.test.tsx` | با تست تأیید شد؛ سند dirty بدون تب هنگام بستن diff (یا عوض شدن فایل) در تب پس‌زمینه باز می‌شود و اعلان می‌دهد |
-| N-05 | انجام شد | `fix(N-05)` | `src/features/git/__tests__/mergeApply.test.tsx` | race با تست تأیید شد (بافر قدیمی روی نتیجه نوشته می‌شد)؛ برای فایل باز، نتیجه در مدل نوشته و با `saveDoc` ذخیره می‌شود؛ برای بافر dirty قبل از باز کردن Merge هشدار داده می‌شود |
+| N-01 | انجام شد | `d30148f` | `src/features/editor/ui/__tests__/diffLayout.test.ts` | `.kk-hist-diff` به flex column تبدیل شد؛ `DiffView` خودش `diff.css` را import می‌کند و `height:100%` دارد. بررسی در Chromium: History از 0 به 420px، Recovery از 0 به 521px؛ Overlay/Compare/Log غیرصفر |
+| N-02 | انجام شد | `f69d737` | `src/features/editor/ui/__tests__/diffView.test.tsx` | خطای باز کردن سمت working داخل پنجره نمایش داده می‌شود و ادیتور/مدل‌ها dispose می‌شوند؛ سند read-only در diff هم read-only است |
+| N-03 | انجام شد | `a8d8fdf` | `src/features/git/__tests__/dialogErrors.test.tsx` | متن خطای git و دکمه‌ی Retry در Compare، فهرست فایل‌های تغییرکرده و Merge |
+| N-04 | انجام شد | `b07bcbf` | `src/features/editor/ui/__tests__/diffView.test.tsx` | با تست تأیید شد؛ سند dirty بدون تب هنگام بستن diff (یا عوض شدن فایل) در تب پس‌زمینه باز می‌شود و اعلان می‌دهد |
+| N-05 | انجام شد | `abb7e51` | `src/features/git/__tests__/mergeApply.test.tsx` | race با تست تأیید شد (بافر قدیمی روی نتیجه نوشته می‌شد)؛ برای فایل باز، نتیجه در مدل نوشته و با `saveDoc` ذخیره می‌شود؛ برای بافر dirty قبل از باز کردن Merge هشدار داده می‌شود |
 | C-01 | در انتظار | - | - | - |
 | C-02 | در انتظار | - | - | - |
 | C-03 | در انتظار | - | - | - |
@@ -58,3 +58,4 @@
 - N-01 در Chromium headless با harness موقت (commit نشده) و platform وب بررسی شد، نه در WebView2 ویندوز.
 - مشاهده‌شده و خارج از محدوده (اصلاح نشده): `MergeDialog` برای فایلی که در ادیتور باز **نیست** نتیجه را همیشه UTF-8 بدون BOM می‌نویسد؛ encoding اصلی (مثلاً UTF-8 با BOM یا windows-1256) حفظ نمی‌شود. برای فایل باز، encoding سند حفظ می‌شود.
 - مشاهده‌شده و اصلاح نشده: `CliGitService.readFile` برای هر exit غیرصفر `null` برمی‌گرداند، پس بعضی خطاهای `git show` هنوز به‌صورت سمت خالی دیده می‌شوند (برای تعارض‌های حذف/تغییر، `null` رفتار درست است).
+- CI برای `abb7e51` (run 52522911563): همه‌ی jobها سبز. `npm test` محلی: 143 فایل pass (1 skip)، 4773 تست pass، 324 skip.
