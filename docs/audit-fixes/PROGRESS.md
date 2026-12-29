@@ -21,7 +21,7 @@
 | H-04 | انجام شد | `a6be053` | `src/features/editor/service/__tests__/trimWhitespace.test.ts` | سقف 999 برداشته شد؛ در `.cs`/`.csx` خطوطی که داخل رشته‌ی verbatim/raw تمام می‌شوند دست نمی‌خورند؛ خطای tokenizer در `@""""` (raw فرض می‌شد) اصلاح شد |
 | H-05 | در انتظار | - | - | - |
 | H-06 | در انتظار | - | - | - |
-| M-01 | در انتظار | - | - | - |
+| M-01 | انجام شد | `COMMIT` | تست‌های Rust در `search_core.rs`: `utf16_files_are_searched_not_skipped_as_binary`، `windows_1256_files_are_decoded_like_the_editor`، `valid_utf8_persian_and_bom_keep_their_columns`، `nul_bytes_outside_utf16_are_still_binary` | `scan_file` مثل `decodeBytes` عمل می‌کند: BOM، UTF-16 بدون BOM (همان آستانه‌ها)، UTF-8 معتبر، وگرنه Windows-1256 با `encoding_rs 0.8.35` (crate جدید؛ `Cargo.lock` به‌روز شد، فقط `cfg-if` وابسته). NUL در فایل غیر UTF-16 همچنان باینری است. ستون‌های جستجو حالا با ستون‌های برنامه‌ریزی Replace (C-01) یکی‌اند |
 | M-02 | در انتظار | - | - | - |
 | M-03 | در انتظار | - | - | - |
 | M-04 | انجام شد | `2cdbea4` | `src/features/editor/service/__tests__/watcherLifecycle.test.ts` | watcherهای در حال ساخت در Map نگه داشته می‌شوند؛ با `docEvents.disposed` هم prune می‌شود؛ watcher دیرآماده‌شده نشت نمی‌کند. همچنین باز شدن workspace دیگر پوشه‌ی والد را watch نمی‌کند (`<root>/.`) |
