@@ -102,3 +102,4 @@
 - در تست C-01 ستون‌ها 1-based هستند (UTF-8: 16، Windows-1256: 17)؛ اعداد 15/16 در شرح مورد 0-based بودند.
 - M-01: فایل UTF-16 با تشخیص بدون BOM همان آستانه‌های `sniffUtf16WithoutBom` ادیتور را دارد. فایل باینری با NUL که UTF-16 نیست هنوز رد می‌شود. فایل با BOM یا الگوی UTF-16 که در واقع باینری باشد (نادر) جستجو می‌شود.
 - مشاهده‌شده و اصلاح نشده: `cargo fmt --check` روی کل `src-tauri` از قبل تفاوت دارد (ریپو با rustfmt فرمت نشده)؛ فرمت فایل‌ها تغییر داده نشد.
+- CI برای `e73c36c` (run 52614106515، آخرین commit کد): همه‌ی jobها سبز. در «rust tests (windows)»، 39 تست pass شد (از جمله تست‌های جدید `search_core`). تلاش اول: «fixture accuracy (.NET 10)» با همان تست ناپایدار `CpuAccuracyTests.CpuRatio_splits_75_25_and_points_at_the_source` (net8.0) fail شد و با rerun بدون تغییر کد pass شد.
