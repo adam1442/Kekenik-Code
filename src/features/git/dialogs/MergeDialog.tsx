@@ -32,7 +32,7 @@ async function writeResult(abs: string, text: string): Promise<boolean> {
   doc.model.pushStackElement();
   doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text }], () => null);
   doc.model.pushStackElement();
-  return saveDoc(abs, { raw: true });
+  return saveDoc(abs, { raw: true, overwrite: true }); // the merge result is meant to replace the conflicted file
 }
 
 function MergeBody({ path, close }: { path: string; close(): void }) {

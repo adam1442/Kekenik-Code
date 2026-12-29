@@ -274,6 +274,18 @@ export async function reloadDoc(path: string, forced?: EncodingId): Promise<void
   docEvents.dirtyChanged.fire(doc);
 }
 
+/** `Doc.mtimeMs` of a document whose deleted file the user chose to keep: saving may create it again. */
+export const KEPT_DELETED = -1;
+
+/** "Keep mine" / "Keep": accept the current disk state as seen, so the next save overwrites (or recreates) it. */
+export async function keepBuffer(path: string): Promise<void> {
+  const doc = getDoc(path);
+  if (!doc) return;
+  const st = await (await platformReady).fs.stat(path);
+  doc.mtimeMs = st?.mtimeMs ?? KEPT_DELETED;
+  patchDoc(doc.key, { external: 'none' });
+}
+
 // ---------- lifecycle ----------
 export function disposeDoc(path: string): void {
   const key = docKey(path);

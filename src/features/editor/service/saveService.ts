@@ -8,7 +8,7 @@ import { notify } from '@/state/notifications.store';
 import { getEditorSettings } from '../editorSettings';
 import { encodeText, type EncodingId } from '../io/encoding';
 import { loadMonaco } from '../monaco/loader';
-import { docEvents, docKey, getDoc, getDocState, listDocs, patchDoc, useDocs } from './documents';
+import { docEvents, docKey, getDoc, getDocState, KEPT_DELETED, listDocs, patchDoc, reloadDoc, useDocs } from './documents';
 
 const log = createLogger('editor.save');
 
@@ -33,6 +33,10 @@ export interface SaveOptions {
   bom?: boolean;
   /** Skip format / trim / final newline (used by "Save with encoding"). */
   raw?: boolean;
+  /** Autosave: never asks, and never writes over a file that changed or disappeared on disk. */
+  auto?: boolean;
+  /** The caller already decided that the buffer replaces whatever is on disk (merge result). */
+  overwrite?: boolean;
 }
 
 /** Trailing-whitespace and final-newline edits are applied as a normal (undoable) edit BEFORE encoding. */
@@ -58,6 +62,15 @@ async function applyWhitespaceEdits(path: string): Promise<void> {
   }
 }
 
+/** `true` = overwrite the file. "Reload" and "Compare" are handled here and, like "Cancel", end the save. */
+async function resolveConflict(path: string): Promise<boolean> {
+  const { askSaveConflict } = await import('../ui/saveDialogs');
+  const choice = await askSaveConflict(path);
+  if (choice === 'reload') await reloadDoc(path);
+  else if (choice === 'compare') (await import('./EditorService')).EditorService.compareWithDisk(path);
+  return choice === 'overwrite';
+}
+
 /** Saves of one document run one after another, so an older snapshot can never land on disk after a newer one. */
 const queues = new Map<string, Promise<unknown>>();
 
@@ -75,6 +88,7 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
   const doc = getDoc(path);
   const st = getDocState(path);
   if (!doc || !st) return false;
+  if (opts.auto && (st.external !== 'none' || !st.dirty)) return false;
   if (st.readOnly) {
     notify({ kind: 'warning', title: 'Cannot save', message: `${path} is read-only.`, timeoutMs: 3000 });
     return false;
@@ -106,6 +120,20 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
     if (lossy > 0) {
       notify({ kind: 'warning', title: 'Some characters were replaced', message: `${lossy} character(s) cannot be represented in ${encoding} and were saved as “?”.` });
     }
+    // Last thing before the write: did someone else (git, another tool) touch the file? The watcher may not have told us yet.
+    const disk = await platform.fs.stat(path);
+    const external = getDocState(path)?.external;
+    const changed = !!disk && (external === 'changed' || Math.abs(disk.mtimeMs - doc.mtimeMs) >= 1);
+    if (opts.auto) {
+      const gone = !disk && doc.mtimeMs !== KEPT_DELETED;
+      if (changed || gone || external !== 'none') {
+        if (changed || gone) patchDoc(doc.key, { external: changed ? 'changed' : 'deleted' });
+        return false;
+      }
+    } else if (changed && !opts.overwrite) {
+      patchDoc(doc.key, { external: 'changed' });
+      if (!(await resolveConflict(path))) return false;
+    }
     await platform.fs.writeBytes(path, bytes, { atomic: true });
     const after = await platform.fs.stat(path);
     // The tab may have been closed and the model disposed in the meantime.
@@ -124,10 +152,10 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
   }
 }
 
-export async function saveAll(): Promise<number> {
-  const dirty = Object.values(useDocs.getState().docs).filter((d) => d.dirty && !d.readOnly);
+export async function saveAll(opts: Pick<SaveOptions, 'auto'> = {}): Promise<number> {
+  const dirty = Object.values(useDocs.getState().docs).filter((d) => d.dirty && !d.readOnly && !(opts.auto && d.external !== 'none'));
   let saved = 0;
-  for (const d of dirty) if (await saveDoc(d.path)) saved++;
+  for (const d of dirty) if (await saveDoc(d.path, opts)) saved++;
   return saved;
 }
 
@@ -135,7 +163,7 @@ export async function saveAll(): Promise<number> {
 export function installAutosave(): () => void {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const onBlur = (): void => {
-    if (getEditorSettings().autosave === 'onBlur') void saveAll();
+    if (getEditorSettings().autosave === 'onBlur') void saveAll({ auto: true });
   };
   const onVisibility = (): void => {
     if (document.visibilityState === 'hidden') onBlur();
@@ -151,7 +179,7 @@ export function installAutosave(): () => void {
       doc.key,
       setTimeout(() => {
         timers.delete(doc.key);
-        if (getDocState(doc.path)?.dirty) void saveDoc(doc.path);
+        void saveDoc(doc.path, { auto: true });
       }, s.autosaveDelay * 1000),
     );
   });
