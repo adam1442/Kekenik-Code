@@ -140,6 +140,17 @@ const fs = {
     put(p, b.slice());
   },
   readDir: async () => [],
+  /** Paths are flat keys here: a folder is every entry below its prefix. */
+  remove: async (p: string) => {
+    for (const k of [...disk.keys()]) if (k === p || k.startsWith(`${p}/`)) disk.delete(k);
+  },
+  rename: async (from: string, to: string) => {
+    for (const [k, v] of [...disk]) {
+      if (k !== from && !k.startsWith(`${from}/`)) continue;
+      disk.delete(k);
+      disk.set(to + k.slice(from.length), v); // a rename keeps the mtime
+    }
+  },
   watch: async () => () => {},
 };
 

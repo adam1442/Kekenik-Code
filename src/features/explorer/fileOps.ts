@@ -2,7 +2,9 @@ import { useBookmarks } from '@/features/bookmarks/store';
 import { historyHooks } from '@/features/history/hooks';
 /** File-system operations used by the Explorer (rename / move / copy with "Copy of …" / merge / delete) + open-tab retargeting. */
 import { platformReady } from '@/app/services';
+import { disposeDoc, getDocState, listDocs } from '@/features/editor/service/documents';
 import { EditorService } from '@/features/editor/service/EditorService';
+import { isPathOpen, useGroups } from '@/features/editor/service/groupsStore';
 import { basename, dirname, extname, fromFileUri, isUnder, join, normalizeKey } from '@/platform/path';
 import { syncLegacyProjects } from '../project/legacySync';
 import { useBreakpoints } from '../debug/breakpoints';
@@ -84,15 +86,25 @@ export async function renameEntry(src: string, newName: string): Promise<string>
   return target;
 }
 
-export async function deleteEntries(paths: string[], toTrash = true): Promise<void> {
+/**
+ * Deletes after closing every affected tab with ONE unsaved-changes question. Returns false, having deleted nothing,
+ * when the user cancels (or a requested save fails).
+ */
+export async function deleteEntries(paths: string[], toTrash = true): Promise<boolean> {
   const fs = (await platformReady).fs;
-  await historyHooks.beforeDelete(paths);
+  const doomed = (p: string): boolean => paths.some((root) => isUnder(root, p, true));
+  // A dirty document without a tab (edited by a tool) gets a background one, so it is part of the question.
+  for (const d of listDocs()) {
+    if (doomed(d.path) && getDocState(d.path)?.dirty && !isPathOpen(d.path)) await EditorService.openFile(d.path, { activate: false });
+  }
+  const tabs = Object.values(useGroups.getState().groups).flatMap((g) => g.tabs.filter((t) => doomed(t.path)).map((t) => ({ path: t.path, groupId: g.id })));
+  if (!(await EditorService.closeTabs(tabs))) return false;
+  await historyHooks.beforeDelete(paths); // after the question: "Save" changes what there is to snapshot
   for (const p of paths) {
-    for (const m of EditorService.listOpenModels()) {
-      const mp = fromFileUri(m.uri.toString());
-      if (isUnder(p, mp, true)) await EditorService.closeTab(mp).catch(() => false);
-    }
     await fs.remove(p, { recursive: true, toTrash });
+    // Closed clean documents linger for a grace period; their file is gone now.
+    for (const d of listDocs()) if (isUnder(p, d.path, true)) disposeDoc(d.path);
     await syncLegacyProjects(p, null);
   }
+  return true;
 }

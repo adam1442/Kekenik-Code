@@ -159,7 +159,7 @@ export const EditorService = {
       }
       return true;
     }
-    for (const i of items) await this.closeTab(i.path, i.groupId);
+    for (const i of items) if (!(await this.closeTab(i.path, i.groupId))) return false;
     return true;
   },
 
