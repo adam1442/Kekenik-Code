@@ -10,10 +10,10 @@
 | N-04 | انجام شد | `b07bcbf` | `src/features/editor/ui/__tests__/diffView.test.tsx` | با تست تأیید شد؛ سند dirty بدون تب هنگام بستن diff (یا عوض شدن فایل) در تب پس‌زمینه باز می‌شود و اعلان می‌دهد |
 | N-05 | انجام شد | `abb7e51` | `src/features/git/__tests__/mergeApply.test.tsx` | race با تست تأیید شد (بافر قدیمی روی نتیجه نوشته می‌شد)؛ برای فایل باز، نتیجه در مدل نوشته و با `saveDoc` ذخیره می‌شود؛ برای بافر dirty قبل از باز کردن Merge هشدار داده می‌شود |
 | C-01 | در انتظار | - | - | - |
-| C-02 | انجام شد | `fix(C-02)` | `src/features/editor/service/__tests__/saveRace.test.ts` | نسخه همراه متن گرفته می‌شود و `dirty` با آن مقایسه می‌شود؛ ذخیره‌های یک سند صف می‌شوند؛ بستن تب/پنجره اگر حین ذخیره تایپ شده باشد متوقف می‌شود |
+| C-02 | انجام شد | `3d5d8d7` | `src/features/editor/service/__tests__/saveRace.test.ts` | نسخه همراه متن گرفته می‌شود و `dirty` با آن مقایسه می‌شود؛ ذخیره‌های یک سند صف می‌شوند؛ بستن تب/پنجره اگر حین ذخیره تایپ شده باشد متوقف می‌شود |
 | C-03 | در انتظار | - | - | - |
 | C-04 | در انتظار | - | - | - |
-| C-05 | انجام شد | `fix(C-05)` | `src/features/editor/service/__tests__/saveConflict.test.ts` | autosave فایلِ تغییرکرده/حذف‌شده روی دیسک را (حتی قبل از خبر watcher) نمی‌نویسد؛ ذخیره‌ی دستی دیالوگ Overwrite / Reload / Compare / Cancel دارد؛ «Keep mine» mtime واقعی دیسک را می‌پذیرد؛ اعمال نتیجه‌ی Merge بدون سؤال بازنویسی می‌کند |
+| C-05 | انجام شد | `bf16e56` | `src/features/editor/service/__tests__/saveConflict.test.ts` | autosave فایلِ تغییرکرده/حذف‌شده روی دیسک را (حتی قبل از خبر watcher) نمی‌نویسد؛ ذخیره‌ی دستی دیالوگ Overwrite / Reload / Compare / Cancel دارد؛ «Keep mine» mtime واقعی دیسک را می‌پذیرد؛ اعمال نتیجه‌ی Merge بدون سؤال بازنویسی می‌کند |
 | C-06 | در انتظار | - | - | - |
 | H-01 | در انتظار | - | - | - |
 | H-02 | در انتظار | - | - | - |
@@ -25,13 +25,13 @@
 | M-02 | در انتظار | - | - | - |
 | M-03 | در انتظار | - | - | - |
 | M-04 | در انتظار | - | - | - |
-| M-05 | انجام شد | `fix(M-05)` | `src/features/editor/service/__tests__/reloadEol.test.ts` | EOL در Reload در هر دو جهت (بر اساس اکثریت) تنظیم و `savedVersion` بعد از آن گرفته می‌شود |
+| M-05 | انجام شد | `0069c4a` | `src/features/editor/service/__tests__/reloadEol.test.ts` | EOL در Reload در هر دو جهت (بر اساس اکثریت) تنظیم و `savedVersion` بعد از آن گرفته می‌شود |
 | M-06 | در انتظار | - | - | - |
 | M-07 | در انتظار | - | - | - |
 | M-08 | در انتظار | - | - | - |
 | M-09 | در انتظار | - | - | - |
-| M-10 | انجام شد | `fix(M-10)` | `src/features/editor/service/__tests__/saveLossy.test.ts` | ذخیره‌ی دستی: «Save as UTF-8» / «Save with ?» / Cancel؛ autosave چیزی نمی‌نویسد و برای هر سند یک بار هشدار می‌دهد |
-| M-11 | انجام شد | `fix(M-11)` | `src/features/editor/service/__tests__/autosaveFormat.test.ts` | ذخیره‌ی خودکار (هر دو حالت onBlur و afterDelay) با `auto:true`: بدون formatter و بدون dotnet format پس از ذخیره؛ خطوط دارای cursor از Trim و final newline مستثنا هستند |
+| M-10 | انجام شد | `7bc66b7` | `src/features/editor/service/__tests__/saveLossy.test.ts` | ذخیره‌ی دستی: «Save as UTF-8» / «Save with ?» / Cancel؛ autosave چیزی نمی‌نویسد و برای هر سند یک بار هشدار می‌دهد |
+| M-11 | انجام شد | `1f63329` | `src/features/editor/service/__tests__/autosaveFormat.test.ts` | ذخیره‌ی خودکار (هر دو حالت onBlur و afterDelay) با `auto:true`: بدون formatter و بدون dotnet format پس از ذخیره؛ خطوط دارای cursor از Trim و final newline مستثنا هستند |
 | I-01 | انجام شد؛ CI سبز | `1feda5f` | `tests/ciRustTests.test.ts` | job «rust tests (windows)» در `ci-check.yml`: `cargo test --locked`؛ `cargo clippy` فعلاً `continue-on-error` |
 | I-02 | در انتظار | - | - | - |
 | D-01 | در انتظار | - | - | - |
@@ -64,3 +64,4 @@
 - تست‌ها با Monaco و دیسک جعلی (`src/features/editor/service/__tests__/fakes.ts`) اجرا می‌شوند؛ رفتار دیالوگ‌ها و autosave در برنامه‌ی واقعی (Tauri/WebView2 و Monaco واقعی) آزمایش نشده است.
 - `npm test` محلی: 148 فایل pass (1 skip)، 4791 تست pass، 324 skip. `npm run typecheck` بدون خطا.
 - تشخیص تغییر خارجی بر اساس mtime است؛ اگر فقط mtime عوض شود (بدون تغییر محتوا) هم سؤال می‌شود. تغییری که بین آخرین `stat` و نوشتن رخ دهد تشخیص داده نمی‌شود.
+- CI برای `0069c4a` (run 52589113200): همه‌ی jobها سبز.
