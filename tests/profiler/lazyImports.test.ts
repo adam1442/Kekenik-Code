@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * Bundle budget: nothing of the profiler beyond a few tiny files may be reachable through STATIC imports from the
  * registration entry (which the main bundle loads). Everything else must hang off `import()` so it lands in lazy chunks.
- * (The build is a single file, so the Vite output cannot be inspected; the import graph is the proof.)
+ * (The import graph is the proof; since H-06 the build is code-split, so `npm run size` shows the result.)
  */
 const SRC = path.resolve(process.cwd(), 'src');
 const ENTRY = path.join(SRC, 'features/profiler/register.ts');

@@ -29,7 +29,7 @@ Not used on purpose: reqwest (big), trash (large `windows` feature set), tauri-p
 3. `#[tauri::command] async fn fs_write_bytes(request: Request<'_>)` (borrowed request in an async command) and `tokio::task::block_in_place` inside it (Tauri's runtime is multi-threaded).
 4. `generate_handler!` inside `fn handler() -> impl Fn(Invoke) -> bool`: closure parameter inference.
 5. `&mut JoinHandle` used as a `Future` in `process.rs` (needs `JoinHandle: Unpin`; true for the tokio variant).
-6. `tauri.conf.json` `dangerousDisableAssetCspModification: ["style-src"]` accepted (list form), and Tauri hashes the single inline module script produced by vite-plugin-singlefile for `script-src 'self'`. If the window is blank and the log/DevTools show CSP violations, this is the place.
+6. `tauri.conf.json` `dangerousDisableAssetCspModification: ["style-src"]` accepted (list form), and Tauri hashes the one inline script of `index.html` (theme boot) for `script-src 'self'`; the JS itself is code-split into `dist/assets/*.js` (H-06; no single-file plugin any more). If the window is blank and the log/DevTools show CSP violations, this is the place.
 7. `mainBinaryName` + `[[bin]] name = "KekenikCode"` produce `KekenikCode.exe`. The workflow falls back to any `*.exe` in the release folder and prints the folder contents.
 8. WebView2 `rAF` while the window is still hidden: the frontend races rAF with a 150 ms timer, and Rust has an 8 s watchdog.
 9. Tauri's built-in drag-region double-click toggles maximize (the toolbar's own handler is removed under Tauri).

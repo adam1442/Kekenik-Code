@@ -50,7 +50,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Upper bound only (the single-file Monaco bundle needs a big V8 heap); GitHub runners have 16 GB.
+  # Upper bound only (Rollup still has to render Monaco's ~5,300 modules in one build); GitHub runners have 16 GB.
   NODE_OPTIONS: --max-old-space-size=6144
 
 jobs:

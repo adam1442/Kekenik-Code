@@ -49,7 +49,7 @@ default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob
 style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:;
 connect-src 'self' ipc: http://ipc.localhost https://api.nuget.org https://*.nuget.org;
 ```
-No remote scripts anywhere. **The shipped `dist/index.html` is a single inlined file (template contract)** → inline `<script>` needs `'unsafe-inline'`/a hash. For the desktop build use a multi-chunk build (see `scripts/vite.report.config.mjs` — same sources, no singlefile plugin), which also gives real code-splitting and removes the need for `'unsafe-inline'` scripts. Monaco's editor worker is inlined as a blob → `worker-src blob:`.
+No remote scripts anywhere. **The shipped `dist/` is a normal code-split Vite build (H-06; `vite-plugin-singlefile` was removed)**: chunks are `dist/assets/*.js` (`script-src 'self'`), only the tiny theme-boot script in `index.html` is inline and Tauri hashes it, so no `'unsafe-inline'` script is needed. Monaco's editor worker is inlined as a blob → `worker-src blob:`.
 
 ## 6. Checklist for agent 9
 - [ ] Implement every command in §1; keep `PtyHandle.pid`, `ProcessHandle.pid`, `memory().childBytes` keyed by PID string.
