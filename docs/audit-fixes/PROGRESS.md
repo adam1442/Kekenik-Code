@@ -17,8 +17,8 @@
 | C-06 | در انتظار | - | - | - |
 | H-01 | در انتظار | - | - | - |
 | H-02 | در انتظار | - | - | - |
-| H-03 | انجام شد | - | `src/features/cleanup/__tests__/formatOnSaveSettings.test.ts` | هر formatter تنظیم خودش را بررسی می‌کند؛ `editor.formatOnSave` حذف و به `format.onSave=lsp` منتقل شد (در load و import)؛ `format.onSave` حالا scope `workspace` دارد؛ golden registries به‌روز شد |
-| H-04 | در انتظار | - | - | - |
+| H-03 | انجام شد | `a8ec8d0` | `src/features/cleanup/__tests__/formatOnSaveSettings.test.ts` | هر formatter تنظیم خودش را بررسی می‌کند؛ `editor.formatOnSave` حذف و به `format.onSave=lsp` منتقل شد (در load و import)؛ `format.onSave` حالا scope `workspace` دارد؛ golden registries به‌روز شد |
+| H-04 | انجام شد | - | `src/features/editor/service/__tests__/trimWhitespace.test.ts` | سقف 999 برداشته شد؛ در `.cs`/`.csx` خطوطی که داخل رشته‌ی verbatim/raw تمام می‌شوند دست نمی‌خورند؛ خطای tokenizer در `@""""` (raw فرض می‌شد) اصلاح شد |
 | H-05 | در انتظار | - | - | - |
 | H-06 | در انتظار | - | - | - |
 | M-01 | در انتظار | - | - | - |

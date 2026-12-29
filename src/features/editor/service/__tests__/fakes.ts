@@ -56,11 +56,12 @@ export class FakeModel {
   getLineContent = (n: number): string => this.lines[n - 1];
   getLineMaxColumn = (n: number): number => this.lines[n - 1].length + 1;
   getFullModelRange = (): Range => ({ startLineNumber: 1, startColumn: 1, endLineNumber: this.lines.length, endColumn: this.getLineMaxColumn(this.lines.length) });
-  findMatches = (): { range: Range }[] =>
+  // Like Monaco: at most `limitResultCount` matches, 999 (LIMIT_FIND_COUNT) when the caller does not say.
+  findMatches = (_s?: string, _scope?: unknown, _re?: boolean, _case?: boolean, _sep?: unknown, _capture?: boolean, limit = 999): { range: Range }[] =>
     this.lines.flatMap((l, i) => {
       const m = /[ \t]+$/.exec(l);
       return m ? [{ range: { startLineNumber: i + 1, startColumn: m.index + 1, endLineNumber: i + 1, endColumn: l.length + 1 } }] : [];
-    });
+    }).slice(0, limit);
   pushEditOperations(_before: unknown, ops: { range: Range; text: string }[]): null {
     let text = this.lines.join('\n');
     const edits = ops

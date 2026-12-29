@@ -96,7 +96,8 @@ export function skipString(src: string, i: number): number {
   if (src.charCodeAt(j) !== 34) return i;
   let q = 0;
   while (src.charCodeAt(j + q) === 34) q++;
-  if (q >= 3) {
+  // `@""""` is a verbatim string holding one quote, not the start of a raw string (those take no `@`).
+  if (q >= 3 && !verbatim) {
     // raw string: ends at the same number of quotes
     const close = '"'.repeat(q);
     const e = src.indexOf(close, j + q);

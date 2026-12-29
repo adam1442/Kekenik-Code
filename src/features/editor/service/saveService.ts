@@ -7,6 +7,7 @@ import { notify } from '@/state/notifications.store';
 import { getEditorSettings } from '../editorSettings';
 import { encodeText, encodingLabel, type EncodingId } from '../io/encoding';
 import { loadMonaco } from '../monaco/loader';
+import { linesEndingInString } from './stringLines';
 import { docEvents, docKey, getDoc, getDocState, KEPT_DELETED, listDocs, patchDoc, reloadDoc, useDocs, type Doc } from './documents';
 
 const log = createLogger('editor.save');
@@ -54,7 +55,16 @@ async function applyWhitespaceEdits(path: string, keepCaretLines: boolean): Prom
     keepCaretLines ? monaco.editor.getEditors().filter((e) => e.getModel() === model).flatMap((e) => (e.getSelections() ?? []).map((s) => s.positionLineNumber)) : [],
   );
   const ops: editor.IIdentifiedSingleEditOperation[] = [];
-  if (trim) for (const m of model.findMatches('[ \\t]+$', false, true, false, null, false)) if (!caretLines.has(m.range.startLineNumber)) ops.push({ range: m.range, text: '' });
+  if (trim) {
+    // Without an explicit limit Monaco returns only the first 999 matches.
+    const found = model.findMatches('[ \\t]+$', false, true, false, null, false, Number.MAX_SAFE_INTEGER);
+    const isCs = model.getLanguageId() === 'csharp' || /\.csx?$/i.test(doc.path);
+    const inString = isCs && found.length ? linesEndingInString(model.getValue()) : undefined;
+    for (const m of found) {
+      const line = m.range.startLineNumber;
+      if (!caretLines.has(line) && !inString?.has(line)) ops.push({ range: m.range, text: '' });
+    }
+  }
   if (finalNl && !caretLines.has(model.getLineCount())) {
     const last = model.getLineCount();
     const col = model.getLineMaxColumn(last);
