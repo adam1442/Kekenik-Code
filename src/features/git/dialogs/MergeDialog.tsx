@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { decodeBytes } from '@/features/editor/io/encoding';
-import { showDialog } from '@/features/project/dialogs';
+import { getDoc, getDocState } from '@/features/editor/service/documents';
+import { saveDoc } from '@/features/editor/service/saveService';
+import { confirmDialog, showDialog } from '@/features/project/dialogs';
 import { join } from '@/platform/path';
 import { platform } from '@/app/services';
 import { Dialog } from '@/ui/Dialog';
@@ -16,6 +18,22 @@ interface Loaded {
 }
 
 const dec = (b: Uint8Array | null): string => (b ? decodeBytes(b).text : '');
+
+/**
+ * An open file is updated through its model and the normal save path: writing only the disk would let a stale dirty
+ * buffer be saved over the result by the save that runs before `git add`. Returns false when the save failed.
+ */
+async function writeResult(abs: string, text: string): Promise<boolean> {
+  const doc = getDoc(abs);
+  if (!doc || getDocState(abs)?.readOnly) {
+    await platform().fs.writeBytes(abs, new TextEncoder().encode(text));
+    return true;
+  }
+  doc.model.pushStackElement();
+  doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text }], () => null);
+  doc.model.pushStackElement();
+  return saveDoc(abs, { raw: true });
+}
 
 function MergeBody({ path, close }: { path: string; close(): void }) {
   const [data, setData] = useState<Loaded | null>(null);
@@ -42,7 +60,7 @@ function MergeBody({ path, close }: { path: string; close(): void }) {
   const apply = async (): Promise<void> => {
     const root = currentRoot();
     if (!root) return;
-    await platform().fs.writeBytes(join(root, path), new TextEncoder().encode(result));
+    if (!(await writeResult(join(root, path), result))) return;
     await runOp({ t: 'stage', paths: [path] }, { label: 'Mark resolved', success: `${path} resolved` });
     close();
   };
@@ -70,6 +88,15 @@ function MergeBody({ path, close }: { path: string; close(): void }) {
   );
 }
 
-export function showMergeDialog(path: string): Promise<void> {
-  return showDialog<void>((close) => <MergeBody path={path} close={() => close()} />).then(() => undefined);
+export async function showMergeDialog(path: string): Promise<void> {
+  const root = currentRoot();
+  if (root && getDocState(join(root, path))?.dirty) {
+    const ok = await confirmDialog({
+      title: 'Unsaved changes',
+      message: `${path} has unsaved changes in the editor. Merge starts from the file on disk, and “Apply” replaces the editor content (Undo brings it back).`,
+      confirmLabel: 'Open Merge',
+    });
+    if (!ok) return;
+  }
+  await showDialog<void>((close) => <MergeBody path={path} close={() => close()} />);
 }

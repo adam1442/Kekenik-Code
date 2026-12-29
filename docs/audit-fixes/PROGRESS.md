@@ -8,7 +8,7 @@
 | N-02 | انجام شد | `fix(N-02)` | `src/features/editor/ui/__tests__/diffView.test.tsx` | خطای باز کردن سمت working داخل پنجره نمایش داده می‌شود و ادیتور/مدل‌ها dispose می‌شوند؛ سند read-only در diff هم read-only است |
 | N-03 | انجام شد | `fix(N-03)` | `src/features/git/__tests__/dialogErrors.test.tsx` | متن خطای git و دکمه‌ی Retry در Compare، فهرست فایل‌های تغییرکرده و Merge |
 | N-04 | انجام شد | `fix(N-04)` | `src/features/editor/ui/__tests__/diffView.test.tsx` | با تست تأیید شد؛ سند dirty بدون تب هنگام بستن diff (یا عوض شدن فایل) در تب پس‌زمینه باز می‌شود و اعلان می‌دهد |
-| N-05 | در انتظار | - | - | - |
+| N-05 | انجام شد | `fix(N-05)` | `src/features/git/__tests__/mergeApply.test.tsx` | race با تست تأیید شد (بافر قدیمی روی نتیجه نوشته می‌شد)؛ برای فایل باز، نتیجه در مدل نوشته و با `saveDoc` ذخیره می‌شود؛ برای بافر dirty قبل از باز کردن Merge هشدار داده می‌شود |
 | C-01 | در انتظار | - | - | - |
 | C-02 | در انتظار | - | - | - |
 | C-03 | در انتظار | - | - | - |
@@ -53,3 +53,8 @@
 - تلاش اول: «fixture accuracy (.NET 10)» در `CpuAccuracyTests.CpuRatio_splits_75_25_and_points_at_the_source` (net10.0، خط 73) fail شد و با اجرای دوباره، بدون تغییر کد، pass شد. تست ناپایدار (flaky) و خارج از محدوده‌ی I-01 است.
 - `cargo clippy` بدون خطا و با 8 هشدار تمام می‌شود؛ پس از رفع آن‌ها می‌توان `continue-on-error` را برداشت (و `-D warnings` افزود).
 - manifest مربوط به Common Controls v6 فقط در CI کنار باینری تست گذاشته می‌شود (`build.rs` تغییر نکرده). احتمالاً `cargo test` محلی روی ویندوز بدون آن با خطای `0xC0000139` اجرا نمی‌شود (در این ریپو آزمایش نشده).
+
+### مرحله 1 (N-01 تا N-05)
+- N-01 در Chromium headless با harness موقت (commit نشده) و platform وب بررسی شد، نه در WebView2 ویندوز.
+- مشاهده‌شده و خارج از محدوده (اصلاح نشده): `MergeDialog` برای فایلی که در ادیتور باز **نیست** نتیجه را همیشه UTF-8 بدون BOM می‌نویسد؛ encoding اصلی (مثلاً UTF-8 با BOM یا windows-1256) حفظ نمی‌شود. برای فایل باز، encoding سند حفظ می‌شود.
+- مشاهده‌شده و اصلاح نشده: `CliGitService.readFile` برای هر exit غیرصفر `null` برمی‌گرداند، پس بعضی خطاهای `git show` هنوز به‌صورت سمت خالی دیده می‌شوند (برای تعارض‌های حذف/تغییر، `null` رفتار درست است).
