@@ -14,9 +14,9 @@
 | C-03 | انجام شد | `2ecde95`، `6a14e4a` | `src/features/explorer/__tests__/fileOpsDelete.test.ts` | همه‌ی تب‌های زیر مسیرها با یک `closeTabs` و یک سؤال بسته می‌شوند؛ Cancel یا ذخیره‌ی ناموفق کل حذف را متوقف می‌کند؛ روی ویندوز `toTrash` به Recycle Bin می‌رود (`trash.rs`، بدون crate جدید) |
 | C-04 | انجام شد | `96ee6f0` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | `renameDoc`: مدل جدید با URI جدید و همان متن، EOL، encoding، BOM و وضعیت dirty؛ مدل و ژورنال قدیم حذف می‌شوند؛ undo history منتقل نمی‌شود؛ Rename روی مسیری که سند dirty دارد رد می‌شود |
 | C-05 | انجام شد | `bf16e56` | `src/features/editor/service/__tests__/saveConflict.test.ts` | autosave فایلِ تغییرکرده/حذف‌شده روی دیسک را (حتی قبل از خبر watcher) نمی‌نویسد؛ ذخیره‌ی دستی دیالوگ Overwrite / Reload / Compare / Cancel دارد؛ «Keep mine» mtime واقعی دیسک را می‌پذیرد؛ اعمال نتیجه‌ی Merge بدون سؤال بازنویسی می‌کند |
-| C-06 | انجام شد | (این commit) | `src/features/recovery/__tests__/exitJournal.test.ts` | `write`/`flushJournal` نتیجه برمی‌گردانند؛ اگر سندی ژورنال نشود (بیش از ۸ میلیون کاراکتر، سقف، خطای نوشتن) Save / Don't Save / Cancel برای همان فایل‌ها نشان داده می‌شود و بقیه در ژورنال می‌مانند |
-| H-01 | انجام شد | (این commit) | `src/features/editor/service/__tests__/externalRename.test.ts` | هر دو سر رویداد `renamed` روی دیسک بررسی می‌شود: مقصدِ باز مثل `modified` (reload یا `changed`) و `deleted` پاک می‌شود؛ مبدأ فقط وقتی `deleted` می‌شود که واقعاً وجود نداشته باشد. `coalesce()` تغییری لازم نداشت |
-| H-02 | انجام شد | (این commit) | `src/features/editor/service/__tests__/externalOverflow.test.ts` | رویداد overflow با `rescan: true` می‌آید و همه‌ی سندهای زیر root دوباره بررسی می‌شوند. `notify 8.2.2` overflow ویندوز را گزارش نمی‌کرد؛ به `9.0.1` ارتقا یافت (`rust-version` 1.91) و تست `buffer_overflow_is_reported_as_a_rescan` فقط در CI ویندوز اجرا می‌شود |
+| C-06 | انجام شد | `ea801af` | `src/features/recovery/__tests__/exitJournal.test.ts` | `write`/`flushJournal` نتیجه برمی‌گردانند؛ اگر سندی ژورنال نشود (بیش از ۸ میلیون کاراکتر، سقف، خطای نوشتن) Save / Don't Save / Cancel برای همان فایل‌ها نشان داده می‌شود و بقیه در ژورنال می‌مانند |
+| H-01 | انجام شد | `33e270b` | `src/features/editor/service/__tests__/externalRename.test.ts` | هر دو سر رویداد `renamed` روی دیسک بررسی می‌شود: مقصدِ باز مثل `modified` (reload یا `changed`) و `deleted` پاک می‌شود؛ مبدأ فقط وقتی `deleted` می‌شود که واقعاً وجود نداشته باشد. `coalesce()` تغییری لازم نداشت |
+| H-02 | انجام شد | `aee7b22` | `src/features/editor/service/__tests__/externalOverflow.test.ts` | رویداد overflow با `rescan: true` می‌آید و همه‌ی سندهای زیر root دوباره بررسی می‌شوند. `notify 8.2.2` overflow ویندوز را گزارش نمی‌کرد؛ به `9.0.1` ارتقا یافت (`rust-version` 1.91) و تست `buffer_overflow_is_reported_as_a_rescan` فقط در CI ویندوز اجرا می‌شود |
 | H-03 | انجام شد | `a8ec8d0` | `src/features/cleanup/__tests__/formatOnSaveSettings.test.ts` | هر formatter تنظیم خودش را بررسی می‌کند؛ `editor.formatOnSave` حذف و به `format.onSave=lsp` منتقل شد (در load و import)؛ `format.onSave` حالا scope `workspace` دارد؛ golden registries به‌روز شد |
 | H-04 | انجام شد | `a6be053` | `src/features/editor/service/__tests__/trimWhitespace.test.ts` | سقف 999 برداشته شد؛ در `.cs`/`.csx` خطوطی که داخل رشته‌ی verbatim/raw تمام می‌شوند دست نمی‌خورند؛ خطای tokenizer در `@""""` (raw فرض می‌شد) اصلاح شد |
 | H-05 | در انتظار | - | - | - |
@@ -24,12 +24,12 @@
 | M-01 | در انتظار | - | - | - |
 | M-02 | در انتظار | - | - | - |
 | M-03 | در انتظار | - | - | - |
-| M-04 | انجام شد | (این commit) | `src/features/editor/service/__tests__/watcherLifecycle.test.ts` | watcherهای در حال ساخت در Map نگه داشته می‌شوند؛ با `docEvents.disposed` هم prune می‌شود؛ watcher دیرآماده‌شده نشت نمی‌کند. همچنین باز شدن workspace دیگر پوشه‌ی والد را watch نمی‌کند (`<root>/.`) |
+| M-04 | انجام شد | `2cdbea4` | `src/features/editor/service/__tests__/watcherLifecycle.test.ts` | watcherهای در حال ساخت در Map نگه داشته می‌شوند؛ با `docEvents.disposed` هم prune می‌شود؛ watcher دیرآماده‌شده نشت نمی‌کند. همچنین باز شدن workspace دیگر پوشه‌ی والد را watch نمی‌کند (`<root>/.`) |
 | M-05 | انجام شد | `0069c4a` | `src/features/editor/service/__tests__/reloadEol.test.ts` | EOL در Reload در هر دو جهت (بر اساس اکثریت) تنظیم و `savedVersion` بعد از آن گرفته می‌شود |
 | M-06 | انجام شد | `2abd0b1` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | Rename/Move روی اجتماع تب‌ها و اسناد پیمایش می‌کند؛ بخش Delete قبلاً با C-03 (بستن بر اساس تب‌ها) حل شده بود |
 | M-07 | در انتظار | - | - | - |
 | M-08 | در انتظار | - | - | - |
-| M-09 | انجام شد | (این commit) | `src/features/recovery/__tests__/hotExitDiskChange.test.ts` | در حالت `remember` فایل تغییرکرده یا حذف‌شده به‌صورت خودکار بازیابی نمی‌شود و به دیالوگ مقایسه می‌رود؛ ورودی ژورنالش تا تصمیم کاربر کنار گذاشته می‌شود؛ پس از Recover سند `external: changed` می‌ماند (autosave خاموش، ذخیره‌ی دستی سؤال می‌کند) که در بازیابی پس از crash هم اعمال می‌شود |
+| M-09 | انجام شد | `e3566a5` | `src/features/recovery/__tests__/hotExitDiskChange.test.ts` | در حالت `remember` فایل تغییرکرده یا حذف‌شده به‌صورت خودکار بازیابی نمی‌شود و به دیالوگ مقایسه می‌رود؛ ورودی ژورنالش تا تصمیم کاربر کنار گذاشته می‌شود؛ پس از Recover سند `external: changed` می‌ماند (autosave خاموش، ذخیره‌ی دستی سؤال می‌کند) که در بازیابی پس از crash هم اعمال می‌شود |
 | M-10 | انجام شد | `7bc66b7` | `src/features/editor/service/__tests__/saveLossy.test.ts` | ذخیره‌ی دستی: «Save as UTF-8» / «Save with ?» / Cancel؛ autosave چیزی نمی‌نویسد و برای هر سند یک بار هشدار می‌دهد |
 | M-11 | انجام شد | `1f63329` | `src/features/editor/service/__tests__/autosaveFormat.test.ts` | ذخیره‌ی خودکار (هر دو حالت onBlur و afterDelay) با `auto:true`: بدون formatter و بدون dotnet format پس از ذخیره؛ خطوط دارای cursor از Trim و final newline مستثنا هستند |
 | I-01 | انجام شد؛ CI سبز | `1feda5f` | `tests/ciRustTests.test.ts` | job «rust tests (windows)» در `ci-check.yml`: `cargo test --locked`؛ `cargo clippy` فعلاً `continue-on-error` |
@@ -92,3 +92,4 @@
 - M-09: ورودی‌های دارای تعارض با نام `<hash>-<savedAt>.json` کنار گذاشته می‌شوند تا ویرایش بعدی آن‌ها را بازنویسی نکند.
 - C-06: حالت مرورگر (`beforeunload`) همچنان در `remember` سؤال نمی‌کند (برنامه‌ی دسکتاپ از `requestExit` استفاده می‌کند).
 - مشاهده‌شده و اصلاح نشده: در بازیابی پس از crash (`files.hotExit=off`)، اگر کاربر «Decide Later» بزند و همان فایل را ویرایش کند، ورودی قدیمی ژورنال بازنویسی می‌شود.
+- CI برای `2cdbea4` (run 52607781690): همه‌ی jobها سبز. در «rust tests (windows)»، 34 تست pass شد (از جمله `buffer_overflow_is_reported_as_a_rescan`).
