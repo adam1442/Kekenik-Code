@@ -11,6 +11,7 @@ import {
   type LogQuery, type OpResult, type OpState, type RefsResult, type RemoteInfo, type StashEntry, type StatusResult,
 } from '../types';
 import { planOp } from './ops';
+import { chunkPaths, literal, MAX_ARG_CHARS } from './pathspec';
 import { decodeUtf8, gitRun, gitText } from './runner';
 
 const enc = new TextEncoder();
@@ -85,7 +86,7 @@ export class CliGitService implements GitService {
   async clone(url: string, dir: string, o: CloneOptions = {}): Promise<void> {
     const parent = dirname(dir);
     await platform().fs.mkdir(parent, true);
-    const args = ['clone', '--progress', ...(o.branch ? ['--branch', o.branch] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), url, dir];
+    const args = ['clone', '--progress', ...(o.branch ? ['--branch', o.branch] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), '--', url, dir];
     const r = await gitRun(parent, args, {
       write: true, timeoutMs: 3_600_000, token: o.token,
       onStderr: (t) => {
@@ -153,8 +154,16 @@ export class CliGitService implements GitService {
     return r.code === 0 ? r.stdout : null;
   }
 
+  async readClean(root: string, path: string): Promise<Uint8Array | null> {
+    if (!(await platform().fs.stat(join(root, path)))) return null;
+    const oid = (await gitText(root, ['hash-object', '-w', '--', path], { quiet: true })).trim();
+    const r = await gitRun(root, ['cat-file', 'blob', oid], { quiet: true, maxBytes: 100 * 1024 * 1024 });
+    return r.code === 0 ? r.stdout : null;
+  }
+
+  /** Blame of the committed version; callers map it onto the live editor buffer. */
   async blame(root: string, path: string, token?: Cancellable): Promise<BlameLine[]> {
-    return parseBlame(await gitText(root, ['blame', '--incremental', '-w', '--', path], { quiet: true, token, timeoutMs: 120_000 }));
+    return parseBlame(await gitText(root, ['blame', '--incremental', '-w', 'HEAD', '--', path], { quiet: true, token, timeoutMs: 120_000 }));
   }
 
   async diffFiles(root: string, a: string, b: string | null, path?: string): Promise<ChangedFile[]> {
@@ -167,7 +176,10 @@ export class CliGitService implements GitService {
   }
 
   async outgoing(root: string): Promise<CommitInfo[]> {
-    const r = await gitRun(root, ['log', `--format=${LOG_FORMAT}`, '--topo-order', '--max-count=500', '@{u}..HEAD'], { quiet: true });
+    const base = ['log', `--format=${LOG_FORMAT}`, '--topo-order', '--max-count=500'];
+    let r = await gitRun(root, [...base, '@{u}..HEAD'], { quiet: true });
+    // No upstream yet (first push of a branch): everything no remote has.
+    if (r.code !== 0) r = await gitRun(root, [...base, 'HEAD', '--not', '--remotes'], { quiet: true });
     return r.code === 0 ? parseLog(decodeUtf8(r.stdout), await remotesOf(root)) : [];
   }
 
@@ -186,12 +198,24 @@ export class CliGitService implements GitService {
 
   async exec(root: string, op: GitOp, token?: Cancellable): Promise<OpResult> {
     switch (op.t) {
-      case 'stage':
-        return this.simple(root, ['add', '-A', '--', ...op.paths], token);
-      case 'discard': {
-        if (op.tracked.length > 0) await this.simple(root, ['checkout', 'HEAD', '--', ...op.tracked], token);
-        if (op.untracked.length > 0) await this.simple(root, ['clean', '-f', '-q', '--', ...op.untracked], token);
+      case 'stage': {
+        const paths = await this.addable(root, op.paths);
+        if (paths.length > 0) await this.withPaths(root, ['add', '-A'], paths, token);
         return { stdout: '', stderr: '' };
+      }
+      case 'unstage':
+        return this.withPaths(root, ['reset', '-q'], op.paths, token);
+      case 'discard': {
+        if (op.tracked.length > 0) await this.withPaths(root, ['checkout', 'HEAD'], op.tracked, token);
+        for (const group of chunkPaths(op.untracked)) await this.simple(root, ['clean', '-f', '-q', '--', ...group.map(literal)], token);
+        return { stdout: '', stderr: '' };
+      }
+      case 'resolve': {
+        const r = await gitRun(root, ['checkout', `--${op.side}`, '--', literal(op.path)], { write: true, token });
+        if (r.code === 0) return { stdout: decodeUtf8(r.stdout), stderr: r.stderr };
+        // The chosen side deleted the file (modify/delete conflict): accepting it means deleting.
+        if (/does not have (our|their) version/.test(r.stderr)) return this.simple(root, ['rm', '-f', '-q', '--', literal(op.path)], token);
+        throw new GitError(r.stderr.trim(), r.stderr, r.code);
       }
       case 'ignore': {
         const p = join(root, '.gitignore');
@@ -217,7 +241,8 @@ export class CliGitService implements GitService {
         const r = await gitRun(root, plan.args, { write: true, token, timeoutMs: plan.timeoutMs ?? (plan.network ? 900_000 : 180_000) });
         const stdout = decodeUtf8(r.stdout);
         if (r.code === 0) return { stdout, stderr: r.stderr };
-        if (plan.mergeLike && /CONFLICT|could not apply|Automatic merge failed|conflict/i.test(stdout + r.stderr)) return { stdout, stderr: r.stderr, conflicts: true };
+        // Ask the index instead of grepping the output: a branch called "conflict-fix" is not a conflict.
+        if (plan.mergeLike && (await this.unmerged(root)).length > 0) return { stdout, stderr: r.stderr, conflicts: true };
         throw new GitError(r.stderr.trim().split('\n').filter(Boolean).slice(-3).join('\n') || stdout.trim() || `git exited with ${String(r.code)}`, r.stderr, r.code, looksLikeAuthFailure(r.stderr), `git ${plan.args.join(' ')}`);
       }
     }
@@ -228,22 +253,72 @@ export class CliGitService implements GitService {
     return { stdout, stderr: '' };
   }
 
+  private async unmerged(root: string): Promise<string[]> {
+    return parseNulList(await gitText(root, ['diff', '--name-only', '--diff-filter=U', '-z'], { quiet: true }));
+  }
+
+  /** `git <args> -- <paths>`; long lists go through --pathspec-from-file (git ≥ 2.26). */
+  private async withPaths(root: string, args: string[], paths: readonly string[], token?: Cancellable, env?: Record<string, string>): Promise<OpResult> {
+    const specs = paths.map(literal);
+    if (specs.join(' ').length <= MAX_ARG_CHARS) {
+      const stdout = await gitText(root, [...args, '--', ...specs], { write: true, token, env, timeoutMs: 600_000 });
+      return { stdout, stderr: '' };
+    }
+    const file = join(await gitDir(root), 'KEKENIK_PATHS');
+    await platform().fs.writeBytes(file, enc.encode(specs.join('\0')));
+    const stdout = await gitText(root, [...args, `--pathspec-from-file=${file}`, '--pathspec-file-nul'], { write: true, token, env, timeoutMs: 600_000 });
+    return { stdout, stderr: '' };
+  }
+
   /**
-   * Commit selected paths. New/changed files are staged; if other staged paths exist that were not selected, `--only` keeps
-   * them staged (not possible during a merge, where everything is committed).
+   * Drops paths `git add` would reject: the old name of a staged rename or a `git rm`-ed file is neither on disk nor in
+   * the index, and one such path made the whole command (and therefore the commit) fail.
+   */
+  private async addable(root: string, paths: readonly string[]): Promise<string[]> {
+    const indexed = new Set<string>();
+    for (const group of chunkPaths(paths)) {
+      for (const p of parseNulList(await gitText(root, ['ls-files', '-z', '--', ...group.map(literal)], { quiet: true }))) indexed.add(p);
+    }
+    const out: string[] = [];
+    for (const p of paths) if (indexed.has(p) || (await platform().fs.stat(join(root, p)))) out.push(p);
+    return out;
+  }
+
+  /**
+   * Commit the selected paths. `keepIndex` paths are partially staged (hunks) and are committed exactly as they are in the
+   * index. Other staged paths that were not selected stay staged: with `--only`, or — because `--only` would re-read the
+   * working tree and lose the partial staging — through a temporary copy of the index.
    */
   private async commit(root: string, op: Extract<GitOp, { t: 'commit' }>, token?: Cancellable): Promise<OpResult> {
     const paths = unique(op.paths);
-    if (paths.length > 0) await gitText(root, ['add', '-A', '--', ...paths], { write: true, token });
-    const staged = parseNulList(await gitText(root, ['diff', '--cached', '--name-only', '-z'], { quiet: true }));
     const inMerge = !!(await this.opState(root)).kind;
-    const extra = staged.filter((p) => !paths.includes(p));
+    const keep = new Set(inMerge ? [] : (op.keepIndex ?? []));
+    const toAdd = await this.addable(root, paths.filter((p) => !keep.has(p)));
+    if (toAdd.length > 0) await this.withPaths(root, ['add', '-A'], toAdd, token);
+    const staged = parseNulList(await gitText(root, ['diff', '--cached', '--name-only', '--no-renames', '-z'], { quiet: true }));
+    const selected = new Set(paths);
+    const extra = staged.filter((p) => !selected.has(p));
     const args = ['commit', '-F', await messageFile(root, op.message)];
     if (op.amend) args.push('--amend');
     if (op.signoff) args.push('--signoff');
     if (op.noVerify) args.push('--no-verify');
-    if (!op.includeAll && !inMerge && extra.length > 0 && paths.length > 0) args.push('--only', '--', ...paths);
-    else if (staged.length === 0 && !op.amend) throw new GitError('Nothing to commit', '', 1);
-    return this.simple(root, args, token);
+    const selective = !op.includeAll && !inMerge && extra.length > 0 && paths.length > 0;
+    if (selective && keep.size > 0) {
+      const dir = await gitDir(root);
+      const tmp = join(dir, 'KEKENIK_INDEX');
+      const env = { GIT_INDEX_FILE: tmp };
+      await platform().fs.writeBytes(tmp, await platform().fs.readBytes(join(dir, 'index')));
+      try {
+        await this.withPaths(root, ['reset', '-q'], extra, token, env);
+        return { stdout: await gitText(root, args, { write: true, token, env, timeoutMs: 600_000 }), stderr: '' };
+      } finally {
+        await platform().fs.remove(tmp).catch(() => undefined);
+      }
+    }
+    if (selective) return this.withPaths(root, [...args, '--only'], paths, token);
+    // Rewording the last commit must not sweep in staged files the user left unchecked.
+    if (op.amend && paths.length === 0 && !inMerge && !op.includeAll) args.push('--only');
+    else if (staged.length === 0 && !op.amend && !inMerge) throw new GitError('Nothing to commit', '', 1);
+    return { stdout: await gitText(root, args, { write: true, token, timeoutMs: 600_000 }), stderr: '' };
   }
 }

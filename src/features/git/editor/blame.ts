@@ -1,18 +1,21 @@
 import type { editor, IDisposable } from 'monaco-editor';
 import { debounce } from '@/core/async';
 import type { MonacoNS } from '@/features/editor/monaco/loader';
-import { getService, useGit } from '../controller';
+import { getService, gitEvents, useGit } from '../controller';
+import { splitLines } from '../utils';
+import { mapBlame } from './bufferMap';
 import { showCommitInLog } from '../log/logStore';
 import { getGitSettings } from '../settings';
 import type { BlameLine } from '../types';
 import { fullDate, relTime, shortHash } from '../utils';
-import { activeEditor, repoFile } from './editorUtil';
+import { activeEditor, headText, repoFile } from './editorUtil';
 
 export const editorTextLines = (model: editor.ITextModel): string[] => {
   const n = model.getLineCount();
   const out: string[] = new Array<string>(n);
   for (let i = 1; i <= n; i++) out[i - 1] = model.getLineContent(i);
-  while (out.length > 0 && out[out.length - 1] === '') out.pop();
+  // Only the empty line after the final newline; real trailing blank lines must still be compared.
+  if (out.length > 0 && out[out.length - 1] === '') out.pop();
   return out;
 };
 
@@ -29,6 +32,24 @@ export function getBlame(root: string, rel: string): Promise<BlameLine[]> {
     if (cache.size > 20) cache.delete(cache.keys().next().value as string);
   }
   return p;
+}
+
+const mapped = new WeakMap<editor.ITextModel, { key: string; data: Promise<BlameLine[]> }>();
+
+/** Blame for the live buffer: follows unsaved edits and saved-but-uncommitted changes without re-running git. */
+export function getBufferBlame(model: editor.ITextModel): Promise<BlameLine[]> {
+  const f = repoFile(model);
+  if (!f) return Promise.resolve([]);
+  const st = useGit.getState().status;
+  const source = st?.changes.find((c) => c.path === f.rel)?.origPath ?? f.rel;
+  const key = `${model.getVersionId()}\0${st?.branch.oid ?? ''}\0${source}`;
+  const hit = mapped.get(model);
+  if (hit?.key === key) return hit.data;
+  const data = Promise.all([getBlame(f.root, source), headText(f.root, source)]).then(([blame, head]) =>
+    blame.length === 0 || head === null ? [] : mapBlame(blame, splitLines(head), editorTextLines(model)),
+  );
+  mapped.set(model, { key, data });
+  return data;
 }
 
 const WIDTH = 236;
@@ -89,10 +110,10 @@ export function attachBlame(ed: editor.IStandaloneCodeEditor, monaco: MonacoNS):
   };
 
   const load = async (): Promise<void> => {
-    const f = repoFile(ed.getModel());
+    const model = ed.getModel();
     const mine = ++seq;
-    if (!f) return;
-    const data = await getBlame(f.root, f.rel);
+    if (!model) return;
+    const data = await getBufferBlame(model);
     if (mine === seq) {
       lines = data;
       render();
@@ -121,12 +142,21 @@ export function attachBlame(ed: editor.IStandaloneCodeEditor, monaco: MonacoNS):
     const pos = ed.getPosition();
     const f = repoFile(model);
     if (!getGitSettings().inlineBlame || !model || !pos || !f) return inline.clear();
-    void getBlame(f.root, f.rel).then((data) => {
+    const version = model.getVersionId();
+    void getBufferBlame(model).then((data) => {
+      if (model.isDisposed() || ed.getModel() !== model || model.getVersionId() !== version) return;
       const b = data[pos.lineNumber];
       if (!b || ZERO.test(b.hash)) return inline.clear();
       inline.set([{ range: new monaco.Range(pos.lineNumber, model.getLineMaxColumn(pos.lineNumber), pos.lineNumber, model.getLineMaxColumn(pos.lineNumber)), options: { after: { content: `   ${b.author}, ${relTime(b.time)} • ${b.summary}`, inlineClassName: 'git-inline-blame' } } }]);
     });
   }, 250);
+
+  const reload = debounce(() => {
+    if (on) void load();
+    updateInline();
+  }, 350);
+  const offHead = gitEvents.head.event(() => reload());
+  const offStatus = gitEvents.status.event(() => reload());
 
   controllers.set(ed, { toggle: () => (on ? hide() : show()), isOn: () => on });
   const subs: IDisposable[] = [
@@ -134,8 +164,9 @@ export function attachBlame(ed: editor.IStandaloneCodeEditor, monaco: MonacoNS):
     ed.onDidLayoutChange(render),
     ed.onDidChangeModel(() => { if (on) void load(); updateInline(); }),
     ed.onDidChangeCursorPosition(() => updateInline()),
+    ed.onDidChangeModelContent(() => reload()),
   ];
-  return { dispose: () => { hide(); controllers.delete(ed); subs.forEach((s) => s.dispose()); inline.clear(); } };
+  return { dispose: () => { seq++; offHead(); offStatus(); hide(); controllers.delete(ed); subs.forEach((s) => s.dispose()); inline.clear(); } };
 }
 
 export function toggleBlameForActiveEditor(): boolean {

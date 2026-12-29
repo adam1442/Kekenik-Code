@@ -5,7 +5,7 @@ import { showCompareDialog } from './dialogs/CompareDialog';
 import { reportGitError, runOp } from './ops';
 import { promptText } from './ui/prompts';
 import { GitError, type BranchInfo, type ResetMode } from './types';
-import { shortHash, validateBranchName } from './utils';
+import { shortHash, validateBranchName, validateRevision } from './utils';
 
 const names = (): string[] => (useGit.getState().refs?.branches ?? []).filter((b) => !b.isRemote).map((b) => b.name);
 export const currentBranchName = (): string | null => useGit.getState().status?.branch.head ?? null;
@@ -28,7 +28,7 @@ export async function newBranch(start?: string, checkout = true): Promise<void> 
 
 export async function checkoutRevision(): Promise<void> {
   const tags = (useGit.getState().refs?.tags ?? []).map((t) => t.name).slice(0, 8).join(', ');
-  const rev = await promptText({ title: 'Checkout Tag or Revision', label: tags ? `Tag, branch or commit hash (tags: ${tags}…)` : 'Tag, branch or commit hash', okLabel: 'Checkout' });
+  const rev = await promptText({ title: 'Checkout Tag or Revision', label: tags ? `Tag, branch or commit hash (tags: ${tags}…)` : 'Tag, branch or commit hash', okLabel: 'Checkout', validate: validateRevision });
   if (rev) await runOp({ t: 'checkout', ref: rev, detach: true }, { label: 'Checkout', success: `HEAD is now at ${rev}` });
 }
 
@@ -82,7 +82,9 @@ export function diffWithWorkingTree(ref: string): void {
 
 export async function pushBranch(b: BranchInfo): Promise<void> {
   const remote = b.upstream?.split('/')[0] ?? useGit.getState().remotes[0]?.name ?? 'origin';
-  await runOp({ t: 'push', remote, branch: b.name, setUpstream: !b.upstream }, { label: 'Push', success: `Pushed ${b.name}`, viewLog: true });
+  // Push to the tracked branch, whose name may differ from the local one.
+  const target = b.upstream ? b.upstream.slice(b.upstream.indexOf('/') + 1) : b.name;
+  await runOp({ t: 'push', remote, branch: target, source: b.name, setUpstream: !b.upstream }, { label: 'Push', success: `Pushed ${b.name}`, viewLog: true });
 }
 
 export async function newTag(rev: string): Promise<void> {

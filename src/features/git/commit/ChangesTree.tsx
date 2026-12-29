@@ -12,7 +12,7 @@ import { deleteUntracked, rollbackChanges, runOp } from '../ops';
 import { showResolveDialog } from '../dialogs/ResolveDialog';
 import type { FileChange } from '../types';
 import { statusColor } from '../utils';
-import { useCommitUi, isChecked, type GroupBy } from './commitStore';
+import { useCommitUi, isChecked, partialKey, type GroupBy } from './commitStore';
 import { buildChangeTree, getNodeChildren, getNodeId, type CNode } from './changesModel';
 
 interface Props {
@@ -65,8 +65,8 @@ function menuFor(files: FileChange[]): MenuItem[] {
   if (files.length === 1 && first.x === 'M' && first.kind !== 'conflicted') {
     items.push({ id: 'unhunks', label: 'Unstage Hunks…', run: () => void import('../dialogs/HunkStageDialog').then((m) => m.showHunkStageDialog(first.path, 'unstage')) });
   }
-  if (files.some((f) => f.x === '.' || f.kind === 'untracked')) items.push({ id: 'stage', label: 'Stage (git add)', run: () => void runOp({ t: 'stage', paths: files.map((f) => f.path) }, { label: 'Stage' }) });
-  if (files.some((f) => f.x !== '.' && f.kind !== 'untracked' && f.kind !== 'conflicted')) items.push({ id: 'unstage', label: 'Unstage', run: () => void runOp({ t: 'unstage', paths: files.map((f) => f.path) }, { label: 'Unstage' }) });
+  if (files.some((f) => f.y !== '.' || f.kind === 'untracked')) items.push({ id: 'stage', label: 'Stage (git add)', run: () => void runOp({ t: 'stage', paths: files.map((f) => f.path) }, { label: 'Stage' }) });
+  if (files.some((f) => f.x !== '.' && f.kind !== 'untracked' && f.kind !== 'conflicted')) items.push({ id: 'unstage', label: 'Unstage', run: () => void runOp({ t: 'unstage', paths: files.flatMap((f) => (f.origPath ? [f.path, f.origPath] : [f.path])) }, { label: 'Unstage' }) });
   items.push(
     { id: 'ign', label: 'Add to .gitignore', disabled: files.length !== 1, run: () => void runOp({ t: 'ignore', path: first.path }, { label: 'Add to .gitignore', success: `${first.path} added to .gitignore` }) },
     { id: 'del', label: 'Delete…', icon: 'trash', danger: true, disabled: !files.every((f) => f.kind === 'untracked'), run: () => void deleteUntracked(files) },
@@ -80,6 +80,7 @@ function menuFor(files: FileChange[]): MenuItem[] {
 export function ChangesTree({ changes, groupBy, treeRef, onFocusFile }: Props) {
   const unchecked = useCommitUi((s) => s.unchecked);
   const checkedU = useCommitUi((s) => s.checkedU);
+  const partial = useCommitUi((s) => s.partial);
   const roots = useMemo(() => buildChangeTree(changes, groupBy), [changes, groupBy]);
   const innerRef = useRef<VirtualTreeHandle | null>(null);
   const selected = useRef<string[]>([]);
@@ -119,10 +120,11 @@ export function ChangesTree({ changes, groupBy, treeRef, onFocusFile }: Props) {
         {n.kind === 'file' ? <FileIcon name={n.label} /> : null}
         <span className="kk-name git-node-label" data-deco={c ? statusColor(c.kind) : n.tone} dir="auto" title={c?.path}>{n.label}</span>
         {c?.origPath && <span className="git-dim git-orig">← {c.origPath}</span>}
+        {c && c.x !== '.' && partial.has(partialKey(currentRoot() ?? '', c.path)) && <span className="git-chip" title="Only the staged hunks will be committed. Use “Stage (git add)” to include everything.">partial</span>}
         {n.kind !== 'file' && <span className="git-dim git-count">{n.files.length} file{n.files.length === 1 ? '' : 's'}</span>}
       </>
     );
-  }, [unchecked, checkedU]);
+  }, [unchecked, checkedU, partial]);
 
   return (
     <VirtualTree<CNode>

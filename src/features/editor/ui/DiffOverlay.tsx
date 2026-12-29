@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/ui/IconButton';
 import { Checkbox } from '@/ui/Checkbox';
 import { useDiffs } from '../service/diffStore';
+import { EditorService } from '../service/EditorService';
 import { DiffView, type DiffApi } from './DiffView';
 import './diff.css';
 
@@ -38,6 +39,9 @@ export function DiffOverlay() {
           <IconButton icon="forward" title="Next Difference" onClick={() => api.current?.next()} />
           <IconButton icon="structure" title={side ? 'Switch to Inline View' : 'Switch to Side-by-Side View'} active={!side} onClick={() => setSide((v) => !v)} />
           <Checkbox checked={ws} onChange={setWs} label="Ignore whitespace" />
+          {req.right.workingPath && (
+            <IconButton icon="locate" title="Jump to Source" onClick={() => { const p = req.right.workingPath!; close(); void EditorService.openFile(p); }} />
+          )}
           <IconButton icon="close" title="Close (Esc)" onClick={close} />
         </div>
         <DiffView key={req.id} left={req.left} right={req.right} sideBySide={side} ignoreWhitespace={ws} apiRef={api} />

@@ -7,6 +7,8 @@ import { useSettings } from '@/state/settings.store';
 import { notify } from '@/state/notifications.store';
 import { useWorkspace } from '@/state/workspace.store';
 import { CliGitService } from './cli/CliGitService';
+import { gitText } from './cli/runner';
+import { isUnder, normalize } from '@/platform/path';
 import { getGitSettings } from './settings';
 import type { GitService, OpState, RefsResult, RemoteInfo, StashEntry, StatusResult } from './types';
 
@@ -97,7 +99,7 @@ function relevantFsChange(path: string, ignored: readonly string[]): { status: b
   const p = path.replace(/\\/g, '/');
   const gi = p.indexOf('/.git/');
   if (gi >= 0 || p.endsWith('/.git')) {
-    const rest = p.slice(gi + 6);
+    const rest = p.slice(gi + 6).replace(/^worktrees\/[^/]+\//, '');
     if (rest.endsWith('.lock') || rest.startsWith('objects/') || rest.startsWith('logs/') || rest.startsWith('lfs/')) return { status: false, refs: false };
     const refs = rest.startsWith('refs/') || rest === 'HEAD' || rest === 'packed-refs';
     return { status: rest === 'HEAD' || rest === 'index' || /(MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|rebase-)/.test(rest) || rest.startsWith('refs/'), refs };
@@ -111,11 +113,20 @@ let unwatch: (() => void) | null = null;
 let offFocus: (() => void) | null = null;
 let offFetch: (() => void) | null = null;
 
-async function startWatching(dir: string): Promise<void> {
+/** Git directory to watch separately when the workspace is a sub-folder of the repository (or a linked worktree). */
+async function externalGitDir(dir: string, root: string | null): Promise<string | null> {
+  if (!root) return null;
+  const gitDir = normalize((await gitText(root, ['rev-parse', '--absolute-git-dir'], { quiet: true })).trim());
+  return isUnder(dir, gitDir) ? null : gitDir;
+}
+
+async function startWatching(dir: string, root: string | null, mine: number): Promise<void> {
   unwatch?.();
   unwatch = null;
   const p = await platformReady;
-  const un = await p.fs.watch(dir, (batch) => {
+  const onBatch = (batch: { path: string }[]): void => {
+    // `git init` from a terminal: there was no repository, now there is one.
+    if (!currentRoot() && batch.some((c) => /(^|[\\/])\.git([\\/]|$)/.test(c.path))) return scheduleDiscover();
     const ignored = getGitSettings().ignoredFolders.split(',').map((x) => x.trim()).filter(Boolean);
     let st = false;
     let rf = false;
@@ -126,9 +137,19 @@ async function startWatching(dir: string): Promise<void> {
     }
     if (st) scheduleRefresh();
     if (rf) scheduleRefs();
-  });
-  unwatch = un;
+  };
+  const offs = [await p.fs.watch(dir, onBatch)];
+  const gitDir = await externalGitDir(dir, root).catch(() => null);
+  if (gitDir) offs.push(await p.fs.watch(gitDir, onBatch).catch(() => () => undefined));
+  const off = (): void => offs.forEach((f) => f());
+  if (mine !== discoverSeq) return off();
+  unwatch = off;
 }
+
+const scheduleDiscover = debounce(() => {
+  const dir = useGit.getState().workspaceRoot;
+  if (dir && !currentRoot()) void discover(dir);
+}, 800);
 
 function applyAutoFetch(): void {
   offFetch?.();
@@ -141,19 +162,25 @@ function applyAutoFetch(): void {
   }, Math.max(1, s.autoFetchIntervalMin) * 60_000);
 }
 
+let discoverSeq = 0;
+
 export async function discover(dir: string | null): Promise<void> {
+  const mine = ++discoverSeq;
   await platformReady;
+  if (mine !== discoverSeq) return;
   statusSrc?.cancel();
   if (!dir) {
     unwatch?.();
+    unwatch = null;
     useGit.setState({ ready: true, workspaceRoot: null, roots: [], root: null, status: null, refs: null, remotes: [], stashes: [], op: { kind: null, conflicts: 0 } });
     gitEvents.status.fire();
     return;
   }
   const service = getService();
   const roots = await service.discoverRoots(dir).catch(() => [] as string[]);
+  if (mine !== discoverSeq) return; // another folder was opened meanwhile
   useGit.setState({ ready: true, workspaceRoot: dir, roots, root: roots[0] ?? null, status: null, refs: null, remotes: [], stashes: [], autoUno: false, op: { kind: null, conflicts: 0 } });
-  void startWatching(dir);
+  void startWatching(dir, roots[0] ?? null, mine);
   if (roots[0]) await refreshAll();
   else gitEvents.status.fire();
 }

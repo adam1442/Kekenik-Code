@@ -5,6 +5,7 @@ import { join } from '@/platform/path';
 import { platform } from '@/app/services';
 import { notify } from '@/state/notifications.store';
 import { getService } from './controller';
+import { gitRun } from './cli/runner';
 import type { ChangedFile, FileChange } from './types';
 import { shortHash } from './utils';
 
@@ -51,6 +52,9 @@ export async function openChangeDiff(root: string, c: FileChange): Promise<void>
 /** Compare a working-tree file with its version at `revision` (branch, tag, hash). */
 export async function compareFileWithRevision(root: string, absFile: string, revision: string): Promise<void> {
   const rel = absFile.slice(root.length).replace(/^[\\/]+/, '').replace(/\\/g, '/');
+  // An unknown revision used to show an empty left side, as if the whole file were new.
+  const ok = await gitRun(root, ['rev-parse', '--verify', '-q', `${revision}^{commit}`], { quiet: true }).then((r) => r.code === 0, () => false);
+  if (!ok) return void notify({ kind: 'error', title: 'Cannot open diff', message: `Unknown revision “${revision}”.` });
   await openRevisionDiff(root, revision, null, { path: rel, status: 'M' });
 }
 

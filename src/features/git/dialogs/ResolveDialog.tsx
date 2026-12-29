@@ -30,7 +30,7 @@ function ResolveBody({ close }: { close(): void }) {
       setBusy(false);
     }
   };
-  const abort: GitOp | null = op.kind === 'merge' ? { t: 'mergeAbort' } : op.kind === 'rebase' ? { t: 'rebaseAbort' } : op.kind === 'cherry-pick' ? { t: 'cherryPickAbort' } : null;
+  const abort: GitOp | null = op.kind === 'merge' ? { t: 'mergeAbort' } : op.kind === 'rebase' ? { t: 'rebaseAbort' } : op.kind === 'cherry-pick' ? { t: 'cherryPickAbort' } : op.kind === 'revert' ? { t: 'revertAbort' } : null;
   return (
     <Dialog open title="Conflicts" width={680} onClose={close} buttons={[
       ...(abort ? [{ id: 'abort', label: `Abort ${op.kind ?? ''}`, onClick: () => void wrap(async () => void (await runOp(abort, { label: `Abort ${op.kind ?? ''}`, success: 'Aborted' }))) }] : []),

@@ -9,16 +9,10 @@ export const gitContributor: CodeLensContributor = {
   settingKey: 'git',
   languages: ['csharp'],
   async provide(model) {
-    const [{ repoFile }, { getBlame }, { showCommitInLog }] = await Promise.all([
-      import('@/features/git/editor/editorUtil'),
-      import('@/features/git/editor/blame'),
-      import('@/features/git/log/logStore'),
-    ]);
-    const rf = repoFile(model);
-    if (!rf) return [];
-    const blame = await getBlame(rf.root, rf.rel);
+    const { getBufferBlame } = await import('@/features/git/editor/blame');
+    const blame = await getBufferBlame(model);
     if (blame.length === 0) return [];
-    const byLine = new Map(blame.map((b) => [b.line, b]));
+    const byLine = new Map(blame.filter(Boolean).map((b) => [b.line, b]));
     const out: Lens[] = [];
     for (const sym of symbolsOf(model).values()) {
       if (sym.cat === 'field' || sym.cat === 'property' || sym.cat === 'event' || sym.cat === 'enum') continue;
@@ -33,7 +27,6 @@ export const gitContributor: CodeLensContributor = {
           : { id: 'kk.codelens.showCommit', title: `${best.author}, ${relTime(best.time)}`, tooltip: `${shortHash(best.hash)} ${best.summary}`, args: [best.hash] },
       });
     }
-    void showCommitInLog;
     return out;
   },
 };

@@ -16,7 +16,11 @@ import type { FileChange } from '../types';
 import { NoRepoView } from '../ui/NoRepoView';
 import { ChangesTree } from './ChangesTree';
 import { buildChangeTree, expandableIds } from './changesModel';
-import { isChecked, useCommitUi } from './commitStore';
+import { isChecked, partialKey, useCommitUi } from './commitStore';
+import { useDocs } from '@/features/editor/service/documents';
+import { isUnder } from '@/platform/path';
+import { reportGitError } from '../ops';
+import { saveDirtyDocs } from '../editorSync';
 
 function Preview({ change }: { change: FileChange | null }) {
   const root = useGit((s) => s.root);
@@ -51,6 +55,10 @@ export default function CommitPanel() {
   useEffect(() => {
     useCommitUi.setState({ signoff: getGitSettings().signOffDefault });
   }, []);
+  const unsaved = useDocs((s) => (root ? Object.values(s.docs).filter((d) => d.dirty && isUnder(root, d.path)).length : 0));
+  const saveAll = (): void => {
+    if (root) void saveDirtyDocs(root).then(() => refreshAll()).catch((e: unknown) => reportGitError('Save', e));
+  };
 
   const included = useMemo(() => changes.filter((c) => isChecked(c, ui.unchecked, ui.checkedU)), [changes, ui.unchecked, ui.checkedU]);
   const tracked = changes.filter((c) => c.kind !== 'untracked');
@@ -61,8 +69,12 @@ export default function CommitPanel() {
 
   const paths = (): string[] => [...new Set(included.flatMap((c) => (c.origPath ? [c.path, c.origPath] : [c.path])))];
   const doCommit = async (push: boolean): Promise<void> => {
-    const ok = await commitChanges({ message: ui.message.trim(), paths: paths(), amend: ui.amend, signoff: ui.signoff, includeAll: tracked.every((c) => isChecked(c, ui.unchecked, ui.checkedU)), push });
-    if (ok) useCommitUi.getState().reset();
+    const keepIndex = included.filter((c) => c.x !== '.' && root && ui.partial.has(partialKey(root, c.path))).map((c) => c.path);
+    const ok = await commitChanges({ keepIndex, message: ui.message.trim(), paths: paths(), amend: ui.amend, signoff: ui.signoff, includeAll: tracked.every((c) => isChecked(c, ui.unchecked, ui.checkedU)), push });
+    if (ok) {
+      if (root) useCommitUi.getState().markPartial(root, paths(), false);
+      useCommitUi.getState().reset();
+    }
   };
 
   const toggleAmend = async (v: boolean): Promise<void> => {
@@ -98,6 +110,7 @@ export default function CommitPanel() {
         <span className="git-spacer" />
         <span className="git-dim">{status ? `${included.length}/${changes.length} files${status.truncated ? ` (showing ${changes.length} of ${status.totalCount})` : ''}` : ''}</span>
       </div>
+      {unsaved > 0 && <div className="git-banner">{unsaved} unsaved file{unsaved === 1 ? '' : 's'} in the editor<Button onClick={saveAll}>Save All</Button></div>}
       {status?.truncated && <div className="git-banner warn">Only the first {changes.length} of {status.totalCount} changes are shown.</div>}
       {status?.untrackedHidden && <div className="git-banner">Untracked files are hidden (status mode: uno).</div>}
       <div className="git-tree-wrap">

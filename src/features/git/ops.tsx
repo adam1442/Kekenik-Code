@@ -9,6 +9,8 @@ import { showGitWindow, useLogUi } from './log/logStore';
 import { getGitSettings } from './settings';
 import { GitError, type FileChange, type GitOp, type OpResult } from './types';
 import { quoteForShell } from './utils';
+import { needsSave, saveDirtyDocs } from './editorSync';
+import { useCommitUi } from './commit/commitStore';
 
 /** Opens a terminal at the repo and types the command (lets Git Credential Manager prompt interactively). */
 export async function openInTerminal(root: string, command: string): Promise<void> {
@@ -38,7 +40,10 @@ export async function runOp(op: GitOp, o: RunOptions): Promise<OpResult | null> 
   if (!root) return null;
   useGit.setState({ busy: o.label });
   try {
+    if (needsSave(op.t)) await saveDirtyDocs(root);
     const r = await getService().exec(root, op);
+    // Staging or unstaging a whole file replaces any hunk-level selection made earlier.
+    if (op.t === 'stage' || op.t === 'unstage') useCommitUi.getState().markPartial(root, op.paths, false);
     if (r.conflicts) {
       notify({ kind: 'warning', title: `${o.label}: conflicts`, message: 'Resolve the conflicts, then continue or abort the operation.', actions: [{ label: 'Resolve…', run: () => void openResolve() }], timeoutMs: 10000 });
     } else if (o.success) {
@@ -89,6 +94,7 @@ export interface CommitRequest {
   amend: boolean;
   signoff: boolean;
   includeAll: boolean;
+  keepIndex?: string[];
   push: boolean;
 }
 
@@ -98,7 +104,7 @@ export async function commitChanges(c: CommitRequest): Promise<boolean> {
   if (!(await ensureIdentity(root))) return false;
   const s = getGitSettings();
   const r = await runOp(
-    { t: 'commit', message: c.message, paths: c.paths, amend: c.amend, signoff: c.signoff, noVerify: !s.runHooks, includeAll: c.includeAll },
+    { t: 'commit', message: c.message, paths: c.paths, amend: c.amend, signoff: c.signoff, noVerify: !s.runHooks, includeAll: c.includeAll, keepIndex: c.keepIndex },
     { label: c.amend ? 'Amend commit' : 'Commit', success: (x) => x.stdout.split('\n')[0] || 'Committed' },
   );
   if (!r) return false;
@@ -121,11 +127,12 @@ export async function pushCurrent(): Promise<void> {
   const root = currentRoot();
   if (!root) return;
   const st = useGit.getState();
+  const head = st.status?.branch.head ?? null;
   const choice = await showDialog<PushChoice | null>((close) => (
-    <PushDialog root={root} branch={st.status?.branch.head ?? 'HEAD'} upstream={st.status?.branch.upstream} remotes={st.remotes.map((r) => r.name)} close={close} />
+    <PushDialog root={root} branch={head ?? ''} upstream={st.status?.branch.upstream} remotes={st.remotes.map((r) => r.name)} close={close} />
   ));
   if (!choice) return;
-  await runOp({ t: 'push', remote: choice.remote, branch: choice.branch, setUpstream: choice.setUpstream, forceWithLease: choice.forceWithLease, tags: choice.tags }, { label: 'Push', success: 'Pushed successfully', viewLog: true });
+  await runOp({ t: 'push', remote: choice.remote, branch: choice.branch, source: head ?? 'HEAD', setUpstream: choice.setUpstream && head !== null, forceWithLease: choice.forceWithLease, tags: choice.tags }, { label: 'Push', success: 'Pushed successfully', viewLog: true });
 }
 
 export async function rollbackChanges(changes: FileChange[]): Promise<void> {

@@ -1,13 +1,21 @@
-import { decodeBytes } from '@/features/editor/io/encoding';
-import { platform } from '@/app/services';
-import { join } from '@/platform/path';
 import { getService } from './controller';
 import type { FileChange } from './types';
 import { buildPatch, unifiedHunks, type PatchFile } from './diffCore';
 
 export { buildPatch, unifiedHunks, type PatchFile };
 
-const text = (b: Uint8Array | null): string | null => (b ? decodeBytes(b).text : null);
+/**
+ * Text that re-encodes to exactly the same bytes (BOM and CR kept), or undefined for binary / non-UTF-8 content, which a
+ * text patch would silently corrupt.
+ */
+export function exactText(b: Uint8Array): string | undefined {
+  if (b.includes(0)) return undefined;
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b);
+  } catch {
+    return undefined;
+  }
+}
 
 /** Reads HEAD and working-tree contents of the given changes (HEAD ↔ working tree, binary-looking files skipped). */
 export async function collectPatchFiles(root: string, changes: readonly FileChange[]): Promise<{ files: PatchFile[]; skipped: string[] }> {
@@ -17,9 +25,11 @@ export async function collectPatchFiles(root: string, changes: readonly FileChan
   for (const c of changes) {
     if (c.kind === 'ignored' || c.conflict) { skipped.push(c.path); continue; }
     const headBytes = c.kind === 'untracked' || c.kind === 'added' ? null : await svc.readFile(root, 'HEAD', c.origPath ?? c.path).catch(() => null);
-    const diskBytes = c.kind === 'deleted' ? null : await platform().fs.readBytes(join(root, c.path)).catch(() => null);
-    if ([headBytes, diskBytes].some((b) => b && b.subarray(0, 4096).includes(0))) { skipped.push(c.path); continue; }
-    files.push({ path: c.path, before: text(headBytes), after: text(diskBytes) });
+    const diskBytes = c.kind === 'deleted' ? null : await svc.readClean(root, c.path).catch(() => null);
+    const before = headBytes ? exactText(headBytes) : null;
+    const after = diskBytes ? exactText(diskBytes) : null;
+    if (before === undefined || after === undefined) { skipped.push(c.path); continue; }
+    files.push({ path: c.path, before, after });
   }
   return { files, skipped };
 }

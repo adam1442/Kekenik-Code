@@ -1843,6 +1843,11 @@
       "category": "Git"
     },
     {
+      "id": "git.commitFile",
+      "title": "Commit File…",
+      "category": "Git"
+    },
+    {
       "id": "git.commitWindow",
       "title": "Commit",
       "category": "Git",
@@ -1899,6 +1904,22 @@
       ]
     },
     {
+      "id": "git.nextChange",
+      "title": "Next Change",
+      "category": "Git",
+      "defaultKeys": [
+        "Ctrl+Alt+Shift+Down"
+      ]
+    },
+    {
+      "id": "git.prevChange",
+      "title": "Previous Change",
+      "category": "Git",
+      "defaultKeys": [
+        "Ctrl+Alt+Shift+Up"
+      ]
+    },
+    {
       "id": "git.push",
       "title": "Push…",
       "category": "Git",
@@ -1912,12 +1933,22 @@
       "category": "Git"
     },
     {
+      "id": "git.rollbackLines",
+      "title": "Roll Back Selected Lines",
+      "category": "Git"
+    },
+    {
       "id": "git.rollbackPath",
       "title": "Roll Back…",
       "category": "Git",
       "defaultKeys": [
         "Ctrl+Alt+Z"
       ]
+    },
+    {
+      "id": "git.showDiff",
+      "title": "Show Diff of Current File",
+      "category": "Git"
     },
     {
       "id": "git.stageHunks",
@@ -15427,7 +15458,7 @@
     "doc.disposed": 2,
     "doc.contentChanged": 2,
     "doc.dirtyChanged": 2,
-    "save.afterSave": 2,
+    "save.afterSave": 3,
     "external.changes": 1
   }
 }

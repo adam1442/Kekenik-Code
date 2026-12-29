@@ -134,6 +134,8 @@ export function TabStrip({ groupId, tabs, active }: { groupId: number; tabs: Tab
         { id: 'xaml-regen', label: 'Regenerate XAML Code', run: () => void executeAction('xaml.regenerateGeneratedCode', { path: tab.path }) },
       ] : []),
       { id: 'git', label: 'Git', submenu: [
+        { id: 'git-commit', label: 'Commit File…', run: () => void executeAction('git.commitFile', { path: tab.path }) },
+        { id: 'git-diff', label: 'Show Diff', run: () => void executeAction('git.showDiff', { path: tab.path }) },
         { id: 'git-hist', label: 'Show History', run: () => void executeAction('git.historyPath', { path: tab.path }) },
         { id: 'git-ann', label: 'Annotate with Git Blame', run: () => void executeAction('git.annotatePath', { path: tab.path }) },
         { id: 'git-cmp', label: 'Compare with Branch or Revision…', run: () => void executeAction('diff.compareWith', { path: tab.path }) },
