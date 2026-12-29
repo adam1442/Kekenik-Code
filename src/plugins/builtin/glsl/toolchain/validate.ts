@@ -100,7 +100,7 @@ export async function compileShader(
 
   return withTempDir(ctx, async (dir) => {
     const input = join(dir, `input.${extension}`);
-    await ctx.fs.writeBytes(input, new TextEncoder().encode(source.text));
+    await ctx.fs.writeBytes(input, new TextEncoder().encode(source.text), { atomic: false }); // throw-away temp folder
     // glslang needs an output file for Vulkan semantics; a check-only run writes it into the temp folder.
     const output = o.spvOut || isVulkan(target) ? join(dir, 'output.spv') : undefined;
     const request = { stage: source.stage, target, input, output, includeDirs: ['.', ...settings.includeDirs], defines: settings.defines, debug: o.debug, spirvVal: settings.spirvVal };

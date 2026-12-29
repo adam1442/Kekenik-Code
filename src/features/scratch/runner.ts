@@ -50,7 +50,7 @@ export async function fileBasedSupported(force = false): Promise<{ ok: boolean; 
   if (Number.parseInt(version, 10) < 10) { fileBased = { version, ok: false }; return { ok: false, reason: `SDK ${version} is older than 10 (no “dotnet run file.cs”).` }; }
   const dir = join(await scratchCache(), '_probe');
   await platform().fs.mkdir(dir, true);
-  await writeText(platform().fs, join(dir, 'probe.cs'), 'System.Console.Write("kk-probe-ok");\n');
+  await writeText(platform().fs, join(dir, 'probe.cs'), 'System.Console.Write("kk-probe-ok");\n', { atomic: false });
   const r = await run(['run', 'probe.cs'], dir, 180000).catch(() => null);
   const ok = !!r && r.code === 0 && r.stdout.includes('kk-probe-ok');
   fileBased = { version, ok };
@@ -102,9 +102,9 @@ export async function runScratch(path: string): Promise<void> {
       const dir = join(await scratchCache(), fnv1a(normalizeKey(path)));
       await fs.mkdir(dir, true);
       const d = parseDirectives(text);
-      await writeText(fs, join(dir, 'Scratch.csproj'), buildCsproj(await chooseTfm(), d, lowMem));
-      await writeText(fs, join(dir, 'Program.cs'), stripDirectives(text));
-      if (getSetting<boolean>('scratch.utf8Console')) await writeText(fs, join(dir, 'ScratchInit.cs'), UTF8_INIT);
+      await writeText(fs, join(dir, 'Scratch.csproj'), buildCsproj(await chooseTfm(), d, lowMem), { atomic: false });
+      await writeText(fs, join(dir, 'Program.cs'), stripDirectives(text), { atomic: false });
+      if (getSetting<boolean>('scratch.utf8Console')) await writeText(fs, join(dir, 'ScratchInit.cs'), UTF8_INIT, { atomic: false });
       else if (await exists(fs, join(dir, 'ScratchInit.cs'))) await fs.remove(join(dir, 'ScratchInit.cs')).catch(() => undefined);
       cwd = dirname(path);
       cmdArgs = ['run', '--project', join(dir, 'Scratch.csproj'), '--no-launch-profile', ...(lowMem ? ['--disable-build-servers', '-p:UseSharedCompilation=false'] : [])];

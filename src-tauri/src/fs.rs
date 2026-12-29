@@ -177,6 +177,47 @@ fn read_dir_impl(path: &str) -> Result<Vec<DirEntryInfo>, String> {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// A plain `rename` over an existing file leaves the new file with the temp file's attributes and an ACL inherited
+/// from the folder, so a hidden/system flag or an explicit ACL of the original would be lost (M-03). The temp file is
+/// therefore created with the same hidden/system flags, and on Windows `ReplaceFileW` copies the ACL as well.
+#[cfg(windows)]
+fn keep_hidden_and_system(opts: &mut fs::OpenOptions, existing: Option<&fs::Metadata>) {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+    if let Some(m) = existing {
+        opts.attributes(m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM));
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_hidden_and_system(_opts: &mut fs::OpenOptions, _existing: Option<&fs::Metadata>) {}
+
+/// Puts the finished temp file in place of `target`.
+#[cfg(windows)]
+fn swap_in(tmp: &Path, target: &Path, target_exists: bool) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_MERGE_ERRORS};
+    if target_exists {
+        let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(std::iter::once(0)).collect() };
+        let (replaced, replacement) = (wide(target), wide(tmp));
+        // SAFETY: both buffers are NUL-terminated and outlive the call; the optional arguments are null.
+        let ok = unsafe {
+            ReplaceFileW(replaced.as_ptr(), replacement.as_ptr(), std::ptr::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, std::ptr::null(), std::ptr::null())
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        // Not every volume / sharing mode supports it: fall back to the plain replace below.
+    }
+    fs::rename(tmp, target)
+}
+
+#[cfg(not(windows))]
+fn swap_in(tmp: &Path, target: &Path, _target_exists: bool) -> io::Result<()> {
+    fs::rename(tmp, target)
+}
+
 /// Temp file in the same directory + fsync + rename. Refuses read-only targets.
 fn write_atomic(native: &Path, data: &[u8]) -> io::Result<()> {
     let target = match fs::symlink_metadata(native) {
@@ -197,7 +238,10 @@ fn write_atomic(native: &Path, data: &[u8]) -> io::Result<()> {
     let tmp = dir.join(format!(".{name}.kk{}-{}.tmp", std::process::id(), TMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
 
     let result = (|| {
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        keep_hidden_and_system(&mut opts, existing.as_ref());
+        let mut f = opts.open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
         drop(f);
@@ -207,7 +251,7 @@ fn write_atomic(native: &Path, data: &[u8]) -> io::Result<()> {
         // Antivirus / indexers can hold the destination briefly on Windows: retry a few times.
         let mut last = None;
         for attempt in 0..4 {
-            match fs::rename(&tmp, &target) {
+            match swap_in(&tmp, &target, existing.is_some()) {
                 Ok(()) => return Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied && attempt < 3 => {
                     last = Some(e);
@@ -841,5 +885,104 @@ mod tests {
         assert_eq!(summary(vec![Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs"))]), vec![row("renamed", "/w/b.cs", Some("/w/a.cs"))]);
         assert_eq!(summary(vec![Raw::Remove(pb("/w/a.cs"))]), vec![row("deleted", "/w/a.cs", None)]);
         assert!(summary(vec![Raw::Create(pb("/w/a.cs")), Raw::Remove(pb("/w/a.cs"))]).is_empty());
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kk-atomic-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    /// M-03: the target is replaced as a whole and no temp file is left behind.
+    #[test]
+    fn write_atomic_replaces_a_file_and_leaves_no_temp_file() {
+        let dir = scratch_dir("replace");
+        let target = dir.join("App.csproj");
+        fs::write(&target, "<Project>old and much longer content</Project>").unwrap();
+        write_atomic(&target, b"<Project/>").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"<Project/>");
+        assert_eq!(leftovers(&dir), vec!["App.csproj".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_creates_a_missing_file_and_refuses_a_directory() {
+        let dir = scratch_dir("create");
+        let target = dir.join("New.cs");
+        write_atomic(&target, "class Persian_سلام {}".as_bytes()).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "class Persian_سلام {}");
+        assert!(write_atomic(&dir, b"x").is_err());
+        assert_eq!(leftovers(&dir), vec!["New.cs".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_refuses_a_read_only_file_and_keeps_it_intact() {
+        let dir = scratch_dir("readonly");
+        let target = dir.join("Locked.sln");
+        fs::write(&target, "keep").unwrap();
+        let mut perms = fs::metadata(&target).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&target, perms).unwrap();
+        assert!(write_atomic(&target, b"lost").is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        assert_eq!(leftovers(&dir), vec!["Locked.sln".to_string()]);
+        let mut perms = fs::metadata(&target).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&target, perms).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// M-03: replacing a file by rename must not drop its hidden flag.
+    #[cfg(windows)]
+    #[test]
+    fn write_atomic_keeps_the_hidden_and_system_attributes() {
+        use std::os::windows::fs::MetadataExt;
+        let dir = scratch_dir("hidden");
+        let target = dir.join("Hidden.csproj");
+        fs::write(&target, "old").unwrap();
+        let status = std::process::Command::new("attrib").arg("+h").arg("+s").arg(&target).status().unwrap();
+        assert!(status.success());
+        let before = fs::metadata(&target).unwrap().file_attributes();
+        assert_eq!(before & 0x6, 0x6, "the test file should be hidden and system");
+
+        write_atomic(&target, b"new").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        let after = fs::metadata(&target).unwrap().file_attributes();
+        assert_eq!(after & 0x6, 0x6, "hidden/system attributes were lost: {after:#x}");
+        let _ = std::process::Command::new("attrib").arg("-h").arg("-s").arg(&target).status();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// M-03: an explicit ACL entry on the original must survive (the temp file only has the inherited ACL).
+    #[cfg(windows)]
+    #[test]
+    fn write_atomic_keeps_an_explicit_acl() {
+        let dir = scratch_dir("acl");
+        let target = dir.join("Acl.sln");
+        fs::write(&target, "old").unwrap();
+        let acl = |p: &Path| -> String {
+            let out = std::process::Command::new("icacls").arg(p).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).replace(p.to_string_lossy().as_ref(), "<file>")
+        };
+        let baseline = acl(&target);
+        // `*S-1-1-0` is "Everyone" in every language.
+        let status = std::process::Command::new("icacls").arg(&target).arg("/grant").arg("*S-1-1-0:(R)").output().unwrap().status;
+        assert!(status.success());
+        let granted = acl(&target);
+        assert_ne!(granted, baseline, "the explicit entry was not added");
+
+        write_atomic(&target, b"new").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(acl(&target), granted, "the ACL of the original file was not preserved");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

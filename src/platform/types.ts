@@ -13,6 +13,7 @@ export type FsChange = {
 
 export interface FileSystemService {
   readBytes(path: string): Promise<Uint8Array>;
+  /** Writes through a temp file and replaces the target, so it is never left truncated. Pass `atomic: false` only for scratch/temporary files. */
   writeBytes(path: string, data: Uint8Array, opts?: { atomic?: boolean }): Promise<void>;
   stat(path: string): Promise<FileStat | null>;
   readDir(path: string): Promise<DirEntry[]>;
