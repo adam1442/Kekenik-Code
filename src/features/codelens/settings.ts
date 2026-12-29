@@ -1,5 +1,6 @@
 import { useSettings } from '@/state/settings.store';
 import type { SettingDefinition } from '@/features/settings/types';
+import { resolveSettings } from '@/features/settings/coerce';
 
 export type ResolveMode = 'visible' | 'hover' | 'eager';
 export type AccessLevel = 'private' | 'protected' | 'internal' | 'public';
@@ -93,19 +94,8 @@ export const CODELENS_DEFS: SettingDefinition[] = [
   mk('logRequests', 'boolean', false, 'Log lens requests', 'Advanced', 'Writes every provide/resolve to the Language Server log.'),
 ];
 
-const DEF = new Map(CODELENS_DEFS.map((d) => [d.key, d]));
-function coerce(d: SettingDefinition, v: unknown): unknown {
-  switch (d.type) {
-    case 'boolean': return typeof v === 'boolean' ? v : d.default;
-    case 'number': return typeof v === 'number' && Number.isFinite(v) ? Math.min(d.max ?? v, Math.max(d.min ?? v, v)) : d.default;
-    case 'enum': return typeof v === 'string' && d.enum?.includes(v) ? v : d.default;
-    default: return typeof v === 'string' ? v : d.default;
-  }
-}
 export function resolveCodeLens(values: Record<string, unknown>): CodeLensSettings {
-  const out: Record<string, unknown> = {};
-  for (const [key, d] of DEF) out[key.slice('codelens.'.length)] = coerce(d, values[key]);
-  return out as unknown as CodeLensSettings;
+  return resolveSettings<CodeLensSettings>(CODELENS_DEFS, values, (d) => d.key.slice('codelens.'.length));
 }
 export const getCodeLensSettings = (): CodeLensSettings => resolveCodeLens(useSettings.getState().values);
 

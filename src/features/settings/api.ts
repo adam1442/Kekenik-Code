@@ -1,29 +1,11 @@
 import { trackFn } from '@/core/registrationScope';
 import { exportKeymap, useKeymap } from '@/actions/keymap/keymap';
 import { useSettings, migrateFormatOnSave, SETTINGS_SCHEMA_VERSION } from '@/state/settings.store';
+import { coerce } from './coerce';
 import { getDefinition, listDefinitions } from './registry';
 import { pathKey, type SettingDefinition } from './types';
 
-/** Validates/clamps a raw stored value against its definition; falls back to the default. */
-export function coerce(def: SettingDefinition, raw: unknown): unknown {
-  if (raw === undefined) return def.default;
-  switch (def.type) {
-    case 'boolean':
-      return typeof raw === 'boolean' ? raw : def.default;
-    case 'number': {
-      if (typeof raw !== 'number' || !Number.isFinite(raw)) return def.default;
-      return Math.min(def.max ?? raw, Math.max(def.min ?? raw, raw));
-    }
-    case 'enum':
-      return typeof raw === 'string' && (!def.enum || def.enum.includes(raw)) ? raw : def.default;
-    case 'string[]':
-      return Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? raw : def.default;
-    case 'custom':
-      return raw;
-    default:
-      return typeof raw === 'string' ? raw : def.default;
-  }
-}
+export { coerce } from './coerce';
 
 /** Typed read (default < app < workspace < power-save overlay). Safe outside React. */
 export function getSetting<T = unknown>(key: string): T {

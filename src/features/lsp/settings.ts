@@ -1,4 +1,5 @@
 import { useSettings } from '@/state/settings.store';
+import { resolveSettings } from '@/features/settings/coerce';
 import type { SettingDef } from '@/features/editor/editorSettings';
 
 export type AnalysisScope = 'openFiles' | 'fullSolution' | 'none';
@@ -58,23 +59,8 @@ export const LSP_SETTING_DEFS: readonly LspSettingDef[] = [
   def('traceTraffic', 'boolean', false, 'Trace JSON-RPC traffic', 'Record every message in the Output log (slow; for debugging).', 'Diagnostics'),
 ];
 
-function coerce(d: LspSettingDef, v: unknown): unknown {
-  switch (d.type) {
-    case 'boolean':
-      return typeof v === 'boolean' ? v : d.default;
-    case 'number':
-      return typeof v === 'number' && Number.isFinite(v) ? Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, v)) : d.default;
-    case 'enum':
-      return typeof v === 'string' && d.enum?.includes(v) ? v : d.default;
-    default:
-      return typeof v === 'string' ? v : d.default;
-  }
-}
-
 export function resolveLspSettings(values: Record<string, unknown>): LspSettings {
-  const out: Record<string, unknown> = {};
-  for (const d of LSP_SETTING_DEFS) out[d.field] = coerce(d, values[d.key]);
-  return out as unknown as LspSettings;
+  return resolveSettings<LspSettings>(LSP_SETTING_DEFS, values, (d) => (d as LspSettingDef).field);
 }
 
 export function getLspSettings(): LspSettings {
