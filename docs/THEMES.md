@@ -14,15 +14,16 @@ data/
 
 * On the first start, when `data/themes` does not exist (or contains no theme folder), it is created and the two default
   themes are written into it. Existing themes are never overwritten automatically
-  (**Settings ▸ Appearance & Behavior ▸ Themes ▸ Restore default themes** writes them again on request).
-* The folder name is the theme id. Pick the theme in **Settings ▸ Appearance & Behavior ▸ Themes** (setting `appearance.theme`;
-  `system` follows the OS and uses `appearance.systemDarkTheme` / `appearance.systemLightTheme`).
+  (delete a built-in theme's folder and it is listed from the built-in copy again).
+* The folder name is the theme id. Pick the theme in **Settings ▸ Appearance & Behavior ▸ Appearance ▸ Theme** (setting `appearance.theme`).
+  The drop-down lists the installed themes in two groups, **Light themes** and **Dark themes**, plus **Sync with OS**; the IDE switches
+  as soon as you pick one. Sync with OS uses `appearance.systemDarkTheme` / `appearance.systemLightTheme` (same drop-down, filtered by type).
 * The folder is watched: save `theme.json` and the running IDE repaints (chrome, icons, editor, syntax colors).
-  Invalid files are listed under *Problems* on the Themes page; the previous look stays.
+  Invalid theme files are skipped (see the log); the previous look stays.
 * Files may contain `//` and `/* */` comments and trailing commas.
 
 Built-in themes: `islands-dark`, `islands-light`, `firouzeh-night`, `ember-forge`, `rider-islands-dark`, `rider-islands-light`. A built-in that has no folder in `data/themes`
-(for example after an update) is still listed; **Restore default themes** writes all of them.
+(for example after an update) is still listed.
 
 ## File format
 

@@ -5,7 +5,8 @@ const d = (key: string, type: SettingDefinition['type'], def: unknown, title: st
 
 /** `bindingErrors.*` — rendered by Settings ▸ Tools ▸ Binding Errors. */
 export const BINDING_ERROR_DEFINITIONS: SettingDefinition[] = [
-  d('bindingErrors.enabled', 'boolean', true, 'Collect WPF binding errors', { description: 'Watches Run/Debug console output for “System.Windows.Data Error: …” lines. Nothing is parsed unless a line contains that text, so the cost when no WPF app runs is one substring test per output line.', group: 'General', order: 1 }),
+  d('bindingErrors.staticAnalysis', 'boolean', true, 'Analyze XAML bindings (no run needed)', { description: 'Checks every {Binding …} in the WPF project against the ViewModel it binds to and lists missing properties and commands (a Command that does not exist, is a method or is not an ICommand) in the window and the status bar. Runs in the background after XAML or C# changes; skipped in Power Save Mode.', group: 'General', order: 0 }),
+  d('bindingErrors.enabled', 'boolean', true, 'Collect WPF binding errors while running', { description: 'Watches Run/Debug console output for “System.Windows.Data Error: …” lines. Nothing is parsed unless a line contains that text, so the cost when no WPF app runs is one substring test per output line.', group: 'General', order: 1 }),
   d('bindingErrors.clearOnRun', 'boolean', true, 'Clear on new run', { description: 'Start with an empty list whenever a new run or debug session starts.', group: 'General', order: 2 }),
   d('bindingErrors.autoOpen', 'boolean', false, 'Open the tool window on the first error', { group: 'General', order: 3 }),
   d('bindingErrors.toastOnFirst', 'boolean', true, 'Notify on the first error of a session', { group: 'General', order: 4 }),

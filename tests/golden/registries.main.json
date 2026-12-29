@@ -88,6 +88,17 @@
       ]
     },
     {
+      "id": "bindingErrors.rescan",
+      "title": "Binding Errors: Analyze XAML Bindings",
+      "category": "Run",
+      "aliases": [
+        "binding commands",
+        "check bindings",
+        "xaml bindings",
+        "missing command"
+      ]
+    },
+    {
       "id": "bookmarks.deleteAll",
       "title": "Delete All Bookmarks…",
       "category": "Navigate",
@@ -6109,7 +6120,7 @@
         "Appearance"
       ],
       "scope": "app",
-      "description": "Only used when the theme is \"system\".",
+      "description": "Only used when the theme is Sync with OS.",
       "group": "Theme"
     },
     {
@@ -6122,7 +6133,7 @@
         "Appearance"
       ],
       "scope": "app",
-      "description": "Only used when the theme is \"system\".",
+      "description": "Only used when the theme is Sync with OS.",
       "group": "Theme"
     },
     {
@@ -6135,7 +6146,7 @@
         "Appearance"
       ],
       "scope": "app",
-      "description": "Id of a theme folder in data/themes (islands-dark, islands-light, …) or \"system\" to follow the OS. Pick one in Settings ▸ Appearance ▸ Themes.",
+      "description": "Pick a light or a dark theme (a folder in data/themes), or Sync with OS. The theme is applied as soon as you select it.",
       "group": "Theme"
     },
     {
@@ -6290,7 +6301,7 @@
       "key": "bindingErrors.enabled",
       "type": "boolean",
       "default": true,
-      "title": "Collect WPF binding errors",
+      "title": "Collect WPF binding errors while running",
       "category": [
         "Tools",
         "Binding Errors"
@@ -6344,6 +6355,20 @@
       "description": "Linking an error to source scans the already-parsed XAML files of the project; this caps the work on huge solutions.",
       "group": "Limits",
       "order": 11
+    },
+    {
+      "key": "bindingErrors.staticAnalysis",
+      "type": "boolean",
+      "default": true,
+      "title": "Analyze XAML bindings (no run needed)",
+      "category": [
+        "Tools",
+        "Binding Errors"
+      ],
+      "scope": "app",
+      "description": "Checks every {Binding …} in the WPF project against the ViewModel it binds to and lists missing properties and commands (a Command that does not exist, is a method or is not an ICommand) in the window and the status bar. Runs in the background after XAML or C# changes; skipped in Power Save Mode.",
+      "group": "General",
+      "order": 0
     },
     {
       "key": "bindingErrors.toastOnFirst",
@@ -14761,23 +14786,6 @@
         "budget",
         "power save"
       ]
-    },
-    {
-      "path": [
-        "Appearance & Behavior",
-        "Themes"
-      ],
-      "title": "Themes",
-      "keywords": [
-        "theme",
-        "dark",
-        "light",
-        "json",
-        "colors",
-        "icons",
-        "islands"
-      ],
-      "showForm": false
     },
     {
       "path": [

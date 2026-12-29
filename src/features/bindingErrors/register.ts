@@ -24,6 +24,10 @@ export function register(): void {
   const adopt = adopter();
   let stopped = false;
   adopt(toDisposable(() => { stopped = true; }));
+  const adoptStop = (stop: () => void): void => { adopt(toDisposable(stop)); };
+  // Static analysis of the XAML bindings (missing properties / commands) keeps the window and the badge filled without running the app.
+  void import('./staticMonitor').then((m) => { if (!stopped) adoptStop(m.startStaticMonitor()); });
+
   let started = false;
   function start(): void {
     if (started || stopped) return;
@@ -49,5 +53,6 @@ export function register(): void {
     run: () => void import('./applyEnable').then((m) => m.runEnableBindingOutput()),
   });
   registerAction({ id: 'bindingErrors.open', title: 'Binding Errors', category: 'View', aliases: ['wpf binding', 'data binding errors'], run: () => useLayout.getState().showToolWindow('bindingErrors') });
-  registerAction({ id: 'bindingErrors.clear', title: 'Binding Errors: Clear', category: 'Run', run: () => void import('./store').then((m) => m.clearAll()) });
+  registerAction({ id: 'bindingErrors.clear', title: 'Binding Errors: Clear', category: 'Run', run: () => void import('./store').then((m) => m.clearAll(true, true)) });
+  registerAction({ id: 'bindingErrors.rescan', title: 'Binding Errors: Analyze XAML Bindings', category: 'Run', aliases: ['binding commands', 'check bindings', 'xaml bindings', 'missing command'], run: () => { useLayout.getState().showToolWindow('bindingErrors'); void import('./staticMonitor').then((m) => m.rescanNow()); } });
 }
