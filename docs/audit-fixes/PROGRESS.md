@@ -11,8 +11,8 @@
 | N-05 | انجام شد | `abb7e51` | `src/features/git/__tests__/mergeApply.test.tsx` | race با تست تأیید شد (بافر قدیمی روی نتیجه نوشته می‌شد)؛ برای فایل باز، نتیجه در مدل نوشته و با `saveDoc` ذخیره می‌شود؛ برای بافر dirty قبل از باز کردن Merge هشدار داده می‌شود |
 | C-01 | در انتظار | - | - | - |
 | C-02 | انجام شد | `3d5d8d7` | `src/features/editor/service/__tests__/saveRace.test.ts` | نسخه همراه متن گرفته می‌شود و `dirty` با آن مقایسه می‌شود؛ ذخیره‌های یک سند صف می‌شوند؛ بستن تب/پنجره اگر حین ذخیره تایپ شده باشد متوقف می‌شود |
-| C-03 | انجام شد | (این commit) | `src/features/explorer/__tests__/fileOpsDelete.test.ts` | همه‌ی تب‌های زیر مسیرها با یک `closeTabs` و یک سؤال بسته می‌شوند؛ Cancel یا ذخیره‌ی ناموفق کل حذف را متوقف می‌کند؛ روی ویندوز `toTrash` به Recycle Bin می‌رود (`trash.rs`، بدون crate جدید) |
-| C-04 | انجام شد | (این commit) | `src/features/explorer/__tests__/fileOpsRename.test.ts` | `renameDoc`: مدل جدید با URI جدید و همان متن، EOL، encoding، BOM و وضعیت dirty؛ مدل و ژورنال قدیم حذف می‌شوند؛ undo history منتقل نمی‌شود؛ Rename روی مسیری که سند dirty دارد رد می‌شود |
+| C-03 | انجام شد | `2ecde95`، `6a14e4a` | `src/features/explorer/__tests__/fileOpsDelete.test.ts` | همه‌ی تب‌های زیر مسیرها با یک `closeTabs` و یک سؤال بسته می‌شوند؛ Cancel یا ذخیره‌ی ناموفق کل حذف را متوقف می‌کند؛ روی ویندوز `toTrash` به Recycle Bin می‌رود (`trash.rs`، بدون crate جدید) |
+| C-04 | انجام شد | `96ee6f0` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | `renameDoc`: مدل جدید با URI جدید و همان متن، EOL، encoding، BOM و وضعیت dirty؛ مدل و ژورنال قدیم حذف می‌شوند؛ undo history منتقل نمی‌شود؛ Rename روی مسیری که سند dirty دارد رد می‌شود |
 | C-05 | انجام شد | `bf16e56` | `src/features/editor/service/__tests__/saveConflict.test.ts` | autosave فایلِ تغییرکرده/حذف‌شده روی دیسک را (حتی قبل از خبر watcher) نمی‌نویسد؛ ذخیره‌ی دستی دیالوگ Overwrite / Reload / Compare / Cancel دارد؛ «Keep mine» mtime واقعی دیسک را می‌پذیرد؛ اعمال نتیجه‌ی Merge بدون سؤال بازنویسی می‌کند |
 | C-06 | در انتظار | - | - | - |
 | H-01 | در انتظار | - | - | - |
@@ -26,7 +26,7 @@
 | M-03 | در انتظار | - | - | - |
 | M-04 | در انتظار | - | - | - |
 | M-05 | انجام شد | `0069c4a` | `src/features/editor/service/__tests__/reloadEol.test.ts` | EOL در Reload در هر دو جهت (بر اساس اکثریت) تنظیم و `savedVersion` بعد از آن گرفته می‌شود |
-| M-06 | انجام شد | (این commit) | `src/features/explorer/__tests__/fileOpsRename.test.ts` | Rename/Move روی اجتماع تب‌ها و اسناد پیمایش می‌کند؛ بخش Delete قبلاً با C-03 (بستن بر اساس تب‌ها) حل شده بود |
+| M-06 | انجام شد | `2abd0b1` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | Rename/Move روی اجتماع تب‌ها و اسناد پیمایش می‌کند؛ بخش Delete قبلاً با C-03 (بستن بر اساس تب‌ها) حل شده بود |
 | M-07 | در انتظار | - | - | - |
 | M-08 | در انتظار | - | - | - |
 | M-09 | در انتظار | - | - | - |
@@ -43,7 +43,7 @@
 | L-02 | در انتظار | - | - | - |
 | L-03 | در انتظار | - | - | - |
 | L-04 | انجام شد | `9224490` | `src/features/lsp/DocumentSync.didSave.test.ts` | `didSave` فقط از `saveEvents.afterSave` فرستاده می‌شود؛ ذخیره‌ای که حین آن تایپ شده هم حالا گزارش می‌شود؛ Reload دیگر `didSave` نمی‌فرستد |
-| L-05 | انجام شد | (این commit) | `src/features/editor/service/__tests__/groupsPathCase.test.ts` | `closeTab`، `activateTab`، `setPinned`، `moveTab` از `same()` استفاده می‌کنند و املای ذخیره‌شده‌ی تب را نگه می‌دارند |
+| L-05 | انجام شد | `f031769` | `src/features/editor/service/__tests__/groupsPathCase.test.ts` | `closeTab`، `activateTab`، `setPinned`، `moveTab` از `same()` استفاده می‌کنند و املای ذخیره‌شده‌ی تب را نگه می‌دارند |
 | L-06 | در انتظار | - | - | - |
 
 ## یادداشت‌ها
@@ -74,3 +74,13 @@
 - H-04: تشخیص رشته‌های چندخطی فقط برای C# است (نه VB/F#). خطی که داخل interpolation یک رشته‌ی چندخطی تمام شود هم محافظه‌کارانه دست نمی‌خورد.
 - مشاهده‌شده و اصلاح نشده: مرحله‌ی `trimWhitespace` در Code Cleanup (`cleanup/textSteps.ts`) داخل رشته‌های verbatim/raw را هم trim می‌کند.
 - مشاهده‌شده و اصلاح نشده: `xaml/preview/runtime.ts` (`onSaved`) و `xaml/codebehind/triggers.ts` هم `dirtyChanged` با حالت clean را «ذخیره» فرض می‌کنند (الگوی مشابه L-04).
+
+### مرحله 4 (C-03, C-04, M-06, L-05)
+- `npm test` محلی: 154 فایل pass (1 skip)، 4826 تست pass، 324 skip. `npm run typecheck` بدون خطا.
+- CI برای `f031769` (run 52600247138): همه‌ی jobها سبز. در «rust tests (windows)»، 33 تست pass شد؛ تست `trash::tests` وجود رکورد پوشه‌ی فارسی را در Recycle Bin بررسی می‌کند.
+- تست‌های TypeScript با Monaco و دیسک جعلی اجرا می‌شوند؛ Delete/Rename در برنامه‌ی واقعی (Tauri/WebView2 و Monaco واقعی) آزمایش نشده است.
+- آزمایش نشده: دیالوگ سیستمی ویندوز برای درایو شبکه/USB که Recycle Bin ندارد (`FOF_WANTNUKEWARNING`)، و مسیرهای بلند در برنامه‌ی واقعی.
+- محدودیت C-04: undo history پس از Rename سند dirty از بین می‌رود. ژورنال جدید با تأخیر معمول نوشته می‌شود. اگر ذخیره‌ای دقیقاً در حال نوشتن باشد و همان لحظه Rename انجام شود، ممکن است فایل قدیمی دوباره ساخته شود (اصلاح نشده).
+- محدودیت C-03: اگر کاربر «Don't Save» بزند و خود حذف بعداً fail شود، تغییرات ذخیره‌نشده برنمی‌گردند.
+- بررسی نشده: XAML preview هنگام Rename سند dirty (حالا مثل سند clean، رویداد `disposed` برای مسیر قدیم رخ می‌دهد).
+- مشاهده‌شده و اصلاح نشده: Delete در Asset Manager (`assets/assetActions.ts`) تب‌های باز فایل حذف‌شده را نمی‌بندد.
