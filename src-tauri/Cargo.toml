@@ -38,6 +38,7 @@ regex = "1"                                # native text search
 ignore = "0.4"                             # directory walk + .gitignore
 globset = "0.4"                            # include / exclude globs
 encoding_rs = "0.8"                        # Windows-1256 / UTF-16 files in text search (same decoding as the editor)
+sha2 = "0.11"                             # SHA-512 check of the pinned Roslyn language server package
 zip = { version = "2", default-features = false, features = ["deflate"] }   # language-server package extraction
 
 [target.'cfg(windows)'.dependencies]

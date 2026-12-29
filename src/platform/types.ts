@@ -64,7 +64,7 @@ export interface LspInstallStatus { serverId: LspServerId; state: LspInstallStat
 /** Native hosts install language servers into the portable `data/tools/` folder (absent in the browser preview). */
 export interface LspProvisioner {
   status(serverId: LspServerId): Promise<LspInstallStatus>;
-  install(serverId: LspServerId, o?: { force?: boolean; dotnetPath?: string; signal?: AbortSignal; onProgress?: (s: LspInstallStatus) => void }): Promise<LspInstallStatus>;
+  install(serverId: LspServerId, o?: { force?: boolean; /** Roslyn: install the newest NuGet release instead of the tested, hash-pinned one (opt-in). */ latest?: boolean; dotnetPath?: string; signal?: AbortSignal; onProgress?: (s: LspInstallStatus) => void }): Promise<LspInstallStatus>;
   cancel(serverId: LspServerId): Promise<void>;
 }
 export interface LanguageServerHost { createTransport(): LspTransport; readonly provisioner?: LspProvisioner }

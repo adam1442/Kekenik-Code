@@ -21,6 +21,7 @@ mod window;
 mod lsp;
 mod lsp_frame;
 mod lsp_install;
+mod lsp_pin;
 mod update;
 mod pty;
 mod search;

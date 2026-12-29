@@ -145,7 +145,7 @@ class NativeProvisioner implements LspProvisioner {
     return invoke<LspInstallStatus>('lsp_server_status', { serverId });
   }
 
-  async install(serverId: LspServerId, o: { force?: boolean; dotnetPath?: string; signal?: AbortSignal; onProgress?: InstallListener } = {}): Promise<LspInstallStatus> {
+  async install(serverId: LspServerId, o: { force?: boolean; latest?: boolean; dotnetPath?: string; signal?: AbortSignal; onProgress?: InstallListener } = {}): Promise<LspInstallStatus> {
     const { listen } = await loadEvent();
     let finish!: (s: LspInstallStatus) => void;
     const done = new Promise<LspInstallStatus>((resolve) => (finish = resolve));
@@ -159,7 +159,7 @@ class NativeProvisioner implements LspProvisioner {
     const onAbort = (): void => void invoke<void>('lsp_install_cancel', { serverId }).catch(() => undefined);
     o.signal?.addEventListener('abort', onAbort);
     try {
-      const first = await invoke<LspInstallStatus>('lsp_install', { serverId, force: o.force ?? false, dotnetPath: o.dotnetPath });
+      const first = await invoke<LspInstallStatus>('lsp_install', { serverId, force: o.force ?? false, latest: o.latest ?? false, dotnetPath: o.dotnetPath });
       if (first.state === 'ready') return first;
       return await done;
     } finally {

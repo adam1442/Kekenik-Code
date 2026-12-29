@@ -29,7 +29,7 @@ export interface ActionResult { ok: boolean; path?: string; error?: string }
  * Settings ▸ "Install / Update C# language server" (csharp-ls via `dotnet tool`, Roslyn LS via the NuGet package).
  * Never throws: failures become an error notification and `{ ok: false }`.
  */
-export async function installOrUpdateServer(serverId: LspServerId, o: Pick<InstallOptions, 'force' | 'onProgress'> = {}): Promise<ActionResult> {
+export async function installOrUpdateServer(serverId: LspServerId, o: Pick<InstallOptions, 'force' | 'latest' | 'onProgress'> = {}): Promise<ActionResult> {
   const p = await platformReady;
   if (!p.lsp.provisioner) {
     notify({ kind: 'info', title: 'Desktop only', message: 'Language servers are installed by the desktop app.', timeoutMs: 4000 });

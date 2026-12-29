@@ -33,7 +33,7 @@
 | M-10 | انجام شد | `7bc66b7` | `src/features/editor/service/__tests__/saveLossy.test.ts` | ذخیره‌ی دستی: «Save as UTF-8» / «Save with ?» / Cancel؛ autosave چیزی نمی‌نویسد و برای هر سند یک بار هشدار می‌دهد |
 | M-11 | انجام شد | `1f63329` | `src/features/editor/service/__tests__/autosaveFormat.test.ts` | ذخیره‌ی خودکار (هر دو حالت onBlur و afterDelay) با `auto:true`: بدون formatter و بدون dotnet format پس از ذخیره؛ خطوط دارای cursor از Trim و final newline مستثنا هستند |
 | I-01 | انجام شد؛ CI سبز | `1feda5f` | `tests/ciRustTests.test.ts` | job «rust tests (windows)» در `ci-check.yml`: `cargo test --locked`؛ `cargo clippy` فعلاً `continue-on-error` |
-| I-02 | در انتظار | - | - | - |
+| I-02 | انجام شد (CI در انتظار) | (بعد از push) | تست‌های Rust در `src-tauri/src/lsp_pin.rs`: `a_wrong_hash_is_rejected`، `a_tampered_package_with_the_pinned_version_is_refused`، `a_missing_file_is_refused_not_accepted`، `the_default_install_is_the_pinned_version_even_when_nuget_has_a_newer_one` و غیره؛ و `tests/roslynPin.test.ts` | نسخه‌ی `5.13.0-1.26514.10` (همان نسخه‌ی fallback قبلی ریپو، یعنی آخرین نسخه‌ای که نویسندگان در کد داشتند) با SHA-512 پین شد. هش از دانلود واقعی nupkg از nuget.org محاسبه و با `packageHash` که API رجیستری NuGet منتشر می‌کند مقایسه شد (یکسان). نصب پیش‌فرض همین نسخه را می‌گیرد و قبل از extract هش را بررسی می‌کند؛ در عدم تطابق فایل پاک و نصب رد می‌شود. به‌روزرسانی اختیاری شد: پارامتر `latest` در `lsp_install` و `provisioner.install`، دکمه‌ی «Update to latest» (فقط Roslyn؛ بدون هش، فقط HTTPS) و دکمه‌ی «Reinstall tested version». crate جدید `sha2 = "0.11"` (همان 0.11.3 که قبلاً در `Cargo.lock` بود؛ فقط یک خط به وابستگی‌های `kekenik-code` اضافه شد، `cargo metadata --locked` موفق) |
 | D-01 | در انتظار | - | - | - |
 | D-02 | در انتظار | - | - | - |
 | D-03 | در انتظار | - | - | - |
@@ -113,3 +113,6 @@
 - M-07: اگر در حین ایندکس بیش از ۱۰۰هزار رویداد برسد، صف دور ریخته و ایندکس یک بار دوباره ساخته می‌شود. در پروژه‌ی واقعی بزرگ آزمایش نشد (فقط تست با دیسک جعلی).
 - L-03: زمان benchmark به ماشین بستگی دارد (آستانه‌ی تست 1200ms است؛ کد قبلی در سندباکس حدود 3300ms بود). تست `fileIndexDrop` ترتیب «حذف سپس ساخت دوباره» و Rename را هم بررسی می‌کند.
 - مشاهده‌شده و اصلاح نشده: `coalesce()` اگر مبدأ Rename در همان پنجره `modified` شده باشد، `modified` مبدأ را هم بدون تغییر می‌فرستد (فقط در حالت Remove پس از Rename مبدأ `deleted` می‌شود).
+
+### مرحله 8 (H-05, L-01, I-02)
+- یادداشت‌ها در ادامه (پس از بررسی CI) ثبت می‌شوند.
