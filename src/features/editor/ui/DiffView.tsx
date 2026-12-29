@@ -9,6 +9,7 @@ import { themeForApp } from '../monaco/themes';
 import { openDoc, releaseDoc } from '../service/documents';
 import type { DiffSide } from '../service/diffStore';
 import { saveDoc } from '../service/saveService';
+import './diff.css';
 
 export interface DiffApi {
   next(): void;
