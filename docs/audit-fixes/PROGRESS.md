@@ -24,7 +24,7 @@
 | M-01 | در انتظار | - | - | - |
 | M-02 | در انتظار | - | - | - |
 | M-03 | در انتظار | - | - | - |
-| M-04 | در انتظار | - | - | - |
+| M-04 | انجام شد | (این commit) | `src/features/editor/service/__tests__/watcherLifecycle.test.ts` | watcherهای در حال ساخت در Map نگه داشته می‌شوند؛ با `docEvents.disposed` هم prune می‌شود؛ watcher دیرآماده‌شده نشت نمی‌کند. همچنین باز شدن workspace دیگر پوشه‌ی والد را watch نمی‌کند (`<root>/.`) |
 | M-05 | انجام شد | `0069c4a` | `src/features/editor/service/__tests__/reloadEol.test.ts` | EOL در Reload در هر دو جهت (بر اساس اکثریت) تنظیم و `savedVersion` بعد از آن گرفته می‌شود |
 | M-06 | انجام شد | `2abd0b1` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | Rename/Move روی اجتماع تب‌ها و اسناد پیمایش می‌کند؛ بخش Delete قبلاً با C-03 (بستن بر اساس تب‌ها) حل شده بود |
 | M-07 | در انتظار | - | - | - |
@@ -84,3 +84,11 @@
 - محدودیت C-03: اگر کاربر «Don't Save» بزند و خود حذف بعداً fail شود، تغییرات ذخیره‌نشده برنمی‌گردند.
 - بررسی نشده: XAML preview هنگام Rename سند dirty (حالا مثل سند clean، رویداد `disposed` برای مسیر قدیم رخ می‌دهد).
 - مشاهده‌شده و اصلاح نشده: Delete در Asset Manager (`assets/assetActions.ts`) تب‌های باز فایل حذف‌شده را نمی‌بندد.
+
+### مرحله 5 (C-06, M-09, H-01, H-02, M-04)
+- `npm test` محلی: 159 فایل pass (1 skip)، 4850 تست pass، 324 skip. `npm run typecheck` بدون خطا.
+- تست‌های TypeScript با Monaco، دیسک و watcher جعلی اجرا می‌شوند. آزمایش نشده در برنامه‌ی واقعی (Tauri/WebView2/ویندوز): دیالوگ هنگام بستن پنجره، دیالوگ مقایسه‌ی Hot Exit، ذخیره‌ی atomic ابزارهای دیگر (`move /Y`)، branch switch با بیش از ۲۰هزار فایل.
+- H-02: `notify` از 8.2.2 به 9.0.1 (تغییر نسخه‌ی major؛ `Cargo.lock` به‌روز و به فرمت 4 رفت). در سندباکس فقط کاربرد API و تست overflow در یک crate موقت برای target ویندوز type-check شد؛ compile کامل و اجرای تست در CI است. این‌که تست با notify 8 واقعاً fail می‌شود اجرا نشده (بر اساس کد: backend ویندوز `bytes_written` را نادیده می‌گرفت).
+- M-09: ورودی‌های دارای تعارض با نام `<hash>-<savedAt>.json` کنار گذاشته می‌شوند تا ویرایش بعدی آن‌ها را بازنویسی نکند.
+- C-06: حالت مرورگر (`beforeunload`) همچنان در `remember` سؤال نمی‌کند (برنامه‌ی دسکتاپ از `requestExit` استفاده می‌کند).
+- مشاهده‌شده و اصلاح نشده: در بازیابی پس از crash (`files.hotExit=off`)، اگر کاربر «Decide Later» بزند و همان فایل را ویرایش کند، ورودی قدیمی ژورنال بازنویسی می‌شود.

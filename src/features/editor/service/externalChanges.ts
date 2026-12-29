@@ -64,41 +64,79 @@ async function handle(batch: FsChange[]): Promise<void> {
   if (editorConfigChanged) void refreshEditorConfig();
 }
 
+/** Watchers that are still being created: a second request for the same folder waits for the first one. */
+const starting = new Map<string, { root: string; done: Promise<void> }>();
+let disposals = 0;
+let session = 0; // bumped on shutdown: a watcher that becomes ready afterwards is closed at once
+
 /** Makes sure a watcher covers `path` (workspace root when inside it, otherwise the file's directory). */
 export async function ensureWatching(path: string): Promise<void> {
   for (const w of watched.values()) if (isUnder(w.root, path)) return;
+  for (const s of starting.values()) if (isUnder(s.root, path)) return s.done;
   const wsRoot = useWorkspace.getState().root;
-  const root = wsRoot && isUnder(wsRoot, path) ? wsRoot : dirname(path);
+  const root = wsRoot && isUnder(wsRoot, path, true) ? wsRoot : dirname(path); // inclusive: `<root>/.` asks for the root itself
   const key = normalizeKey(root);
   if (watched.has(key)) return;
-  const platform = await platformReady;
-  const off = await platform.fs.watch(root, (batch) => void handle(batch), { ignore: ['**/.git/**', '**/node_modules/**', '**/bin/**', '**/obj/**'] });
-  watched.set(key, { root, off });
+  const pending = starting.get(key);
+  if (pending) return pending.done;
+  const entry = { root, done: Promise.resolve() };
+  starting.set(key, entry); // before the first await
+  const startedIn = session;
+  const disposalsBefore = disposals;
+  const forget = (): void => {
+    if (starting.get(key) === entry) starting.delete(key);
+  };
+  entry.done = (async () => {
+    const platform = await platformReady;
+    const off = await platform.fs.watch(root, (batch) => void handle(batch), { ignore: ['**/.git/**', '**/node_modules/**', '**/bin/**', '**/obj/**'] });
+    forget();
+    if (session !== startedIn) return off();
+    watched.set(key, { root, off });
+    if (disposals !== disposalsBefore) pruneWatchers(); // its file may have been closed while it was starting
+  })().finally(forget);
+  return entry.done;
 }
+
+const watchSoon = (path: string): void => void ensureWatching(path).catch((err) => log.warn(`cannot watch ${path}`, err));
 
 /** Drops file watchers that no longer serve anything (the closed workspace's folder, files that were closed): they cost memory and CPU. */
 function pruneWatchers(): void {
   const root = useWorkspace.getState().root;
   const docs = listDocs();
   for (const [key, w] of watched) {
-    if (root && (isUnder(w.root, root, true) || isUnder(root, w.root, true))) continue;
+    if (root && key === normalizeKey(root)) continue;
     if (docs.some((d) => isUnder(w.root, d.path, true))) continue;
     w.off();
     watched.delete(key);
   }
+  // A released parent folder may have been what covered the workspace.
+  if (root) watchSoon(`${root}/.`);
 }
 
 export function startExternalWatch(): () => void {
-  const sub = docEvents.opened.event((doc) => void ensureWatching(doc.path));
+  const startedIn = session;
+  let pruneQueued = false;
+  const sub = docEvents.opened.event((doc) => watchSoon(doc.path));
+  const subDisposed = docEvents.disposed.event(() => {
+    disposals++;
+    if (pruneQueued) return;
+    pruneQueued = true;
+    // Later: a rename disposes and re-opens in one go (and Close All disposes many), so look once, afterwards.
+    queueMicrotask(() => {
+      pruneQueued = false;
+      if (session === startedIn) pruneWatchers();
+    });
+  });
   const unsubWs = useWorkspace.subscribe((s, prev) => {
-    if (s.root === prev.root) return;
-    pruneWatchers();
-    if (s.root) void ensureWatching(`${s.root}/.`);
+    if (s.root !== prev.root) pruneWatchers();
   });
   return () => {
+    session++;
     sub();
+    subDisposed();
     unsubWs();
     watched.forEach((w) => w.off());
     watched.clear();
+    starting.clear();
   };
 }
