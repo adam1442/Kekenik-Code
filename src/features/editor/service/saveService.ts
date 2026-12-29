@@ -1,7 +1,6 @@
 import { track } from '@/core/registrationScope';
 import type { editor, IDisposable } from 'monaco-editor';
 import { Emitter } from '@/core/events';
-import { getSetting } from '@/features/settings/api';
 import { platformReady } from '@/app/services';
 import { createLogger } from '@/core/log';
 import { notify } from '@/state/notifications.store';
@@ -111,7 +110,8 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
     const monaco = await loadMonaco();
     const platform = await platformReady;
     if (!opts.raw) {
-      if (!opts.auto && (getEditorSettings().formatOnSave || getSetting<string>('format.onSave') !== 'off')) {
+      // Every formatter checks its own setting (`format.onSave`, `xaml.format.onSave`), so there is no common switch here.
+      if (!opts.auto) {
         for (const f of formatters) {
           try {
             await f({ path, model: doc.model });

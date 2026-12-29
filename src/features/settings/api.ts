@@ -1,6 +1,6 @@
 import { trackFn } from '@/core/registrationScope';
 import { exportKeymap, useKeymap } from '@/actions/keymap/keymap';
-import { useSettings, SETTINGS_SCHEMA_VERSION } from '@/state/settings.store';
+import { useSettings, migrateFormatOnSave, SETTINGS_SCHEMA_VERSION } from '@/state/settings.store';
 import { getDefinition, listDefinitions } from './registry';
 import { pathKey, type SettingDefinition } from './types';
 
@@ -99,7 +99,7 @@ export function importSettings(text: string): { applied: number; skipped: string
   let applied = 0;
   const parsed = JSON.parse(text) as Partial<ExportedSettings>;
   if (!parsed || parsed.kind !== 'kekenik-settings' || typeof parsed.values !== 'object' || !parsed.values) throw new Error('Not a Kekenik settings file');
-  for (const [k, v] of Object.entries(parsed.values)) {
+  for (const [k, v] of Object.entries(migrateFormatOnSave(parsed.values))) {
     const def = getDefinition(k);
     if (!def || coerce(def, v) !== v && !same(coerce(def, v), v)) { skipped.push(k); continue; }
     if (setSetting(k, v) === null) applied++;

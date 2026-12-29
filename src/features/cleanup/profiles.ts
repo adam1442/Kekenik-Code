@@ -32,7 +32,7 @@ export const registerCleanupSettings = (): Disposable => registerSettings([
   d('format.onSave', 'enum', 'off', 'Format on save', {
     enum: ['off', 'lsp', 'lsp+usings', 'dotnetFormatWhitespace'],
     enumLabels: { off: 'Off', lsp: 'Language server (recommended)', 'lsp+usings': 'Language server + optimize usings', dotnetFormatWhitespace: 'dotnet format whitespace (after save, slow)' },
-    group: 'Format on save', order: 1,
+    group: 'Format on save', order: 1, scope: 'workspace',
     description: 'Saving is never blocked: the language-server formatter has a 3 s limit and is skipped when the server is not ready. “dotnet format whitespace” runs after the file was saved (a few seconds per save on weak machines) and reloads the file if it changed.',
   }),
   d('cleanup.profiles', 'custom', DEFAULT_PROFILES, 'Cleanup profiles', { visibleWhen: () => false }),

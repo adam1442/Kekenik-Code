@@ -17,7 +17,7 @@
 | C-06 | در انتظار | - | - | - |
 | H-01 | در انتظار | - | - | - |
 | H-02 | در انتظار | - | - | - |
-| H-03 | در انتظار | - | - | - |
+| H-03 | انجام شد | - | `src/features/cleanup/__tests__/formatOnSaveSettings.test.ts` | هر formatter تنظیم خودش را بررسی می‌کند؛ `editor.formatOnSave` حذف و به `format.onSave=lsp` منتقل شد (در load و import)؛ `format.onSave` حالا scope `workspace` دارد؛ golden registries به‌روز شد |
 | H-04 | در انتظار | - | - | - |
 | H-05 | در انتظار | - | - | - |
 | H-06 | در انتظار | - | - | - |

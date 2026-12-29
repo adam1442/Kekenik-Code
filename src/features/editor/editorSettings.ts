@@ -50,7 +50,6 @@ export const EDITOR_SETTING_DEFS: readonly SettingDef[] = [
   S('rulers', '', 'Rulers', 'Comma separated columns, e.g. 100,120.', 'Appearance'),
   B('mouseWheelZoom', false, 'Ctrl+wheel zoom', 'Zoom the editor font with Ctrl + mouse wheel.', 'Appearance'),
   B('showBreadcrumbs', true, 'Show breadcrumbs', 'Show the path + symbol breadcrumbs row above the editor.', 'Appearance'),
-  B('formatOnSave', false, 'Format on save', 'Run the registered document formatter before saving.', 'Save'),
   E('autosave', 'onBlur', ['off', 'onBlur', 'afterDelay'], 'Autosave', 'When to save modified files automatically.', 'Save'),
   N('autosaveDelay', 3, 1, 600, 'Autosave delay (s)', 'Idle seconds before saving when autosave is "afterDelay".', 'Save'),
   B('trimWhitespace', false, 'Trim trailing whitespace on save', 'Used when .editorconfig does not specify trim_trailing_whitespace.', 'Save'),
@@ -94,7 +93,6 @@ export interface EditorSettings {
   rulers: string;
   mouseWheelZoom: boolean;
   showBreadcrumbs: boolean;
-  formatOnSave: boolean;
   autosave: 'off' | 'onBlur' | 'afterDelay';
   autosaveDelay: number;
   trimWhitespace: boolean;

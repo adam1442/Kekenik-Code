@@ -48,6 +48,10 @@ export class FakeModel {
   pushEOL(seq: 0 | 1): void {
     this.setEOL(seq);
   }
+  getPositionAt(offset: number): { lineNumber: number; column: number } {
+    const before = this.getValue().slice(0, offset).split(this.eol);
+    return { lineNumber: before.length, column: before[before.length - 1].length + 1 };
+  }
   getLineCount = (): number => this.lines.length;
   getLineContent = (n: number): string => this.lines[n - 1];
   getLineMaxColumn = (n: number): number => this.lines[n - 1].length + 1;

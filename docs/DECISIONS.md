@@ -796,7 +796,7 @@ Preview and apply run `dotnet format` per step (whitespace / style / analyzers /
 ### D20-9 Keymap conflict
 `Ctrl+Alt+Shift+L` was the CodeLens toggle in all three schemes. Cleanup Code gets it (Rider/VS Code, as requested); the CodeLens toggle moves to `Ctrl+Alt+Shift+Y`. VS uses its own `Ctrl+K Ctrl+E`. Show History `Alt+Shift+H`, Recent Changes `Alt+Shift+C` in all schemes (no conflicts found by grep).
 ### D20-10 Format on save
-`saveService` now runs registered formatters when either the legacy `editor.formatOnSave` or `format.onSave !== 'off'`. The LSP formatter is a registered pre-save formatter bounded to 3 s per step; `dotnetFormatWhitespace` runs after the save (debounced 2 s, one at a time) and reloads only a clean document. Recommended: `lsp`.
+`saveService` calls every registered formatter on a manual save and each one checks its own setting (`format.onSave`, `xaml.format.onSave`); `editor.formatOnSave` was migrated into `format.onSave` (H-03). The LSP formatter is a registered pre-save formatter bounded to 3 s per step; `dotnetFormatWhitespace` runs after the save (debounced 2 s, one at a time) and reloads only a clean document. Recommended: `lsp`.
 ### D20-11 Demo backend
 `dotnet format` is simulated in `simDotnet.ts` (trailing whitespace only, documented report shape) so preview/apply can be exercised in the browser preview. Clearly labelled “simulated” in its output.
 

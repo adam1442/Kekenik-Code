@@ -33,7 +33,6 @@ beforeEach(() => {
   setEditorSetting('autosave', 'afterDelay');
   setEditorSetting('trimWhitespace', true);
   setEditorSetting('finalNewline', true);
-  setEditorSetting('formatOnSave', true);
   off = registerFormatter(formatter);
   uninstall = installAutosave();
 });
