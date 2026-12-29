@@ -56,8 +56,12 @@ export const absPath = (root: string, rel: string): string => join(root, rel);
 export const relPath = (root: string, abs: string): string => relative(root, abs).replace(/\\/g, '/');
 export const pathKey = (abs: string): string => normalizeKey(abs);
 
-export function quoteForShell(s: string): string {
-  return /^[\w@%+=:,./-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])/g, '\\$1')}"`;
+/**
+ * A command that is safe to type into the user's terminal, or null. No quoting is correct in PowerShell, cmd and bash at
+ * once, and branch names such as `$(calc)` or `a&calc` are legal, so anything that would need quoting is not offered.
+ */
+export function retryCommand(command: string): string | null {
+  return command.split(' ').every((arg) => /^[\p{L}\p{M}\p{N}\u200c_@%+=:,./-]+$/u.test(arg)) ? command : null;
 }
 
 /** Splits `text` into lines keeping an empty last element out (so "a\n" → ["a"]). */
