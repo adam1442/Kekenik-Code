@@ -82,6 +82,14 @@ export function installJournal(): void {
   docEvents.disposed.event((key) => void remove(key));
 }
 
+/** Journals one buffer now; `false` = it is not in the journal. */
+export async function journalNow(path: string): Promise<boolean> {
+  return write(path).catch((e) => {
+    log.warn('journal write failed', e);
+    return false;
+  });
+}
+
 /** Writes every dirty buffer now (exit with hot exit, or before the app hangs on purpose). Returns the paths that could not be journaled. */
 export async function flushJournal(): Promise<string[]> {
   const failed: string[] = [];

@@ -29,7 +29,7 @@
 | M-06 | انجام شد | `2abd0b1` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | Rename/Move روی اجتماع تب‌ها و اسناد پیمایش می‌کند؛ بخش Delete قبلاً با C-03 (بستن بر اساس تب‌ها) حل شده بود |
 | M-07 | در انتظار | - | - | - |
 | M-08 | در انتظار | - | - | - |
-| M-09 | در انتظار | - | - | - |
+| M-09 | انجام شد | (این commit) | `src/features/recovery/__tests__/hotExitDiskChange.test.ts` | در حالت `remember` فایل تغییرکرده یا حذف‌شده به‌صورت خودکار بازیابی نمی‌شود و به دیالوگ مقایسه می‌رود؛ ورودی ژورنالش تا تصمیم کاربر کنار گذاشته می‌شود؛ پس از Recover سند `external: changed` می‌ماند (autosave خاموش، ذخیره‌ی دستی سؤال می‌کند) که در بازیابی پس از crash هم اعمال می‌شود |
 | M-10 | انجام شد | `7bc66b7` | `src/features/editor/service/__tests__/saveLossy.test.ts` | ذخیره‌ی دستی: «Save as UTF-8» / «Save with ?» / Cancel؛ autosave چیزی نمی‌نویسد و برای هر سند یک بار هشدار می‌دهد |
 | M-11 | انجام شد | `1f63329` | `src/features/editor/service/__tests__/autosaveFormat.test.ts` | ذخیره‌ی خودکار (هر دو حالت onBlur و afterDelay) با `auto:true`: بدون formatter و بدون dotnet format پس از ذخیره؛ خطوط دارای cursor از Trim و final newline مستثنا هستند |
 | I-01 | انجام شد؛ CI سبز | `1feda5f` | `tests/ciRustTests.test.ts` | job «rust tests (windows)» در `ci-check.yml`: `cargo test --locked`؛ `cargo clippy` فعلاً `continue-on-error` |

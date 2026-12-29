@@ -5,6 +5,7 @@ import { basename } from '@/platform/path';
 import { DiffView } from '@/features/editor/ui/DiffView';
 import '@/features/history/history.css';
 import { discardItems, recoverItems } from './recoveryService';
+import { hotExitMode } from './settings';
 import type { RecoveryItem } from './types';
 
 /** “Recover unsaved changes?” — list of journaled buffers with a diff against the file on disk. */
@@ -27,6 +28,7 @@ export default function RecoveryDialog({ items, onClose }: { items: RecoveryItem
     onClose();
   };
   const sel = items.filter((i) => checked.has(i.id));
+  const diskMoved = hotExitMode() === 'remember' && items.every((i) => i.diskChanged || !i.exists);
   return (
     <Dialog
       open title="Recover unsaved changes?" onClose={onClose} width={1100}
@@ -37,7 +39,7 @@ export default function RecoveryDialog({ items, onClose }: { items: RecoveryItem
         { id: 'all', label: 'Recover All', primary: true, disabled: busy, onClick: () => void recover(items) },
       ]}
     >
-      <p className="kk-hist-note" style={{ margin: '0 0 6px' }}>Kekenik Code did not exit normally last time (or you postponed this decision). These files had unsaved changes that were journaled. Left = file on disk, right = recovered text.</p>
+      <p className="kk-hist-note" style={{ margin: '0 0 6px' }}>{diskMoved ? 'These files changed or were deleted on disk while their unsaved changes were kept, so they were not restored automatically.' : 'Kekenik Code did not exit normally last time (or you postponed this decision). These files had unsaved changes that were journaled.'} Left = file on disk, right = recovered text.</p>
       <div className="kk-hist">
         <div className="kk-hist-list" role="listbox" aria-label="Recoverable files">
           {items.map((i) => (
