@@ -22,7 +22,8 @@ describe.each([
   it('is a SharedQueryClient: identical requests share one promise and one wire call', async () => {
     const h = host();
     const q = make(h) as never;
-    expect(q instanceof SharedQueryClient).toBe(true);
+    const asObject: object = q as object;
+    expect(asObject instanceof SharedQueryClient).toBe(true);
     const a = (ask as (q: unknown) => Promise<unknown>)(q);
     const b = (ask as (q: unknown) => Promise<unknown>)(q);
     expect(a).toBe(b);
