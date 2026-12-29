@@ -93,3 +93,12 @@
 - C-06: حالت مرورگر (`beforeunload`) همچنان در `remember` سؤال نمی‌کند (برنامه‌ی دسکتاپ از `requestExit` استفاده می‌کند).
 - مشاهده‌شده و اصلاح نشده: در بازیابی پس از crash (`files.hotExit=off`)، اگر کاربر «Decide Later» بزند و همان فایل را ویرایش کند، ورودی قدیمی ژورنال بازنویسی می‌شود.
 - CI برای `2cdbea4` (run 52607781690): همه‌ی jobها سبز. در «rust tests (windows)»، 34 تست pass شد (از جمله `buffer_overflow_is_reported_as_a_rescan`).
+
+### مرحله 6 (C-01, M-01, M-02, L-06)
+- `npm test` محلی: 161 فایل pass (1 skip)، 4856 تست pass، 324 skip. `npm run typecheck` بدون خطا.
+- تست‌های Rust در سندباکس فقط برای `search_core.rs` اجرا شدند: فایل در یک crate موقت (خارج از ریپو، با همان نسخه‌های regex/ignore/globset/encoding_rs) کامپایل شد؛ 13 تست pass و تست‌های جدید روی کد قبلی fail شدند. crate اصلی Tauri کامپایل نشد؛ تأیید آن با CI است.
+- `encoding_rs` با `cargo update -p encoding_rs --precise 0.8.35` روی 0.8.35 پین شد تا `Cargo.lock` فقط یک crate اضافه کند (نسخه‌ی جدیدتر سه وابستگی دیگر می‌آورد). `cargo metadata --locked` موفق است.
+- C-01: ستون‌ها فقط وقتی درست‌اند که Rust و TypeScript متن را یکسان رمزگشایی کنند؛ این با M-01 تأمین شد. ستونِ جستجوی قدیمی (یا حالت وب `memorySearch.ts` که هنوز `readText`/UTF-8 می‌خواند) در برنامه‌ریزی «stale» شمرده و رد می‌شود و هیچ‌وقت در جای اشتباه نوشته نمی‌شود. `memorySearch.ts` تغییر نکرد (لایه‌ی platform به features وابسته نمی‌شود).
+- در تست C-01 ستون‌ها 1-based هستند (UTF-8: 16، Windows-1256: 17)؛ اعداد 15/16 در شرح مورد 0-based بودند.
+- M-01: فایل UTF-16 با تشخیص بدون BOM همان آستانه‌های `sniffUtf16WithoutBom` ادیتور را دارد. فایل باینری با NUL که UTF-16 نیست هنوز رد می‌شود. فایل با BOM یا الگوی UTF-16 که در واقع باینری باشد (نادر) جستجو می‌شود.
+- مشاهده‌شده و اصلاح نشده: `cargo fmt --check` روی کل `src-tauri` از قبل تفاوت دارد (ریپو با rustfmt فرمت نشده)؛ فرمت فایل‌ها تغییر داده نشد.
