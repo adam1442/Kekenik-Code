@@ -1,8 +1,6 @@
-import { ProfilerError, type ProfilerHostClient } from './client';
+import type { ProfilerHostClient } from './client';
+import { ANALYSIS_TIMEOUT_MS, SharedQueryClient } from './sharedQueryClient';
 import type { AnalyzeProgressEvent, CallTreeRow, CpuView, DiffInfo, DiffRow, FlameRow, HotSpotRow, LineRow, Method, QueryParams, QueryResult, SampleFilter, Session, ThreadRow, TimeRange } from './protocol';
-
-/** The first query of a session analyses the whole trace. */
-const ANALYSIS_TIMEOUT_MS = 10 * 60_000;
 
 export interface SessionRef { sessionId: string; sessionsDir: string; workspaceKey: string }
 
@@ -26,45 +24,9 @@ export interface Page { offset?: number; limit?: number }
  * Typed `query` wrappers for one session. Identical requests in flight share one promise; changing the filter (for
  * example the selected time range) cancels everything that was asked with the old one (rejects with `E_CANCELLED`).
  */
-export class CpuQueries {
-  private filter: CpuFilter;
-  private abort = new AbortController();
-  private readonly inFlight = new Map<string, Promise<unknown>>();
-
+export class CpuQueries extends SharedQueryClient<CpuFilter> {
   constructor(private readonly client: Pick<ProfilerHostClient, 'request' | 'on'>, private readonly ref: SessionRef, filter: Partial<CpuFilter> = {}) {
-    this.filter = { ...DEFAULT_CPU_FILTER, ...filter };
-  }
-
-  setFilter(next: Partial<CpuFilter>): void {
-    const filter = { ...this.filter, ...next };
-    if (JSON.stringify(filter) === JSON.stringify(this.filter)) return;
-    this.filter = filter;
-    this.cancel();
-  }
-
-  /** Cancels every request in flight. Call when the view closes. */
-  cancel(): void {
-    this.abort.abort();
-    this.abort = new AbortController();
-    this.inFlight.clear();
-  }
-
-  private share<T>(key: string, start: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const running = this.inFlight.get(key) as Promise<T> | undefined;
-    if (running) return running;
-    const { signal } = this.abort;
-    const forget = (): void => { if (this.inFlight.get(key) === p) this.inFlight.delete(key); };
-    const p: Promise<T> = start(signal).then(
-      (value) => {
-        forget();
-        // The answer can cross the cancellation on the wire; a stale page must never reach the view.
-        if (signal.aborted) throw new ProfilerError('E_CANCELLED', 'The selection changed.');
-        return value;
-      },
-      (error: unknown) => { forget(); throw error; },
-    );
-    this.inFlight.set(key, p);
-    return p;
+    super(DEFAULT_CPU_FILTER, filter, 'The selection changed.');
   }
 
   private query<Row>(view: CpuView, o: Options = {}): Promise<QueryResult<Row>> {

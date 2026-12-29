@@ -1,12 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useRef, type ReactNode } from 'react';
 import { Button } from '@/ui/Button';
 import { useDebounced } from '../cpu/useCpu';
-import { profilerHost } from '../host/client';
 import { RuntimeQueries } from '../host/runtimeQueries';
 import type { Session } from '../host/protocol';
-import { describeError, type FriendlyError } from '../model/errors';
-import { getPaths } from '../session/paths';
-import { useRecording } from '../store/recordingStore';
+import { useSessionQueries } from '../session/useSessionQueries';
 import { useSessions } from '../store/sessionsStore';
 import { useProfilerUi, useTimeRange } from '../store/uiStore';
 import { Delayed, EmptyState, InlineAlert, Skeleton, type KpIconName } from '../ui/kit/kit';
@@ -28,30 +25,9 @@ export function RuntimeProvider({ children, icon, title, text }: { children: Rea
   const session = useSessions((s) => s.selected);
   const setView = useProfilerUi((s) => s.setView);
   const range = useDebounced(useTimeRange((s) => s.range), 150);
-  const [queries, setQueries] = useState<RuntimeQueries | null>(null);
-  const [error, setError] = useState<FriendlyError | null>(null);
   const counter = useRef(0);
   const sessionId = session?.sessionId ?? null;
-
-  useEffect(() => {
-    setQueries(null);
-    setError(null);
-    if (!sessionId) return;
-    let dead = false;
-    let made: RuntimeQueries | null = null;
-    void (async () => {
-      try {
-        const paths = await getPaths();
-        if (dead) return;
-        const ctx = useRecording.getState().context;
-        made = new RuntimeQueries(profilerHost, { sessionId, ...paths }, { userModules: ctx?.userModules ?? null, outputDirs: ctx?.outputDirs ?? null });
-        setQueries(made);
-      } catch (e) {
-        if (!dead) setError(describeError(e));
-      }
-    })();
-    return () => { dead = true; made?.cancel(); };
-  }, [sessionId]);
+  const { queries, error } = useSessionQueries(sessionId, (host, ref, ctx) => new RuntimeQueries(host, ref, ctx));
 
   const rev = useMemo(() => {
     queries?.setFilter({ range });

@@ -1,13 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, type ReactNode } from 'react';
 import { Button } from '@/ui/Button';
 import { useDebounced, CpuContext, type CpuCtx } from '../../cpu/useCpu';
 import { useCpuStore } from '../../cpu/cpuStore';
 import { CpuQueries } from '../../host/cpuQueries';
-import { profilerHost } from '../../host/client';
-import { describeError, type FriendlyError } from '../../model/errors';
 import { stacksSampled } from '../../model/sampling';
-import { getPaths } from '../../session/paths';
-import { useRecording } from '../../store/recordingStore';
+import { useSessionQueries } from '../../session/useSessionQueries';
 import { useSessions } from '../../store/sessionsStore';
 import { useProfilerUi, useTimeRange } from '../../store/uiStore';
 import { CPU } from '../../strings.cpu';
@@ -29,31 +26,9 @@ export function CpuProvider({ children }: { children: ReactNode }) {
   const collapseExternal = useCpuStore((s) => s.collapseExternal);
   const myCodeChoice = useCpuStore((s) => s.myCode);
   const mode = useMode();
-  const [queries, setQueries] = useState<CpuQueries | null>(null);
-  const [error, setError] = useState<FriendlyError | null>(null);
   const counter = useRef(0);
   const sessionId = session?.sessionId ?? null;
-
-  useEffect(() => {
-    setQueries(null);
-    setError(null);
-    if (!sessionId) return;
-    let dead = false;
-    let made: CpuQueries | null = null;
-    useCpuStore.getState().reset();
-    void (async () => {
-      try {
-        const paths = await getPaths();
-        if (dead) return;
-        const ctx = useRecording.getState().context;
-        made = new CpuQueries(profilerHost, { sessionId, ...paths }, { userModules: ctx?.userModules ?? null, outputDirs: ctx?.outputDirs ?? null });
-        setQueries(made);
-      } catch (e) {
-        if (!dead) setError(describeError(e));
-      }
-    })();
-    return () => { dead = true; made?.cancel(); };
-  }, [sessionId]);
+  const { queries, error } = useSessionQueries(sessionId, (host, ref, ctx) => new CpuQueries(host, ref, ctx), () => useCpuStore.getState().reset());
 
   // Applying the filter during render (idempotent) guarantees children never fetch with a stale filter.
   const rev = useMemo(() => {
