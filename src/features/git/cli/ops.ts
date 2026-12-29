@@ -1,4 +1,5 @@
 import type { GitOp } from '../types';
+import { literal } from './pathspec';
 
 export interface OpPlan {
   args: string[];
@@ -10,7 +11,7 @@ export interface OpPlan {
   timeoutMs?: number;
 }
 
-const rs = (paths: string[]): string[] => ['--', ...paths];
+const rs = (paths: string[]): string[] => ['--', ...paths.map(literal)];
 
 /** Maps a simple op to git arguments. `commit`, `discard`, `ignore`, `stage` need multi-step flows (see CliGitService). */
 export function planOp(op: GitOp): OpPlan | null {
@@ -41,6 +42,8 @@ export function planOp(op: GitOp): OpPlan | null {
       return { args: ['cherry-pick', '--abort'] };
     case 'revert':
       return { args: ['revert', '--no-edit', op.hash], mergeLike: true };
+    case 'revertAbort':
+      return { args: ['revert', '--abort'] };
     case 'reset':
       return { args: ['reset', `--${op.mode}`, op.hash] };
     case 'fetch':
@@ -53,7 +56,8 @@ export function planOp(op: GitOp): OpPlan | null {
       if (op.forceWithLease) a.push('--force-with-lease');
       if (op.tags) a.push('--tags');
       if (op.remote) a.push(op.remote);
-      if (op.branch) a.push(op.branch);
+      // Without a refspec `git push remote name` pushes the LOCAL branch `name`, not the one being pushed to it.
+      if (op.branch) a.push(op.source && op.source !== op.branch ? `${op.source}:${op.source === 'HEAD' ? 'refs/heads/' : ''}${op.branch}` : op.branch);
       return { args: a, network: true };
     }
     case 'tagDelete':
@@ -67,7 +71,7 @@ export function planOp(op: GitOp): OpPlan | null {
     case 'stashDrop':
       return { args: ['stash', 'drop', `stash@{${op.index}}`] };
     case 'resolve':
-      return { args: ['checkout', `--${op.side}`, '--', op.path] };
+      return { args: ['checkout', `--${op.side}`, ...rs([op.path])] };
     case 'remoteAdd':
       return { args: ['remote', 'add', op.name, op.url] };
     case 'remoteRemove':

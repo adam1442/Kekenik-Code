@@ -7,8 +7,9 @@ import { toolWindows } from '@/shell/toolWindows';
 import { statusBarWidgets } from '@/shell/statusBarWidgets';
 import { notify } from '@/state/notifications.store';
 import { useLayout } from '@/state/layout.store';
-import { relPath } from './utils';
-import { startGit, currentRoot, useGit, refreshAll } from './controller';
+import { relPath, validateRevision } from './utils';
+import { startGit, currentRoot, useGit, refreshAll, refreshStatus } from './controller';
+import type { FileChange } from './types';
 import { registerGitDecorations } from './decorations';
 import { registerEditorIntegration } from './editor/register';
 import { compareFileWithRevision, compareWithClipboard, compareWithDiskVersion } from './diffSources';
@@ -20,6 +21,11 @@ import { showHistory } from './log/logStore';
 import { fetchAll, pullProject, pushCurrent, rollbackChanges, runOp } from './ops';
 import { newBranch } from './branchActions';
 import { toggleBlameForActiveEditor } from './editor/blame';
+import { gutterControllerFor } from './editor/gutter';
+import { activeEditor } from './editor/editorUtil';
+import { openChangeDiff } from './diffSources';
+import { useCommitUi } from './commit/commitStore';
+import { saveDirtyDocs } from './editorSync';
 import { openBranchesPopup } from './ui/BranchesPopup';
 import { GitStatusWidget } from './ui/VcsWidget';
 import { promptText } from './ui/prompts';
@@ -57,7 +63,12 @@ const activePath = (): string | null => {
 const target = (a: unknown): string | null => pathArg(a) ?? activePath();
 
 registerAction({ id: 'git.branches', title: 'Git Branches…', category: 'Git', defaultKeys: ['Alt+Backquote', 'Ctrl+Shift+Backquote'], run: () => openBranchesPopup() });
-registerAction({ id: 'git.commitWindow', title: 'Commit', category: 'Git', defaultKeys: ['Ctrl+K'], run: () => useLayout.getState().toggleToolWindow('git-commit') });
+registerAction({ id: 'git.commitWindow', title: 'Commit', category: 'Git', defaultKeys: ['Ctrl+K'], run: () => {
+  const root = currentRoot();
+  // The change list comes from disk: save first so that edited files actually show up in it.
+  if (root) void saveDirtyDocs(root).then(() => refreshAll()).catch(() => undefined);
+  useLayout.getState().toggleToolWindow('git-commit');
+} });
 registerAction({ id: 'git.update', title: 'Update Project (Pull)', category: 'Git', defaultKeys: ['Ctrl+T'], run: () => void (needRepo() && pullProject()) });
 registerAction({ id: 'git.push', title: 'Push…', category: 'Git', defaultKeys: ['Ctrl+Shift+K'], run: () => void (needRepo() && pushCurrent()) });
 registerAction({ id: 'git.fetch', title: 'Fetch', category: 'Git', run: () => void (needRepo() && fetchAll()) });
@@ -112,6 +123,9 @@ registerAction({ id: 'git.resolveConflicts', title: 'Resolve Conflicts…', cate
 registerAction({
   id: 'git.rollbackPath', title: 'Roll Back…', category: 'Git', defaultKeys: ['Ctrl+Alt+Z'],
   run: (ctx) => {
+    // In the editor, on a changed block, this rolls back those lines only (Rider behaviour); otherwise the whole file.
+    const ed = activeEditor();
+    if (!pathArg(ctx.args) && ed?.hasTextFocus() && gutterControllerFor(ed)?.rollbackSelection()) return;
     const p = target(ctx.args);
     const root = needRepo();
     const c = p && root ? useGit.getState().status?.changes.find((x) => x.path === relPath(root, p)) : undefined;
@@ -152,7 +166,7 @@ registerAction({
     const p = target(ctx.args);
     const root = needRepo();
     if (!p || !root) return;
-    const rev = await promptText({ title: 'Compare with Branch or Revision', label: 'Branch, tag or commit', initial: useGit.getState().status?.branch.head ? `origin/${useGit.getState().status?.branch.head ?? ''}` : 'HEAD', okLabel: 'Compare' });
+    const rev = await promptText({ title: 'Compare with Branch or Revision', label: 'Branch, tag or commit', initial: useGit.getState().status?.branch.head ? `origin/${useGit.getState().status?.branch.head ?? ''}` : 'HEAD', okLabel: 'Compare', validate: validateRevision });
     if (!rev) return;
     const st = await platform().fs.stat(p);
     if (st?.kind === 'dir') showCompareDialog(root, rev, null, `${rev} ↔ ${relPath(root, p)}`, relPath(root, p));
@@ -165,3 +179,51 @@ import { adaptLegacy } from '@/features/settings/adapters';
 import { GIT_SETTING_DEFS } from './settings';
 import { writeClipboard } from '@/ui/clipboard';
 registerSettings(adaptLegacy(GIT_SETTING_DEFS));
+
+/* ───────── editor-centric actions ───────── */
+const goToChange = (dir: 1 | -1): void => {
+  const ed = activeEditor();
+  if (!ed || !gutterControllerFor(ed)?.go(dir)) notify({ kind: 'info', title: 'Git', message: 'No changes in this file.', timeoutMs: 2000 });
+};
+registerAction({ id: 'git.nextChange', title: 'Next Change', category: 'Git', defaultKeys: ['Ctrl+Alt+Shift+Down'], run: () => goToChange(1) });
+registerAction({ id: 'git.prevChange', title: 'Previous Change', category: 'Git', defaultKeys: ['Ctrl+Alt+Shift+Up'], run: () => goToChange(-1) });
+registerAction({
+  id: 'git.rollbackLines', title: 'Roll Back Selected Lines', category: 'Git',
+  run: () => {
+    const ed = activeEditor();
+    if (!ed || !gutterControllerFor(ed)?.rollbackSelection()) notify({ kind: 'info', title: 'Roll Back', message: 'No changes in the selected lines.', timeoutMs: 2000 });
+  },
+});
+
+/** The changed entry of the file an action targets, with a message when there is nothing to do. */
+async function changedEntry(args: unknown): Promise<{ root: string; change: FileChange } | null> {
+  const path = target(args);
+  const root = needRepo();
+  if (!root || !path) return null;
+  await saveDirtyDocs(root);
+  await refreshStatus();
+  const rel = relPath(root, path);
+  const change = useGit.getState().status?.changes.find((c) => c.path === rel && c.kind !== 'ignored');
+  if (!change) notify({ kind: 'info', title: 'Git', message: 'This file has no local changes.', timeoutMs: 2500 });
+  return change ? { root, change } : null;
+}
+
+registerAction({
+  id: 'git.showDiff', title: 'Show Diff of Current File', category: 'Git',
+  run: async (ctx) => {
+    const e = await changedEntry(ctx.args);
+    if (e) await openChangeDiff(e.root, e.change);
+  },
+});
+registerAction({
+  id: 'git.commitFile', title: 'Commit File…', category: 'Git',
+  run: async (ctx) => {
+    const e = await changedEntry(ctx.args);
+    if (!e) return;
+    const others = (useGit.getState().status?.changes ?? []).filter((c) => c.path !== e.change.path);
+    const ui = useCommitUi.getState();
+    ui.setChecked(others, false);
+    ui.setChecked([e.change], true);
+    useLayout.getState().showToolWindow('git-commit');
+  },
+});

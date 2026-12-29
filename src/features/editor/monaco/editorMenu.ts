@@ -170,6 +170,13 @@ export function buildEditorMenu(ed: editor.IStandaloneCodeEditor, monaco: Monaco
     menuSeparator('s3'),
     {
       id: 'git', label: 'Gi&t', icon: 'branch', submenu: [
+        actionItem('git.commitFile', { label: 'Commit File…', icon: 'commit' }),
+        actionItem('git.showDiff', { label: 'Show Diff' }),
+        { ...actionItem('git.rollbackLines', { label: 'Roll Back Selected Lines' }), disabled: readOnly },
+        actionItem('git.stageHunks', { label: 'Stage Hunks…' }),
+        actionItem('git.nextChange', { label: 'Next Change' }),
+        actionItem('git.prevChange', { label: 'Previous Change' }),
+        menuSeparator('git1'),
         { id: 'git-hist-sel', label: 'Show History for Selection', disabled: !hasSel, run: () => void executeAction('git.historySelection') },
         run('git.historyPath'),
         actionItem('git.annotate', { label: 'Annotate with Git Blame' }),

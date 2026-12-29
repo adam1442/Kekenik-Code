@@ -167,7 +167,7 @@ export type ResetMode = 'soft' | 'mixed' | 'hard';
 export type GitOp =
   | { t: 'stage'; paths: string[] }
   | { t: 'unstage'; paths: string[] }
-  | { t: 'commit'; message: string; paths: string[]; amend?: boolean; signoff?: boolean; noVerify?: boolean; includeAll?: boolean }
+  | { t: 'commit'; message: string; paths: string[]; amend?: boolean; signoff?: boolean; noVerify?: boolean; includeAll?: boolean; keepIndex?: string[] }
   | { t: 'discard'; tracked: string[]; untracked: string[] }
   | { t: 'checkout'; ref: string; create?: boolean; start?: string; detach?: boolean }
   | { t: 'branchRename'; from: string; to: string }
@@ -180,10 +180,11 @@ export type GitOp =
   | { t: 'cherryPick'; hashes: string[] }
   | { t: 'cherryPickAbort' }
   | { t: 'revert'; hash: string }
+  | { t: 'revertAbort' }
   | { t: 'reset'; hash: string; mode: ResetMode }
   | { t: 'fetch'; remote?: string; prune?: boolean }
   | { t: 'pull'; strategy: 'merge' | 'rebase' | 'ff-only' }
-  | { t: 'push'; remote?: string; branch?: string; setUpstream?: boolean; forceWithLease?: boolean; tags?: boolean }
+  | { t: 'push'; remote?: string; branch?: string; /** Local ref to push when it differs from the remote branch name. */ source?: string; setUpstream?: boolean; forceWithLease?: boolean; tags?: boolean }
   | { t: 'tagCreate'; name: string; rev: string; message?: string }
   | { t: 'tagDelete'; name: string }
   | { t: 'stashPush'; message: string; includeUntracked: boolean }
@@ -234,6 +235,8 @@ export interface GitService {
   refs(root: string): Promise<RefsResult>;
   remotes(root: string): Promise<RemoteInfo[]>;
   stashes(root: string): Promise<StashEntry[]>;
+  /** Working-tree file as git would store it (autocrlf, .gitattributes and clean filters applied). */
+  readClean(root: string, path: string): Promise<Uint8Array | null>;
   /** Bytes of `rev:path`; rev `:` = index; null when the path does not exist at that revision. */
   readFile(root: string, rev: string, path: string): Promise<Uint8Array | null>;
   blame(root: string, path: string, token?: Cancellable): Promise<BlameLine[]>;

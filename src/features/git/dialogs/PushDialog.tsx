@@ -37,7 +37,7 @@ export function PushDialog({ root, branch, upstream, remotes, close }: Props) {
     let live = true;
     void (async () => {
       const svc = getService();
-      const out = upstream ? await svc.outgoing(root).catch(() => []) : [];
+      const out = await svc.outgoing(root).catch(() => []);
       if (!live) return;
       setCommits(out);
       if (upstream && out.length > 0) setFiles(await svc.diffFiles(root, upstream, 'HEAD').catch(() => []));

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { platform } from '@/app/services';
-import { decodeBytes } from '@/features/editor/io/encoding';
 import { showDialog } from '@/features/project/dialogs';
-import { join } from '@/platform/path';
 import { notify } from '@/state/notifications.store';
 import { Dialog } from '@/ui/Dialog';
 import { currentRoot, getService } from '../controller';
 import { buildHunkPatch, buildUnstagePatch, listHunks, type Hunk } from '../hunks';
 import { runOp } from '../ops';
+import { exactText } from '../patch';
+import { saveDirtyDocs } from '../editorSync';
+import { useCommitUi } from '../commit/commitStore';
 
 interface Loaded { base: string; work: string }
 
@@ -21,11 +21,14 @@ function HunkBody({ root, path, mode, close }: { root: string; path: string; mod
     let live = true;
     void (async () => {
       try {
+        if (mode === 'stage') await saveDirtyDocs(root);
         // stage: index → working tree; unstage: HEAD → index (the hunks that are currently staged)
         const [b, w] = mode === 'stage'
-          ? await Promise.all([getService().readFile(root, ':', path), platform().fs.readBytes(join(root, path))])
+          ? await Promise.all([getService().readFile(root, ':', path), getService().readClean(root, path)])
           : await Promise.all([getService().readFile(root, 'HEAD', path), getService().readFile(root, ':', path)]);
-        if (live) setData({ base: b ? decodeBytes(b).text : '', work: w ? decodeBytes(w).text : '' });
+        const base = b ? exactText(b) : '';
+        const work = w ? exactText(w) : '';
+        if (live) setData(base === undefined || work === undefined ? 'error' : { base, work });
       } catch {
         if (live) setData('error');
       }
@@ -40,7 +43,9 @@ function HunkBody({ root, path, mode, close }: { root: string; path: string; mod
     const patch = mode === 'stage' ? buildHunkPatch(path, data.base, data.work, hunks, picked) : buildUnstagePatch(path, data.base, data.work, hunks, picked);
     if (!patch) return;
     close();
-    await runOp({ t: 'applyPatch', patch, cached: true }, { label: `${verb} Hunks`, success: `${picked.size} of ${hunks.length} hunk${hunks.length === 1 ? '' : 's'} of ${path} ${mode === 'stage' ? 'staged' : 'unstaged'}` });
+    const r = await runOp({ t: 'applyPatch', patch, cached: true }, { label: `${verb} Hunks`, success: `${picked.size} of ${hunks.length} hunk${hunks.length === 1 ? '' : 's'} of ${path} ${mode === 'stage' ? 'staged' : 'unstaged'}` });
+    // The commit must take this file from the index, not re-add the whole working copy.
+    if (r) useCommitUi.getState().markPartial(root, [path], true);
   };
   const note = data === null ? 'Loading…' : data === 'error' ? 'Cannot read this file as text.' : hunks.length === 0 ? (mode === 'stage' ? 'No unstaged changes in this file.' : 'No staged changes in this file.') : '';
   return (

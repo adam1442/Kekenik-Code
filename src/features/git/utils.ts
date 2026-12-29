@@ -17,6 +17,12 @@ export function validateBranchName(name: string, existing: readonly string[] = [
   return null;
 }
 
+/** A revision typed by the user must not be parsed by git as an option (`-f` would discard changes on checkout). */
+export function validateRevision(rev: string): string | null {
+  if (!rev.trim()) return 'Enter a revision';
+  return rev.trim().startsWith('-') ? "A revision cannot start with '-'" : null;
+}
+
 export function relTime(unixSec: number, now = Date.now()): string {
   const s = Math.max(0, Math.round(now / 1000 - unixSec));
   if (s < 60) return 'just now';
