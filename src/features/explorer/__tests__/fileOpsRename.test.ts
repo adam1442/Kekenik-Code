@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/app/services', async () => { const { h } = await import('../../editor/service/__tests__/fakes'); return { platform: () => h.platform, platformReady: Promise.resolve(h.platform) }; });
 vi.mock('@/features/editor/monaco/loader', async () => { const { h } = await import('../../editor/service/__tests__/fakes'); return { loadMonaco: async () => h.monaco, getMonaco: () => h.monaco }; });
 vi.mock('@/features/editor/monaco/persianAwareness', () => ({ persianAwareness: { attach: () => ({ dispose() {} }), has: () => false, onDidChange: () => () => {}, reset() {} } }));
+vi.mock('@/features/editor/editorSettings', async (original) => {
+  const real = await original<typeof import('@/features/editor/editorSettings')>();
+  return { ...real, getEditorSettings: () => ({ ...real.getEditorSettings(), maxLiveModels: 4 }) };
+});
 vi.mock('@/features/history/hooks', () => ({ historyHooks: { beforeDelete: async () => {}, afterMove: async () => {} } }));
 vi.mock('../../project/legacySync', () => ({ syncLegacyProjects: async () => {} }));
 
@@ -11,7 +15,7 @@ import { EditorService } from '@/features/editor/service/EditorService';
 import { allOpenPaths, useGroups } from '@/features/editor/service/groupsStore';
 import { saveAll, saveDoc } from '@/features/editor/service/saveService';
 import { h, type FakeModel } from '../../editor/service/__tests__/fakes';
-import { moveEntry, renameEntry } from '../fileOps';
+import { deleteEntries, moveEntry, renameEntry } from '../fileOps';
 
 const OLD = '/w/dir/old.cs';
 const NEW = '/w/dir/new.cs';
@@ -94,5 +98,31 @@ describe('rename / move with unsaved changes (C-04)', () => {
     expect(getDoc('/w/dir/Old.cs')!.model.getValue()).toBe('edited');
     expect(getDocState('/w/dir/Old.cs')!.dirty).toBe(true);
     expect(allOpenPaths()).toEqual(['/w/dir/Old.cs']);
+  });
+});
+
+describe('tabs whose model was unloaded (M-06)', () => {
+  const files = Array.from({ length: 10 }, (_, i) => `/w/dir/f${i}.cs`);
+  const openAll = async (): Promise<void> => {
+    for (const f of files) {
+      h.external(f, f);
+      await EditorService.openFile(f);
+    }
+    expect(listDocs()).toHaveLength(4); // the rest of the tabs have no model
+  };
+
+  it('renaming the folder moves every tab, loaded or not', async () => {
+    await openAll();
+    await renameEntry('/w/dir', 'moved');
+    const expected = files.map((f) => f.replace('/w/dir/', '/w/moved/'));
+    expect(allOpenPaths().sort()).toEqual(expected.sort());
+    await EditorService.openFile(expected[0]);
+    expect(getDoc(expected[0])!.model.getValue()).toBe(files[0]);
+  });
+
+  it('deleting the folder closes every tab, loaded or not', async () => {
+    await openAll();
+    await deleteEntries(['/w/dir']);
+    expect(allOpenPaths()).toEqual([]);
   });
 });

@@ -4,8 +4,8 @@ import { historyHooks } from '@/features/history/hooks';
 import { platformReady } from '@/app/services';
 import { disposeDoc, getDocState, listDocs } from '@/features/editor/service/documents';
 import { EditorService } from '@/features/editor/service/EditorService';
-import { isPathOpen, useGroups } from '@/features/editor/service/groupsStore';
-import { basename, dirname, extname, fromFileUri, isUnder, join, normalizeKey } from '@/platform/path';
+import { allOpenPaths, isPathOpen, useGroups } from '@/features/editor/service/groupsStore';
+import { basename, dirname, extname, isUnder, join, normalizeKey } from '@/platform/path';
 import { confirmDialog } from '../project/dialogs';
 import { syncLegacyProjects } from '../project/legacySync';
 import { useBreakpoints } from '../debug/breakpoints';
@@ -24,8 +24,10 @@ export async function uniqueCopyName(destDir: string, name: string, isDir: boole
 }
 
 export function retargetOpenTabs(oldPath: string, newPath: string): void {
-  for (const m of EditorService.listOpenModels()) {
-    const p = fromFileUri(m.uri.toString());
+  // Tabs, not models: an inactive tab may have been unloaded (`maxLiveModels`). A document can also exist without a tab.
+  const paths = new Map<string, string>();
+  for (const p of [...listDocs().map((d) => d.path), ...allOpenPaths()]) paths.set(normalizeKey(p), p);
+  for (const p of paths.values()) {
     if (isUnder(oldPath, p, true)) EditorService.renameFile(p, newPath + p.slice(oldPath.length));
   }
 }
