@@ -6,6 +6,7 @@ import { platform } from '@/app/services';
 import { Dialog } from '@/ui/Dialog';
 import { currentRoot, getService } from '../controller';
 import { runOp } from '../ops';
+import { GitErrorPane, gitErrorText } from '../ui/GitErrorPane';
 import { MiniEditor } from '../ui/MiniEditor';
 
 interface Loaded {
@@ -20,17 +21,23 @@ function MergeBody({ path, close }: { path: string; close(): void }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [result, setResult] = useState('');
   const [ver, setVer] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const root = currentRoot();
     if (!root) return;
+    let live = true;
+    setError(null);
     const svc = getService();
     void Promise.all([svc.readFile(root, ':2', path), svc.readFile(root, ':3', path), platform().fs.readBytes(join(root, path)).catch(() => null)]).then(([y, t, w]) => {
+      if (!live) return;
       const d = { yours: dec(y), theirs: dec(t), result: dec(w) };
       setData(d);
       setResult(d.result);
-    });
-  }, [path]);
+    }).catch((e) => live && setError(gitErrorText(e)));
+    return () => { live = false; };
+  }, [path, attempt]);
 
   const apply = async (): Promise<void> => {
     const root = currentRoot();
@@ -51,7 +58,7 @@ function MergeBody({ path, close }: { path: string; close(): void }) {
       { id: 'c', label: 'Cancel', onClick: close },
       { id: 'a', label: 'Apply and Mark Resolved', primary: true, disabled: !data || /^(<{7}|>{7}) /m.test(result), onClick: () => void apply() },
     ]}>
-      {!data ? <p className="git-hint">Loading…</p> : (
+      {error !== null ? <GitErrorPane title="Could not load the conflicting versions" message={error} onRetry={() => setAttempt((n) => n + 1)} /> : !data ? <p className="git-hint">Loading…</p> : (
         <div className="git-merge3">
           <div><div className="git-merge-label">Yours (current)</div><MiniEditor value={data.yours} path={path} readOnly /></div>
           <div><div className="git-merge-label">Result (editable — remove conflict markers)</div><MiniEditor value={result} path={path} onChange={setResult} version={ver} /></div>
