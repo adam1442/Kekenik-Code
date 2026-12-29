@@ -6,9 +6,9 @@ import { platformReady } from '@/app/services';
 import { createLogger } from '@/core/log';
 import { notify } from '@/state/notifications.store';
 import { getEditorSettings } from '../editorSettings';
-import { encodeText, type EncodingId } from '../io/encoding';
+import { encodeText, encodingLabel, type EncodingId } from '../io/encoding';
 import { loadMonaco } from '../monaco/loader';
-import { docEvents, docKey, getDoc, getDocState, KEPT_DELETED, listDocs, patchDoc, reloadDoc, useDocs } from './documents';
+import { docEvents, docKey, getDoc, getDocState, KEPT_DELETED, listDocs, patchDoc, reloadDoc, useDocs, type Doc } from './documents';
 
 const log = createLogger('editor.save');
 
@@ -77,6 +77,14 @@ async function resolveConflict(path: string): Promise<boolean> {
   return choice === 'overwrite';
 }
 
+/** Autosave runs again and again: say once per document why it is not saving. */
+const lossyWarned = new WeakSet<Doc>();
+function warnLossyAutosave(doc: Doc, count: number, encoding: EncodingId): void {
+  if (lossyWarned.has(doc)) return;
+  lossyWarned.add(doc);
+  notify({ kind: 'warning', title: 'Autosave paused', message: `${doc.path}: ${count} character(s) cannot be represented in ${encodingLabel(encoding, false)}. Save the file yourself to choose what to do.` });
+}
+
 /** Saves of one document run one after another, so an older snapshot can never land on disk after a newer one. */
 const queues = new Map<string, Promise<unknown>>();
 
@@ -114,17 +122,29 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
       }
       await applyWhitespaceEdits(path, !!opts.auto);
     }
-    const encoding = opts.encoding ?? st.encoding;
-    const bom = opts.bom ?? st.bom;
+    let encoding = opts.encoding ?? st.encoding;
+    let bom = opts.bom ?? st.bom;
     // Taken together with the text: whatever is typed while the file is being written is NOT on disk.
     const version = doc.model.getAlternativeVersionId();
     const text = doc.model.getValue(monaco.editor.EndOfLinePreference.TextDefined);
-    const { bytes, lossy, substituted } = encodeText(text, encoding, bom);
+    let encoded = encodeText(text, encoding, bom);
+    if (encoded.lossy > 0) {
+      if (opts.auto) {
+        warnLossyAutosave(doc, encoded.lossy, encoding);
+        return false;
+      }
+      const { askLossySave } = await import('../ui/saveDialogs');
+      const choice = await askLossySave(path, encoded.lossy, encodingLabel(encoding, false));
+      if (choice === 'cancel') return false;
+      if (choice === 'utf-8') {
+        encoding = 'utf-8';
+        bom = false;
+        encoded = encodeText(text, encoding, bom);
+      }
+    }
+    const { bytes, substituted } = encoded;
     if (substituted) {
       notify({ kind: 'info', title: 'Persian letters substituted', message: `${substituted} character(s) (ی/ک) were saved as their Arabic forms (ي/ك) because ${encoding} has no Persian variants.` });
-    }
-    if (lossy > 0) {
-      notify({ kind: 'warning', title: 'Some characters were replaced', message: `${lossy} character(s) cannot be represented in ${encoding} and were saved as “?”.` });
     }
     // Last thing before the write: did someone else (git, another tool) touch the file? The watcher may not have told us yet.
     const disk = await platform.fs.stat(path);
@@ -141,6 +161,7 @@ async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
       if (!(await resolveConflict(path))) return false;
     }
     await platform.fs.writeBytes(path, bytes, { atomic: true });
+    lossyWarned.delete(doc);
     const after = await platform.fs.stat(path);
     // The tab may have been closed and the model disposed in the meantime.
     if (getDoc(path) === doc) {

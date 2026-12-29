@@ -26,3 +26,25 @@ export function askSaveConflict(path: string): Promise<ConflictChoice> {
     </Dialog>
   )).then((v) => v ?? 'cancel');
 }
+
+export type LossyChoice = 'utf-8' | 'lossy' | 'cancel';
+
+export function askLossySave(path: string, count: number, encoding: string): Promise<LossyChoice> {
+  return showDialog<LossyChoice>((close) => (
+    <Dialog
+      open
+      title="Characters would be lost"
+      width={520}
+      onClose={() => close('cancel')}
+      buttons={[
+        { id: 'cancel', label: 'Cancel', onClick: () => close('cancel') },
+        { id: 'lossy', label: 'Save with “?”', onClick: () => close('lossy') },
+        { id: 'utf-8', label: 'Save as UTF-8', primary: true, onClick: () => close('utf-8') },
+      ]}
+    >
+      <div className="kk-dialog-text">
+        <p>{count} character(s) in <bdi>{basename(path)}</bdi> cannot be represented in {encoding} and would be written as “?”.</p>
+      </div>
+    </Dialog>
+  )).then((v) => v ?? 'cancel');
+}
