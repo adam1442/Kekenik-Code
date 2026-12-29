@@ -262,10 +262,15 @@ export async function reloadDoc(path: string, forced?: EncodingId): Promise<void
   const decoded = decodeBytes(bytes, forced);
   const monaco = await loadMonaco();
   doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text: decoded.text }], () => null);
+  // Follow the file's line endings in both directions (majority, like a freshly created model); part of the same undo step.
+  const breaks = decoded.text.split('\n').length - 1;
+  if (breaks > 0) {
+    const crlf = decoded.text.split('\r\n').length - 1 > breaks / 2;
+    if (crlf !== (doc.model.getEOL() === '\r\n')) doc.model.pushEOL(crlf ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+  }
   doc.model.pushStackElement();
-  doc.savedVersion = doc.model.getAlternativeVersionId();
+  doc.savedVersion = doc.model.getAlternativeVersionId(); // after the EOL change: it bumps the version too
   doc.mtimeMs = st?.mtimeMs ?? doc.mtimeMs;
-  if (/\r\n/.test(decoded.text.slice(0, 4096))) doc.model.setEOL(monaco.editor.EndOfLineSequence.CRLF);
   persianAwareness.reset(doc.model, decoded.text);
   patchDoc(doc.key, {
     encoding: decoded.encoding, bom: decoded.bom, dirty: false, external: 'none', persian: persianAwareness.has(doc.model),
