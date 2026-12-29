@@ -5,7 +5,7 @@
 | شناسه | وضعیت | commit | تست | توضیح |
 |---|---|---|---|---|
 | N-01 | انجام شد | `fix(N-01)` | `src/features/editor/ui/__tests__/diffLayout.test.ts` | `.kk-hist-diff` به flex column تبدیل شد؛ `DiffView` خودش `diff.css` را import می‌کند و `height:100%` دارد. بررسی در Chromium: History از 0 به 420px، Recovery از 0 به 521px؛ Overlay/Compare/Log غیرصفر |
-| N-02 | در انتظار | - | - | - |
+| N-02 | انجام شد | `fix(N-02)` | `src/features/editor/ui/__tests__/diffView.test.tsx` | خطای باز کردن سمت working داخل پنجره نمایش داده می‌شود و ادیتور/مدل‌ها dispose می‌شوند؛ سند read-only در diff هم read-only است |
 | N-03 | در انتظار | - | - | - |
 | N-04 | در انتظار | - | - | - |
 | N-05 | در انتظار | - | - | - |

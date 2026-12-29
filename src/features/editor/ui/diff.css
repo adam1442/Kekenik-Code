@@ -7,3 +7,4 @@
 .kk-diff-labels { display: flex; flex: none; font-size: 11px; color: var(--text-2); background: var(--bg-tool); }
 .kk-diff-labels span { flex: 1; padding: 3px 10px; border-right: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kk-diff-host { flex: 1; min-height: 0; }
+.kk-diff-error { padding: 16px; color: var(--error); overflow: auto; overflow-wrap: anywhere; }
