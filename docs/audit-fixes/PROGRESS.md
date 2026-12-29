@@ -40,7 +40,7 @@
 | D-04 | در انتظار | - | - | - |
 | D-05 | در انتظار | - | - | - |
 | L-01 | در انتظار | - | - | - |
-| L-02 | در انتظار | - | - | - |
+| L-02 | انجام شد | (در همین commit) | `src/features/git/__tests__/runnerStderr.test.ts` | هر فرآیند یک `TextDecoder` با `{stream:true}` دارد (در هر نقطه‌ی شکستن chunk، حتی بایت‌به‌بایت، متن فارسی/emoji سالم است؛ روی کد قبلی fail می‌شد) و به‌جای `join` در هر chunk شمارنده‌ی طول نگه داشته می‌شود؛ بایت ناقص آخر هنگام خروج flush می‌شود. رفتار سقف (حدود ۲۰۰هزار کاراکتر، آخرین chunk کامل) حفظ شد |
 | L-03 | انجام شد | (در همین commit) | `src/features/project/__tests__/fileIndexDrop.test.ts` | حذف‌های یک batch جمع می‌شوند (با شماره‌ی رویداد، تا «حذف سپس ساخت دوباره» درست بماند) و Set فقط یک بار پیمایش می‌شود؛ والدها با جست‌وجوی Map بررسی می‌شوند. benchmark با ۱۰۰هزار فایل و ۲هزار حذف: حدود ۳٫۳ ثانیه قبل از اصلاح (fail) و حدود ۰٫۱۷ ثانیه بعد (شامل debounce ۱۰۰ms؛ در سندباکس این ماشین) |
 | L-04 | انجام شد | `9224490` | `src/features/lsp/DocumentSync.didSave.test.ts` | `didSave` فقط از `saveEvents.afterSave` فرستاده می‌شود؛ ذخیره‌ای که حین آن تایپ شده هم حالا گزارش می‌شود؛ Reload دیگر `didSave` نمی‌فرستد |
 | L-05 | انجام شد | `f031769` | `src/features/editor/service/__tests__/groupsPathCase.test.ts` | `closeTab`، `activateTab`، `setPinned`، `moveTab` از `same()` استفاده می‌کنند و املای ذخیره‌شده‌ی تب را نگه می‌دارند |
