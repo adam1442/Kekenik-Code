@@ -18,7 +18,7 @@
 | H-01 | در انتظار | - | - | - |
 | H-02 | در انتظار | - | - | - |
 | H-03 | انجام شد | `a8ec8d0` | `src/features/cleanup/__tests__/formatOnSaveSettings.test.ts` | هر formatter تنظیم خودش را بررسی می‌کند؛ `editor.formatOnSave` حذف و به `format.onSave=lsp` منتقل شد (در load و import)؛ `format.onSave` حالا scope `workspace` دارد؛ golden registries به‌روز شد |
-| H-04 | انجام شد | - | `src/features/editor/service/__tests__/trimWhitespace.test.ts` | سقف 999 برداشته شد؛ در `.cs`/`.csx` خطوطی که داخل رشته‌ی verbatim/raw تمام می‌شوند دست نمی‌خورند؛ خطای tokenizer در `@""""` (raw فرض می‌شد) اصلاح شد |
+| H-04 | انجام شد | `a6be053` | `src/features/editor/service/__tests__/trimWhitespace.test.ts` | سقف 999 برداشته شد؛ در `.cs`/`.csx` خطوطی که داخل رشته‌ی verbatim/raw تمام می‌شوند دست نمی‌خورند؛ خطای tokenizer در `@""""` (raw فرض می‌شد) اصلاح شد |
 | H-05 | در انتظار | - | - | - |
 | H-06 | در انتظار | - | - | - |
 | M-01 | در انتظار | - | - | - |
@@ -42,7 +42,7 @@
 | L-01 | در انتظار | - | - | - |
 | L-02 | در انتظار | - | - | - |
 | L-03 | در انتظار | - | - | - |
-| L-04 | در انتظار | - | - | - |
+| L-04 | انجام شد | - | `src/features/lsp/DocumentSync.didSave.test.ts` | `didSave` فقط از `saveEvents.afterSave` فرستاده می‌شود؛ ذخیره‌ای که حین آن تایپ شده هم حالا گزارش می‌شود؛ Reload دیگر `didSave` نمی‌فرستد |
 | L-05 | در انتظار | - | - | - |
 | L-06 | در انتظار | - | - | - |
 

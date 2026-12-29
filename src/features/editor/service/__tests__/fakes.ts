@@ -13,7 +13,9 @@ export class FakeModel {
   private lines: string[];
   private eol: string;
   private version = 1;
-  private listeners: (() => void)[] = [];
+  private listeners: ((e: object) => void)[] = [];
+  private history: { lines: string[]; version: number }[] = [];
+  private nextVersion = 1;
   disposed = false;
 
   constructor(text: string, public uri: { toString(): string }) {
@@ -23,9 +25,21 @@ export class FakeModel {
     this.lines = text.split(/\r?\n/);
   }
 
-  private changed(): void {
-    this.version++;
-    this.listeners.forEach((l) => l());
+  private changed(before: string[] = this.lines): void {
+    this.history.push({ lines: before, version: this.version });
+    this.version = ++this.nextVersion;
+    this.emit();
+  }
+  private emit(): void {
+    this.listeners.forEach((l) => l({ changes: [], isFlush: false, versionId: this.version }));
+  }
+  /** Ctrl+Z: the text and the alternative version id go back together, as in Monaco. */
+  undo(): void {
+    const prev = this.history.pop();
+    if (!prev) return;
+    this.lines = prev.lines;
+    this.version = prev.version;
+    this.emit();
   }
   private offset(line: number, column: number): number {
     return this.lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + column - 1;
@@ -33,8 +47,9 @@ export class FakeModel {
 
   getValue = (): string => this.lines.join(this.eol);
   setValue(v: string): void {
+    const before = this.lines;
     this.lines = v.split(/\r?\n/);
-    this.changed();
+    this.changed(before);
   }
   getAlternativeVersionId = (): number => this.version;
   getVersionId = (): number => this.version;
@@ -68,14 +83,15 @@ export class FakeModel {
       .map((o) => ({ from: this.offset(o.range.startLineNumber, o.range.startColumn), to: this.offset(o.range.endLineNumber, o.range.endColumn), text: o.text.replace(/\r\n/g, '\n') }))
       .sort((a, b) => b.from - a.from);
     for (const e of edits) text = text.slice(0, e.from) + e.text + text.slice(e.to);
+    const before = this.lines;
     this.lines = text.split('\n');
-    this.changed();
+    this.changed(before);
     return null;
   }
   pushStackElement(): void {}
-  onDidChangeContent(l: () => void) {
+  onDidChangeContent(l: (e: object) => void) {
     this.listeners.push(l);
-    return { dispose() {} };
+    return { dispose: () => void (this.listeners = this.listeners.filter((x) => x !== l)) };
   }
   onDidChangeOptions() { return { dispose() {} }; }
   onDidChangeLanguage() { return { dispose() {} }; }
@@ -84,6 +100,7 @@ export class FakeModel {
   detectIndentation(): void {}
   getLanguageId = (): string => 'plaintext';
   dispose(): void { this.disposed = true; }
+  isDisposed = (): boolean => this.disposed;
 }
 
 const disk = new Map<string, { bytes: Uint8Array; mtimeMs: number }>();
