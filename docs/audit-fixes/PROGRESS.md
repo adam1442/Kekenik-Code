@@ -42,7 +42,7 @@
 | L-01 | در انتظار | - | - | - |
 | L-02 | در انتظار | - | - | - |
 | L-03 | در انتظار | - | - | - |
-| L-04 | انجام شد | - | `src/features/lsp/DocumentSync.didSave.test.ts` | `didSave` فقط از `saveEvents.afterSave` فرستاده می‌شود؛ ذخیره‌ای که حین آن تایپ شده هم حالا گزارش می‌شود؛ Reload دیگر `didSave` نمی‌فرستد |
+| L-04 | انجام شد | `9224490` | `src/features/lsp/DocumentSync.didSave.test.ts` | `didSave` فقط از `saveEvents.afterSave` فرستاده می‌شود؛ ذخیره‌ای که حین آن تایپ شده هم حالا گزارش می‌شود؛ Reload دیگر `didSave` نمی‌فرستد |
 | L-05 | در انتظار | - | - | - |
 | L-06 | در انتظار | - | - | - |
 
@@ -65,3 +65,12 @@
 - `npm test` محلی: 148 فایل pass (1 skip)، 4791 تست pass، 324 skip. `npm run typecheck` بدون خطا.
 - تشخیص تغییر خارجی بر اساس mtime است؛ اگر فقط mtime عوض شود (بدون تغییر محتوا) هم سؤال می‌شود. تغییری که بین آخرین `stat` و نوشتن رخ دهد تشخیص داده نمی‌شود.
 - CI برای `0069c4a` (run 52589113200): همه‌ی jobها سبز.
+
+### مرحله 3 (H-03, H-04, L-04)
+- `npm test` محلی: 151 فایل pass (1 skip)، 4808 تست pass، 324 skip. `npm run typecheck` بدون خطا.
+- CI برای `9224490` (run 52594290919): همه‌ی jobها سبز.
+- تست‌ها با Monaco، دیسک و language server جعلی اجرا می‌شوند؛ رفتار در برنامه‌ی واقعی (Tauri/WebView2، Monaco واقعی، Roslyn) آزمایش نشده است.
+- H-03: کاربری که `editor.formatOnSave` روشن داشت، حالا `format.onSave=lsp` دارد و C# او فرمت می‌شود (قبلاً عملاً نمی‌شد). اگر `xaml.format.onSave` روشن باشد، XAML هم دیگر به تنظیم دوم نیاز ندارد.
+- H-04: تشخیص رشته‌های چندخطی فقط برای C# است (نه VB/F#). خطی که داخل interpolation یک رشته‌ی چندخطی تمام شود هم محافظه‌کارانه دست نمی‌خورد.
+- مشاهده‌شده و اصلاح نشده: مرحله‌ی `trimWhitespace` در Code Cleanup (`cleanup/textSteps.ts`) داخل رشته‌های verbatim/raw را هم trim می‌کند.
+- مشاهده‌شده و اصلاح نشده: `xaml/preview/runtime.ts` (`onSaved`) و `xaml/codebehind/triggers.ts` هم `dirtyChanged` با حالت clean را «ذخیره» فرض می‌کنند (الگوی مشابه L-04).
