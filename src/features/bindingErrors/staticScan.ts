@@ -4,6 +4,7 @@ import { DEFAULT_PROJECT_SETTINGS, type ProjEnv, type WpfProject } from '../xaml
 import { forEachMarkup, type MarkupRef } from '../xaml/project/core/markupWalk';
 import { nameOf } from '../xaml/project/xutil';
 import type { WpfRuntime } from '../xaml/project/runtime/service';
+import { lineCol, snippetAt } from '@/platform/textPosition';
 import type { BindingKind } from './parser';
 import type { StaticFinding, StaticLocation } from './store';
 
@@ -33,22 +34,6 @@ export interface ScanResult {
 
 const MAX_FINDINGS = 4000;
 const yieldNow = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
-
-function lineCol(text: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let last = -1;
-  for (let i = text.indexOf('\n'); i >= 0 && i < offset; i = text.indexOf('\n', i + 1)) {
-    line++;
-    last = i;
-  }
-  return { line, column: offset - last };
-}
-
-function snippetAt(text: string, offset: number): string {
-  const ls = text.lastIndexOf('\n', offset - 1) + 1;
-  const le = text.indexOf('\n', offset);
-  return text.slice(ls, le < 0 ? undefined : le).trim().slice(0, 160);
-}
 
 function distance(a: string, b: string): number {
   if (Math.abs(a.length - b.length) > 3) return 99;

@@ -1,4 +1,5 @@
 import type { Range, XamlDocument, XamlElement } from '../parser/types';
+import { lineIndexAt, lineStartsOf } from '@/platform/multiline';
 import { findAttribute } from '../parser/queries';
 import { nameAttr, xAttr } from '../project/xutil';
 import { MAX_NAMES, type FieldModifier, type NameExtraction, type ResolvedElementType, type XamlNameInfo } from './types';
@@ -27,23 +28,6 @@ export function modifierOf(el: XamlElement): FieldModifier {
   return (v && MODIFIERS[v]) || 'internal';
 }
 
-function lineStarts(text: string): number[] {
-  const starts = [0];
-  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
-  return starts;
-}
-
-function lineAt(starts: number[], offset: number): number {
-  let lo = 0;
-  let hi = starts.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (starts[mid] <= offset) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo + 1;
-}
-
 const preview = (text: string, r: Range): string => {
   const t = text.slice(r.start, r.end).replace(/\s+/g, ' ').trim();
   return t.length > 240 ? `${t.slice(0, 237)}…` : t;
@@ -67,7 +51,7 @@ export function extractNames(doc: XamlDocument, xamlPath: string, o: ExtractOpti
   const out: NameExtraction = { className, names: [], handlers: [], truncated: false };
   if (!root) return out;
   const max = o.max ?? MAX_NAMES;
-  const starts = lineStarts(doc.text);
+  const starts = lineStartsOf(doc.text);
   const seen = new Set<string>();
   const visit = (el: XamlElement, inScope: boolean): void => {
     if (o.eventNames) {
@@ -84,7 +68,7 @@ export function extractNames(doc: XamlDocument, xamlPath: string, o: ExtractOpti
           seen.add(value);
           const t = o.resolve(el);
           const info: XamlNameInfo = {
-            ...t, name: value, source: xAttr(el, 'Name') === attr ? 'x:Name' : 'Name', modifier: modifierOf(el), xamlPath, line: lineAt(starts, el.startTag.start),
+            ...t, name: value, source: xAttr(el, 'Name') === attr ? 'x:Name' : 'Name', modifier: modifierOf(el), xamlPath, line: lineIndexAt(starts, el.startTag.start) + 1,
             nameRange: attr.valueRange, elementRange: el.range, tagPreview: preview(doc.text, el.startTag),
           };
           out.names.push(info);

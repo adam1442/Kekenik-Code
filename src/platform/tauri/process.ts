@@ -1,5 +1,6 @@
 import type { ProcessHandle, ProcessService, SpawnOptions, Unsubscribe } from '../types';
 import { base64ToBytes, bytesToBase64, EventRouter, invoke, newId } from './core';
+import { ExitLatch } from './exitLatch';
 
 interface BytesPayload { id: string; data: string }
 interface ExitPayload { id: string; code: number | null }
@@ -43,8 +44,7 @@ class NativeProcess implements ProcessHandle {
   readonly out = new ByteChannel();
   readonly err = new ByteChannel();
   readonly exited: Promise<number | null>;
-  private exitCode: number | null | undefined;
-  private readonly exitSubs = new Set<(c: number | null) => void>();
+  private readonly exit = new ExitLatch();
   private resolveExit!: (c: number | null) => void;
 
   constructor(readonly id: string) {
@@ -53,11 +53,8 @@ class NativeProcess implements ProcessHandle {
 
   /** Called once by the exit event. */
   finish(code: number | null): void {
-    if (this.exitCode !== undefined) return;
-    this.exitCode = code;
+    if (!this.exit.fire(code)) return;
     this.resolveExit(code);
-    for (const s of [...this.exitSubs]) s(code);
-    this.exitSubs.clear();
   }
 
   async write(data: Uint8Array | string): Promise<void> {
@@ -78,13 +75,7 @@ class NativeProcess implements ProcessHandle {
   }
 
   onExit(cb: (code: number | null) => void): Unsubscribe {
-    if (this.exitCode !== undefined) {
-      const code = this.exitCode;
-      queueMicrotask(() => cb(code));
-      return () => undefined;
-    }
-    this.exitSubs.add(cb);
-    return () => void this.exitSubs.delete(cb);
+    return this.exit.onExit(cb);
   }
 }
 

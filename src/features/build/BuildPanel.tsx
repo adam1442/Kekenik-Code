@@ -7,6 +7,7 @@ import { BuildService, type BuildRequest } from './buildService';
 import { getBuildRaw, useBuild } from './buildStore';
 import { formatDiagnosticSuffix, projectNameOf, type BuildDiagnostic } from './msbuildParser';
 import { IssueRow, locationOf } from './IssueRow';
+import { groupBy, useCollapsedGroups } from './groupRows';
 import '../dotnet/tools.css';
 
 type Row = { t: 'group'; key: string; name: string; errors: number; warnings: number; collapsed: boolean } | { t: 'issue'; d: BuildDiagnostic };
@@ -16,20 +17,14 @@ const rawSeverity = (line: string): string | undefined => (/: error [A-Za-z]+\d+
 export default function BuildPanel() {
   const st = useBuild();
   const [tab, setTab] = useState<'issues' | 'output'>('issues');
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const { collapsed, toggle, expandAll, collapseAll } = useCollapsedGroups();
   const [follow, setFollow] = useState(true);
   const { summary } = st;
   const infos = summary.diagnostics.filter((d) => d.severity === 'info').length;
 
   const rows = useMemo<Row[]>(() => {
     const visible = summary.diagnostics.filter((d) => (d.severity === 'error' ? st.showErrors : d.severity === 'warning' ? st.showWarnings : st.showMessages));
-    const groups = new Map<string, BuildDiagnostic[]>();
-    for (const d of visible) {
-      const k = d.project ?? '';
-      const l = groups.get(k);
-      if (l) l.push(d);
-      else groups.set(k, [d]);
-    }
+    const groups = groupBy(visible, (d) => d.project ?? '');
     const out: Row[] = [];
     for (const [key, list] of groups) {
       const isCol = collapsed.has(key);
@@ -39,7 +34,6 @@ export default function BuildPanel() {
     return out;
   }, [summary, st.showErrors, st.showWarnings, st.showMessages, collapsed]);
 
-  const toggle = useCallback((key: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; }), []);
   const renderRow = useCallback(
     (i: number) => {
       const r = rows[i];
@@ -87,8 +81,8 @@ export default function BuildPanel() {
         {toggleBtn(st.showWarnings, 'showWarnings', 'warning', summary.warningCount, 'Show warnings')}
         {toggleBtn(st.showMessages, 'showMessages', 'info', infos, 'Show messages')}
         <span className="kc-sep" />
-        <IconButton icon="expand-all" title="Expand All" size="sm" onClick={() => setCollapsed(new Set())} />
-        <IconButton icon="collapse-all" title="Collapse All" size="sm" onClick={() => setCollapsed(new Set(rows.flatMap((r) => (r.t === 'group' ? [r.key] : []))))} />
+        <IconButton icon="expand-all" title="Expand All" size="sm" onClick={expandAll} />
+        <IconButton icon="collapse-all" title="Collapse All" size="sm" onClick={() => collapseAll(rows.flatMap((r) => (r.t === 'group' ? [r.key] : [])))} />
         <IconButton icon="back" title="Previous Error (Shift+F8)" size="sm" onClick={() => BuildService.navigate(-1)} />
         <IconButton icon="forward" title="Next Error (F8)" size="sm" onClick={() => BuildService.navigate(1)} />
         <span className="kc-spacer" />

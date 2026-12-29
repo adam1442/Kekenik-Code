@@ -24,9 +24,7 @@ export function contentChangesFor(model: M.editor.ITextModel, e: M.editor.IModel
 }
 
 /**
- * Keeps the server's view of open documents identical to the Monaco models.
- * Monaco's `changes` are relative to the pre-event text and non-overlapping; LSP applies them sequentially, so they are
- * sent sorted by offset DESCENDING (later edits first never shift earlier ones). Ties or huge lists fall back to full text.
+ * Keeps the server's view of open documents identical to the Monaco models (the change ordering is described above).
  */
 export class DocumentSync {
   readonly onDidOpen = new Emitter<M.editor.ITextModel>();

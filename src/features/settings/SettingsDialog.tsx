@@ -6,7 +6,7 @@ import { Dialog } from '@/ui/Dialog';
 import { Button } from '@/ui/Button';
 import { ChildWindow } from '@/ui/ChildWindow';
 import { UiIcon } from '@/ui/icons/UiIcon';
-import { overlayDoc } from '@/ui/overlayDoc';
+import { downloadText, pickTextFile } from '@/ui/fileTransfer';
 import { IS_NATIVE } from '@/shell/NativeTitleBar';
 import { IconButton } from '@/ui/IconButton';
 import { showMenuBelow } from '@/ui/menuStore';
@@ -183,17 +183,13 @@ export default function SettingsDialog() {
   const menu = (anchor: HTMLElement): void => {
     showMenuBelow(anchor, [
       { id: 'export', label: 'Export Settings…', run: () => {
-        const url = URL.createObjectURL(new Blob([exportSettings()], { type: 'application/json' }));
-        const a = overlayDoc().createElement('a'); a.href = url; a.download = 'kekenik-settings.json'; a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        downloadText('kekenik-settings.json', exportSettings());
       } },
       { id: 'import', label: 'Import Settings…', run: () => {
-        const input = overlayDoc().createElement('input'); input.type = 'file'; input.accept = '.json,application/json';
-        input.onchange = () => void input.files?.[0]?.text().then((t) => {
+        pickTextFile('.json,application/json', (t) => {
           try { const r = importSettings(t); notify({ kind: 'success', title: 'Settings imported', message: `${r.applied} applied${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}.` }); }
           catch (err) { notify({ kind: 'error', title: 'Import failed', message: err instanceof Error ? err.message : String(err) }); }
         });
-        input.click();
       } },
       { id: 'sep', label: '', separator: true },
       { id: 'reset-page', label: 'Reset This Page', run: () => { resetCategory(dlg.page); setDraft({}); } },

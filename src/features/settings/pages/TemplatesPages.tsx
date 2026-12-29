@@ -1,4 +1,4 @@
-import { overlayDoc } from '@/ui/overlayDoc';
+import { downloadText, pickTextFile } from '@/ui/fileTransfer';
 import { useEffect, useMemo, useState } from 'react';
 import { platform } from '@/app/services';
 import { notify } from '@/state/notifications.store';
@@ -9,12 +9,6 @@ import { builtinTemplateText, getTemplateOverrides, setTemplateOverrides, templa
 import { renderText, type RenderContext } from '@/features/project/templates/render';
 
 const TEMPLATE_OVERRIDES_KEY = 'templates.overrides';
-
-function download(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const a = overlayDoc().createElement('a'); a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
 
 export function LiveTemplatesPage() {
   const [user, setUser] = useState<LiveTemplate[]>([]);
@@ -31,10 +25,9 @@ export function LiveTemplatesPage() {
     <div>
       <div className="st-toolbar">
         <Button onClick={() => { setSelected('(new)'); setForm({ prefix: '', name: '', description: '', body: ['$0'] }); }}>New</Button>
-        <Button onClick={() => download('kekenik-live-templates.json', JSON.stringify(user, null, 2))}>Export</Button>
+        <Button onClick={() => downloadText('kekenik-live-templates.json', JSON.stringify(user, null, 2))}>Export</Button>
         <Button onClick={() => {
-          const input = overlayDoc().createElement('input'); input.type = 'file'; input.accept = '.json';
-          input.onchange = () => void input.files?.[0]?.text().then((t) => {
+          pickTextFile('.json', (t) => {
             try {
               const list = JSON.parse(t) as LiveTemplate[];
               if (!Array.isArray(list) || list.some((x) => typeof x.prefix !== 'string' || !Array.isArray(x.body))) throw new Error('Expected an array of { prefix, name, description, body[] }');
@@ -44,7 +37,6 @@ export function LiveTemplatesPage() {
               notify({ kind: 'success', title: 'Live templates imported', message: `${list.length} template(s).` });
             } catch (err) { notify({ kind: 'error', title: 'Import failed', message: err instanceof Error ? err.message : String(err) }); }
           });
-          input.click();
         }}>Import</Button>
       </div>
       <div className="st-split">

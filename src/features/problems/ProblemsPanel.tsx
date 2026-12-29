@@ -7,6 +7,7 @@ import { normalizeKey } from '@/platform/path';
 import { EditorService } from '@/features/editor/service/EditorService';
 import { useGroups } from '@/features/editor/service/groupsStore';
 import { BuildService } from '../build/buildService';
+import { groupBy, useCollapsedGroups } from '../build/groupRows';
 import { IssueRow, locationOf } from '../build/IssueRow';
 import type { DiagSeverity } from '../build/msbuildParser';
 import { countProblems, type Problem } from './model';
@@ -29,18 +30,12 @@ export default function ProblemsPanel() {
   const activePath = useGroups((s) => s.groups[s.focused]?.active ?? null);
   const [tab, setTab] = useState<'file' | 'project'>('project');
   const [show, setShow] = useState<Record<DiagSeverity, boolean>>({ error: true, warning: true, info: true });
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const { collapsed, toggle: toggleFile, expandAll, collapseAll } = useCollapsedGroups();
 
   const scoped = useMemo(() => (tab === 'file' ? all.filter((p) => activePath && normalizeKey(p.path) === normalizeKey(activePath)) : all), [all, tab, activePath]);
   const counts = useMemo(() => countProblems(scoped), [scoped]);
   const rows = useMemo<Row[]>(() => {
-    const byFile = new Map<string, Problem[]>();
-    for (const p of scoped) {
-      if (!show[p.severity]) continue;
-      const l = byFile.get(p.path);
-      if (l) l.push(p);
-      else byFile.set(p.path, [p]);
-    }
+    const byFile = groupBy(scoped.filter((p) => show[p.severity]), (p) => p.path);
     const out: Row[] = [];
     for (const [path, list] of byFile) {
       const c = collapsed.has(path);
@@ -50,7 +45,6 @@ export default function ProblemsPanel() {
     return out;
   }, [scoped, show, collapsed]);
 
-  const toggleFile = useCallback((path: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(path)) n.delete(path); else n.add(path); return n; }), []);
   const open = (p: Problem): void => void EditorService.openFile(p.path, { line: p.line, column: p.column });
   const renderRow = useCallback(
     (i: number) => {
@@ -106,8 +100,8 @@ export default function ProblemsPanel() {
         <span className="kc-spacer" />
         <IconButton icon="back" title="Previous Error (Shift+F8)" size="sm" onClick={() => BuildService.navigate(-1)} />
         <IconButton icon="forward" title="Next Error (F8)" size="sm" onClick={() => BuildService.navigate(1)} />
-        <IconButton icon="collapse-all" title="Collapse All" size="sm" onClick={() => setCollapsed(new Set(rows.flatMap((r) => (r.t === 'file' ? [r.path] : []))))} />
-        <IconButton icon="expand-all" title="Expand All" size="sm" onClick={() => setCollapsed(new Set())} />
+        <IconButton icon="collapse-all" title="Collapse All" size="sm" onClick={() => collapseAll(rows.flatMap((r) => (r.t === 'file' ? [r.path] : [])))} />
+        <IconButton icon="expand-all" title="Expand All" size="sm" onClick={expandAll} />
       </div>
       {rows.length === 0 ? (
         <div className="kc-empty">
