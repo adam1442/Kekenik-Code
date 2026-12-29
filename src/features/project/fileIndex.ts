@@ -15,6 +15,8 @@ import type { FsChange } from '@/platform/types';
 export type FileIndexState = 'idle' | 'indexing' | 'ready' | 'capped';
 export const FILE_INDEX_CAP = 300_000;
 const CHUNK = 2000;
+/** Watcher changes kept while the first scan runs; more than this → the scan is repeated instead (M-07). */
+const MAX_QUEUED = 100_000;
 const BASE_EXCLUDE = ['.git', 'node_modules', 'bin', 'obj', '.vs', '.idea'];
 
 export const useFileIndexState = create<{ state: FileIndexState; count: number }>(() => ({ state: 'idle', count: 0 }));
@@ -27,6 +29,9 @@ class FileIndexService {
   private unwatch: (() => void) | null = null;
   private extraExclude: string[] = [];
   private notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Changes reported by the watcher while `build()` is running (M-07). */
+  private queued: FsChange[] = [];
+  private queueLost = false;
   private readonly emitter = new Emitter<void>();
   root = '';
   readonly onDidChange = this.emitter.event;
@@ -50,6 +55,8 @@ class FileIndexService {
     this.stop();
     this.root = root;
     this.extraExclude = [];
+    this.queued = [];
+    this.queueLost = false;
     this.unwatch = workspaceWatcher.subscribe((b) => void this.onBatch(b));
     await this.build();
   }
@@ -61,6 +68,8 @@ class FileIndexService {
     this.unwatch = null;
     this.set = new Set();
     this.cached = null;
+    this.queued = [];
+    this.queueLost = false;
     useFileIndexState.setState({ state: 'idle', count: 0 });
     this.emitter.fire();
   }
@@ -97,6 +106,21 @@ class FileIndexService {
       await this.build();
       return;
     }
+    // Changes that happened during the scan are applied in order before the index is declared ready. Events that
+    // arrive meanwhile are still queued (state is `indexing`), so the loop picks them up too.
+    while (this.queued.length && !this.queueLost) {
+      const pending = this.queued;
+      this.queued = [];
+      await this.apply(pending);
+      if (ctl.signal.aborted) return;
+    }
+    if (ctl.signal.aborted) return;
+    if (this.queueLost) {
+      this.queueLost = false;
+      this.queued = [];
+      await this.build();
+      return;
+    }
     useFileIndexState.setState({ state: overflow ? 'capped' : 'ready', count: this.set.size });
     this.changed();
   }
@@ -107,7 +131,16 @@ class FileIndexService {
   }
 
   private async onBatch(batch: FsChange[]): Promise<void> {
-    if (!this.root || this.state === 'indexing') return;
+    if (!this.root) return;
+    if (this.state === 'indexing') {
+      if (this.queued.length + batch.length > MAX_QUEUED) { this.queued = []; this.queueLost = true; }
+      else if (!this.queueLost) this.queued.push(...batch);
+      return;
+    }
+    await this.apply(batch);
+  }
+
+  private async apply(batch: FsChange[]): Promise<void> {
     const fs = (await platformReady).fs;
     let dirty = false;
     const rel = (p: string): string => relative(this.root, p);

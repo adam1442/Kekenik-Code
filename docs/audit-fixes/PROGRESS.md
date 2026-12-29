@@ -27,7 +27,7 @@
 | M-04 | انجام شد | `2cdbea4` | `src/features/editor/service/__tests__/watcherLifecycle.test.ts` | watcherهای در حال ساخت در Map نگه داشته می‌شوند؛ با `docEvents.disposed` هم prune می‌شود؛ watcher دیرآماده‌شده نشت نمی‌کند. همچنین باز شدن workspace دیگر پوشه‌ی والد را watch نمی‌کند (`<root>/.`) |
 | M-05 | انجام شد | `0069c4a` | `src/features/editor/service/__tests__/reloadEol.test.ts` | EOL در Reload در هر دو جهت (بر اساس اکثریت) تنظیم و `savedVersion` بعد از آن گرفته می‌شود |
 | M-06 | انجام شد | `2abd0b1` | `src/features/explorer/__tests__/fileOpsRename.test.ts` | Rename/Move روی اجتماع تب‌ها و اسناد پیمایش می‌کند؛ بخش Delete قبلاً با C-03 (بستن بر اساس تب‌ها) حل شده بود |
-| M-07 | در انتظار | - | - | - |
+| M-07 | انجام شد | (در همین commit) | `src/features/project/__tests__/fileIndexQueue.test.ts` | رویدادهای watcher حین ایندکس اولیه در صف می‌مانند (سقف ۱۰۰هزار؛ بیشتر از آن ایندکس دوباره ساخته می‌شود) و قبل از `ready` به ترتیب اعمال می‌شوند؛ `stop()`/`start()` صف را پاک می‌کند. روی کد قبلی دو تست fail می‌شد |
 | M-08 | در انتظار | - | - | - |
 | M-09 | انجام شد | `e3566a5` | `src/features/recovery/__tests__/hotExitDiskChange.test.ts` | در حالت `remember` فایل تغییرکرده یا حذف‌شده به‌صورت خودکار بازیابی نمی‌شود و به دیالوگ مقایسه می‌رود؛ ورودی ژورنالش تا تصمیم کاربر کنار گذاشته می‌شود؛ پس از Recover سند `external: changed` می‌ماند (autosave خاموش، ذخیره‌ی دستی سؤال می‌کند) که در بازیابی پس از crash هم اعمال می‌شود |
 | M-10 | انجام شد | `7bc66b7` | `src/features/editor/service/__tests__/saveLossy.test.ts` | ذخیره‌ی دستی: «Save as UTF-8» / «Save with ?» / Cancel؛ autosave چیزی نمی‌نویسد و برای هر سند یک بار هشدار می‌دهد |
