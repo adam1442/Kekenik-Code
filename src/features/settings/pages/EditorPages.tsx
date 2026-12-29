@@ -84,7 +84,7 @@ export function ColorSchemePage() {
   };
   return (
     <div>
-      <div className="st-note">The base colors come from the active theme file (Settings ▸ Appearance ▸ Themes). The overrides below are applied on top of it.</div>
+      <div className="st-note">The base colors come from the active theme file (Settings ▸ Appearance ▸ Theme). The overrides below are applied on top of it.</div>
       <div className="st-title">Active theme colors</div>
       <div className="st-toolbar">
         {TOKEN_VARS.map((v) => <span key={v} className="st-inline"><span style={{ width: 16, height: 16, borderRadius: 4, border: '1px solid var(--border)', background: `var(${v})` }} /><span className="st-unit">{v.slice(2)} {cs.getPropertyValue(v).trim()}</span></span>)}

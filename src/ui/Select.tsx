@@ -1,11 +1,13 @@
 import { Children, Fragment, isValidElement, useRef, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react';
 import { UiIcon } from './icons/UiIcon';
-import { showMenuBelow, type MenuItem } from './menuStore';
+import { menuHeader, menuSeparator, showMenuBelow, type MenuItem } from './menuStore';
 
 export interface SelectOption {
   value: string;
   label: string;
   disabled?: boolean;
+  /** Options with the same `group` are listed together under a small heading (the groups appear in order of first use). */
+  group?: string;
 }
 
 type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onChange' | 'value' | 'defaultValue' | 'children'>;
@@ -30,14 +32,26 @@ export function Select({ options, value, onChange, placeholder, className, onCli
   const open = (): void => {
     const btn = ref.current;
     if (!btn || disabled) return;
-    const items: MenuItem[] = options.map((o, i) => ({
+    const items: MenuItem[] = [];
+    const toItem = (o: SelectOption, i: number): MenuItem => ({
       id: `opt${i}`,
       label: esc(o.label === '' ? '(none)' : o.label),
       radio: true,
       checked: o.value === value,
       disabled: o.disabled,
       run: () => onChange(o.value),
-    }));
+    });
+    if (options.some((o) => o.group)) {
+      const order: string[] = [];
+      for (const o of options) if (!order.includes(o.group ?? '')) order.push(o.group ?? '');
+      order.forEach((g, gi) => {
+        if (gi > 0) items.push(menuSeparator(`sep${gi}`));
+        if (g) items.push(menuHeader(`grp${gi}`, g));
+        options.forEach((o, i) => { if ((o.group ?? '') === g) items.push(toItem(o, i)); });
+      });
+    } else {
+      options.forEach((o, i) => items.push(toItem(o, i)));
+    }
     showMenuBelow(btn, items, { minWidth: btn.offsetWidth, filter: { placeholder: 'Search…', minItems: 12 }, dynamic: true });
   };
 
