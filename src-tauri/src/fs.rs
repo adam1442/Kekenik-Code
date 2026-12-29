@@ -530,32 +530,36 @@ enum ChangeState {
     Renamed(String),
 }
 
+type Order = Vec<Option<(String, ChangeState)>>;
+type Transition<'a> = &'a dyn Fn(Option<&ChangeState>) -> Option<Option<ChangeState>>;
+
+/// Applies `f` to the state recorded for `path` (`None` result = keep, `Some(None)` = forget, `Some(Some(s))` = replace).
+fn set_state(order: &mut Order, index: &mut HashMap<String, usize>, path: String, f: Transition<'_>) {
+    match index.get(&path).copied() {
+        Some(i) => {
+            let cur = order[i].as_ref().map(|(_, s)| s);
+            if let Some(next) = f(cur) {
+                order[i] = next.map(|s| (path.clone(), s));
+            }
+        }
+        None => {
+            if let Some(Some(s)) = f(None) {
+                index.insert(path.clone(), order.len());
+                order.push(Some((path, s)));
+            }
+        }
+    }
+}
+
 /// Coalesces a raw batch into at most one change per path, preserving first-seen order.
 fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
     let mut order: Vec<Option<(String, ChangeState)>> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut pending_from: VecDeque<String> = VecDeque::new();
 
-    let mut set = |path: String, f: &dyn Fn(Option<&ChangeState>) -> Option<Option<ChangeState>>| {
-        match index.get(&path).copied() {
-            Some(i) => {
-                let cur = order[i].as_ref().map(|(_, s)| s);
-                if let Some(next) = f(cur) {
-                    order[i] = next.map(|s| (path.clone(), s));
-                }
-            }
-            None => {
-                if let Some(Some(s)) = f(None) {
-                    index.insert(path.clone(), order.len());
-                    order.push(Some((path, s)));
-                }
-            }
-        }
-    };
-
     for raw in batch {
         match raw {
-            Raw::Create(p) => set(to_frontend(&p), &|cur| match cur {
+            Raw::Create(p) => set_state(&mut order, &mut index, to_frontend(&p), &|cur| match cur {
                 Some(ChangeState::Deleted) => Some(Some(ChangeState::Modified)), // replaced
                 Some(_) => None,
                 None => Some(Some(ChangeState::Created)),
@@ -565,21 +569,35 @@ fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
                 if fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false) {
                     continue;
                 }
-                set(to_frontend(&p), &|cur| match cur {
+                set_state(&mut order, &mut index, to_frontend(&p), &|cur| match cur {
                     None => Some(Some(ChangeState::Modified)),
                     Some(_) => None,
                 })
             }
-            Raw::Remove(p) => set(to_frontend(&p), &|cur| match cur {
-                Some(ChangeState::Created) => Some(None), // created and deleted within the window
-                _ => Some(Some(ChangeState::Deleted)),
-            }),
+            Raw::Remove(p) => {
+                let path = to_frontend(&p);
+                // `A -> B` followed by a delete of `B` in the same window: `A` is gone too and nobody else will say so (M-08).
+                let renamed_from = match index.get(&path).and_then(|&i| order[i].as_ref()) {
+                    Some((_, ChangeState::Renamed(old))) => Some(old.clone()),
+                    _ => None,
+                };
+                set_state(&mut order, &mut index, path, &|cur| match cur {
+                    Some(ChangeState::Created) => Some(None), // created and deleted within the window
+                    _ => Some(Some(ChangeState::Deleted)),
+                });
+                if let Some(old) = renamed_from {
+                    set_state(&mut order, &mut index, old, &|cur| match cur {
+                        Some(ChangeState::Created) => Some(None), // `A` was itself created in this window: nothing to report
+                        _ => Some(Some(ChangeState::Deleted)),
+                    });
+                }
+            }
             Raw::RenameFrom(p) => pending_from.push_back(to_frontend(&p)),
             Raw::RenameTo(p) => {
                 let new = to_frontend(&p);
                 match pending_from.pop_front() {
-                    Some(old) => set(new, &|_| Some(Some(ChangeState::Renamed(old.clone())))),
-                    None => set(new, &|cur| match cur {
+                    Some(old) => set_state(&mut order, &mut index, new, &|_| Some(Some(ChangeState::Renamed(old.clone())))),
+                    None => set_state(&mut order, &mut index, new, &|cur| match cur {
                         None => Some(Some(ChangeState::Created)),
                         Some(_) => None,
                     }),
@@ -587,13 +605,13 @@ fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
             }
             Raw::RenameBoth(a, b) => {
                 let old = to_frontend(&a);
-                set(to_frontend(&b), &|_| Some(Some(ChangeState::Renamed(old.clone()))));
+                set_state(&mut order, &mut index, to_frontend(&b), &|_| Some(Some(ChangeState::Renamed(old.clone()))));
             }
         }
     }
     for old in pending_from {
         // Moved out of the watched tree (or the "to" half was lost): treat as deleted.
-        set(old, &|_| Some(Some(ChangeState::Deleted)));
+        set_state(&mut order, &mut index, old, &|_| Some(Some(ChangeState::Deleted)));
     }
 
     order
@@ -779,5 +797,49 @@ mod tests {
         drop(watcher);
         let _ = fs::remove_dir_all(&dir);
         assert!(rescan.is_ok(), "events were dropped without a rescan notification");
+    }
+
+    fn pb(p: &str) -> PathBuf {
+        PathBuf::from(p)
+    }
+
+    /// `(type, path, oldPath)` triples, in output order.
+    fn summary(batch: Vec<Raw>) -> Vec<(String, String, Option<String>)> {
+        coalesce(batch).into_iter().map(|c| (c.kind.to_string(), c.path, c.old_path)).collect()
+    }
+
+    fn row(kind: &str, p: &str, old: Option<&str>) -> (String, String, Option<String>) {
+        (kind.to_string(), to_frontend(&pb(p)), old.map(|o| to_frontend(&pb(o))))
+    }
+
+    /// M-08: `A -> B` and then a delete of `B` inside one window must report both `B` and `A` as deleted.
+    #[test]
+    fn delete_after_rename_also_reports_the_old_path() {
+        let got = summary(vec![Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs")), Raw::Remove(pb("/w/b.cs"))]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/b.cs", None)), "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/a.cs", None)), "{got:?}");
+    }
+
+    #[test]
+    fn delete_after_from_to_rename_halves_also_reports_the_old_path() {
+        let got = summary(vec![Raw::RenameFrom(pb("/w/a.cs")), Raw::RenameTo(pb("/w/b.cs")), Raw::Remove(pb("/w/b.cs"))]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/b.cs", None)), "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/a.cs", None)), "{got:?}");
+    }
+
+    /// The old path was itself created in the same window: it never existed as far as the frontend knows.
+    #[test]
+    fn delete_after_rename_of_a_new_file_reports_only_the_new_path() {
+        let got = summary(vec![Raw::Create(pb("/w/a.cs")), Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs")), Raw::Remove(pb("/w/b.cs"))]);
+        assert_eq!(got, vec![row("deleted", "/w/b.cs", None)]);
+    }
+
+    #[test]
+    fn rename_without_delete_and_plain_delete_are_unchanged() {
+        assert_eq!(summary(vec![Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs"))]), vec![row("renamed", "/w/b.cs", Some("/w/a.cs"))]);
+        assert_eq!(summary(vec![Raw::Remove(pb("/w/a.cs"))]), vec![row("deleted", "/w/a.cs", None)]);
+        assert!(summary(vec![Raw::Create(pb("/w/a.cs")), Raw::Remove(pb("/w/a.cs"))]).is_empty());
     }
 }
