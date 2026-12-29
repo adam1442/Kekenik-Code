@@ -1,0 +1,152 @@
+/**
+ * In-memory Monaco + platform for the save / reload pipeline tests. Only what `documents.ts` and `saveService.ts`
+ * touch is implemented; line/column editing and EOL handling behave like Monaco's text model.
+ */
+export interface Range {
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+}
+
+export class FakeModel {
+  private lines: string[];
+  private eol: string;
+  private version = 1;
+  private listeners: (() => void)[] = [];
+  disposed = false;
+
+  constructor(text: string, public uri: { toString(): string }) {
+    const crlf = text.split('\r\n').length - 1;
+    const total = text.split('\n').length - 1;
+    this.eol = crlf > total / 2 ? '\r\n' : '\n';
+    this.lines = text.split(/\r?\n/);
+  }
+
+  private changed(): void {
+    this.version++;
+    this.listeners.forEach((l) => l());
+  }
+  private offset(line: number, column: number): number {
+    return this.lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + column - 1;
+  }
+
+  getValue = (): string => this.lines.join(this.eol);
+  setValue(v: string): void {
+    this.lines = v.split(/\r?\n/);
+    this.changed();
+  }
+  getAlternativeVersionId = (): number => this.version;
+  getVersionId = (): number => this.version;
+  getEOL = (): string => this.eol;
+  setEOL(seq: 0 | 1): void {
+    const next = seq === 1 ? '\r\n' : '\n';
+    if (next === this.eol) return;
+    this.eol = next;
+    this.changed();
+  }
+  pushEOL(seq: 0 | 1): void {
+    this.setEOL(seq);
+  }
+  getLineCount = (): number => this.lines.length;
+  getLineContent = (n: number): string => this.lines[n - 1];
+  getLineMaxColumn = (n: number): number => this.lines[n - 1].length + 1;
+  getFullModelRange = (): Range => ({ startLineNumber: 1, startColumn: 1, endLineNumber: this.lines.length, endColumn: this.getLineMaxColumn(this.lines.length) });
+  findMatches = (): { range: Range }[] =>
+    this.lines.flatMap((l, i) => {
+      const m = /[ \t]+$/.exec(l);
+      return m ? [{ range: { startLineNumber: i + 1, startColumn: m.index + 1, endLineNumber: i + 1, endColumn: l.length + 1 } }] : [];
+    });
+  pushEditOperations(_before: unknown, ops: { range: Range; text: string }[]): null {
+    let text = this.lines.join('\n');
+    const edits = ops
+      .map((o) => ({ from: this.offset(o.range.startLineNumber, o.range.startColumn), to: this.offset(o.range.endLineNumber, o.range.endColumn), text: o.text.replace(/\r\n/g, '\n') }))
+      .sort((a, b) => b.from - a.from);
+    for (const e of edits) text = text.slice(0, e.from) + e.text + text.slice(e.to);
+    this.lines = text.split('\n');
+    this.changed();
+    return null;
+  }
+  pushStackElement(): void {}
+  onDidChangeContent(l: () => void) {
+    this.listeners.push(l);
+    return { dispose() {} };
+  }
+  onDidChangeOptions() { return { dispose() {} }; }
+  onDidChangeLanguage() { return { dispose() {} }; }
+  getOptions = () => ({ insertSpaces: true, tabSize: 4 });
+  updateOptions(): void {}
+  detectIndentation(): void {}
+  getLanguageId = (): string => 'plaintext';
+  dispose(): void { this.disposed = true; }
+}
+
+const disk = new Map<string, { bytes: Uint8Array; mtimeMs: number }>();
+let clock = 1000;
+const put = (p: string, bytes: Uint8Array): void => void disk.set(p, { bytes, mtimeMs: (clock += 10) });
+
+/** Cursors of the fake editors, per model (what `monaco.editor.getEditors()` reports). */
+const cursors: { model: FakeModel; lines: number[] }[] = [];
+/** When set, `writeBytes` waits for it before touching the disk (slow disk / antivirus). */
+const gate: { write: Promise<void> | null; writes: number } = { write: null, writes: 0 };
+
+const uri = (s: string) => ({ toString: () => s });
+const monaco = {
+  Range: class {
+    constructor(public startLineNumber: number, public startColumn: number, public endLineNumber: number, public endColumn: number) {}
+  },
+  Uri: { parse: uri },
+  editor: {
+    EndOfLineSequence: { LF: 0, CRLF: 1 },
+    EndOfLinePreference: { TextDefined: 0 },
+    getModel: () => null,
+    createModel: (v: string, _l: unknown, u: { toString(): string }) => new FakeModel(v, u),
+    getEditors: () => cursors.map((c) => ({ getModel: () => c.model, getSelections: () => c.lines.map((n) => ({ positionLineNumber: n, selectionStartLineNumber: n })) })),
+  },
+};
+
+const fs = {
+  stat: async (p: string) => (disk.has(p) ? { kind: 'file', mtimeMs: disk.get(p)!.mtimeMs, size: disk.get(p)!.bytes.length } : null),
+  readBytes: async (p: string) => {
+    const f = disk.get(p);
+    if (!f) throw new Error(`ENOENT: ${p}`);
+    return f.bytes;
+  },
+  writeBytes: async (p: string, b: Uint8Array) => {
+    if (gate.write) await gate.write;
+    gate.writes++;
+    put(p, b.slice());
+  },
+  readDir: async () => [],
+  watch: async () => () => {},
+};
+
+export const h = {
+  monaco,
+  platform: { fs },
+  disk,
+  cursors,
+  gate,
+  /** Writes a file the way another program would (new mtime). */
+  external: (p: string, text: string): void => put(p, new TextEncoder().encode(text)),
+  text: (p: string): string => new TextDecoder().decode(disk.get(p)!.bytes),
+  /** Holds the next writes until the returned function is called. */
+  holdWrites(): () => void {
+    let release!: () => void;
+    gate.write = new Promise<void>((r) => (release = r));
+    return () => {
+      gate.write = null;
+      release();
+    };
+  },
+  reset(): void {
+    disk.clear();
+    cursors.length = 0;
+    gate.write = null;
+    gate.writes = 0;
+  },
+};
+
+export const tick = async (n = 10): Promise<void> => {
+  for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
+};

@@ -34,7 +34,10 @@ export async function requestExit(): Promise<boolean> {
   if (getSetting<boolean>('system.confirmExit')) {
     const choice = await confirmClose(dirty);
     if (choice === 'cancel') return false;
-    if (choice === 'save') for (const p of dirty) if (!(await saveDoc(p))) return false;
+    if (choice === 'save') {
+      for (const p of dirty) if (!(await saveDoc(p))) return false;
+      if (dirtyPaths().length > 0) return false; // typed while saving: keep the window (and the journal)
+    }
   }
   await markCleanExit(true);
   return true;

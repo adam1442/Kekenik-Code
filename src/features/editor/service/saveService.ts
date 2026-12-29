@@ -8,7 +8,7 @@ import { notify } from '@/state/notifications.store';
 import { getEditorSettings } from '../editorSettings';
 import { encodeText, type EncodingId } from '../io/encoding';
 import { loadMonaco } from '../monaco/loader';
-import { docEvents, getDoc, getDocState, listDocs, patchDoc, useDocs } from './documents';
+import { docEvents, docKey, getDoc, getDocState, listDocs, patchDoc, useDocs } from './documents';
 
 const log = createLogger('editor.save');
 
@@ -58,7 +58,20 @@ async function applyWhitespaceEdits(path: string): Promise<void> {
   }
 }
 
-export async function saveDoc(path: string, opts: SaveOptions = {}): Promise<boolean> {
+/** Saves of one document run one after another, so an older snapshot can never land on disk after a newer one. */
+const queues = new Map<string, Promise<unknown>>();
+
+export function saveDoc(path: string, opts: SaveOptions = {}): Promise<boolean> {
+  const key = docKey(path);
+  const run = (queues.get(key) ?? Promise.resolve()).then(() => saveNow(path, opts));
+  const settled: Promise<void> = run.catch(() => undefined).then(() => {
+    if (queues.get(key) === settled) queues.delete(key);
+  });
+  queues.set(key, settled);
+  return run;
+}
+
+async function saveNow(path: string, opts: SaveOptions): Promise<boolean> {
   const doc = getDoc(path);
   const st = getDocState(path);
   if (!doc || !st) return false;
@@ -83,6 +96,8 @@ export async function saveDoc(path: string, opts: SaveOptions = {}): Promise<boo
     }
     const encoding = opts.encoding ?? st.encoding;
     const bom = opts.bom ?? st.bom;
+    // Taken together with the text: whatever is typed while the file is being written is NOT on disk.
+    const version = doc.model.getAlternativeVersionId();
     const text = doc.model.getValue(monaco.editor.EndOfLinePreference.TextDefined);
     const { bytes, lossy, substituted } = encodeText(text, encoding, bom);
     if (substituted) {
@@ -93,10 +108,13 @@ export async function saveDoc(path: string, opts: SaveOptions = {}): Promise<boo
     }
     await platform.fs.writeBytes(path, bytes, { atomic: true });
     const after = await platform.fs.stat(path);
-    doc.mtimeMs = after?.mtimeMs ?? Date.now();
-    doc.savedVersion = doc.model.getAlternativeVersionId();
-    patchDoc(doc.key, { dirty: false, encoding, bom, external: 'none', sizeBytes: bytes.length });
-    docEvents.dirtyChanged.fire(doc);
+    // The tab may have been closed and the model disposed in the meantime.
+    if (getDoc(path) === doc) {
+      doc.mtimeMs = after?.mtimeMs ?? Date.now();
+      doc.savedVersion = version;
+      patchDoc(doc.key, { dirty: doc.model.getAlternativeVersionId() !== version, encoding, bom, external: 'none', sizeBytes: bytes.length });
+      docEvents.dirtyChanged.fire(doc);
+    }
     saveEvents.afterSave.fire({ path, bytes });
     return true;
   } catch (err) {

@@ -135,7 +135,7 @@ export const EditorService = {
     if (st?.dirty && lastView) {
       const choice = await confirmClose([path]);
       if (choice === 'cancel') return false;
-      if (choice === 'save' && !(await saveDoc(path))) return false;
+      if (choice === 'save' && (!(await saveDoc(path)) || getDocState(path)?.dirty)) return false; // still dirty: typed while saving
       discard = choice === 'discard';
     }
     groupsActions.closeTab(gid, path);
@@ -150,7 +150,7 @@ export const EditorService = {
     if (dirty.length > 0) {
       const choice = await confirmClose([...new Set(dirty)]);
       if (choice === 'cancel') return false;
-      if (choice === 'save') for (const p of new Set(dirty)) if (!(await saveDoc(p))) return false;
+      if (choice === 'save') for (const p of new Set(dirty)) if (!(await saveDoc(p)) || getDocState(p)?.dirty) return false;
       for (const i of items) {
         groupsActions.closeTab(i.groupId, i.path);
         closeEmitter.fire(i);
