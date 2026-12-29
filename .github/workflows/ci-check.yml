@@ -1,7 +1,7 @@
 name: ci-check
 
 # Gates every change: workflow YAML -> TypeScript + headless suites + unit tests + production build (linux),
-# the real WPF preview host (windows) and a Tauri release build of the desktop exe (desktop-preview).
+# the real WPF preview host (windows), the Rust tests (rust) and a Tauri release build of the desktop exe (desktop-preview).
 #
 # History: this file used to contain `with: { dotnet-version: |` (a block scalar inside a flow mapping = invalid YAML).
 # GitHub then creates a run with ZERO jobs and reports "failure", so nothing was ever tested. `lint-workflows` exists so
@@ -278,6 +278,61 @@ jobs:
         with:
           name: preview-host-selftest
           path: out/selftest
+
+  # `cargo test` for src-tauri (search engine, LSP framing, PTY, paths, stores) on the OS the app ships on.
+  rust:
+    name: rust tests (windows)
+    needs: lint-workflows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: '5'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+      # tauri::generate_context! needs `frontendDist` (../dist) at compile time; the Rust tests do not need the real frontend.
+      - name: Placeholder frontendDist
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Set-Content dist/index.html '<!doctype html><title>placeholder</title>'
+      # tauri-build gives its app manifest to the app binary only. Without Common Controls v6 the lib test harness
+      # (rfd imports TaskDialogIndirect) dies at load with 0xC0000139, so put a manifest beside each test binary.
+      - name: Build test binaries
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          $messages = cargo test --locked --no-run --message-format=json-render-diagnostics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = @'
+          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <dependency>
+              <dependentAssembly>
+                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                  processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
+              </dependentAssembly>
+            </dependency>
+          </assembly>
+          '@
+          $messages | ForEach-Object { $_ | ConvertFrom-Json } |
+            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable } |
+            ForEach-Object { Set-Content -Path "$($_.executable).manifest" -Value $manifest -Encoding utf8 }
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --locked
+      # Informational until the existing warnings are cleaned up.
+      - name: cargo clippy
+        working-directory: src-tauri
+        continue-on-error: true
+        run: cargo clippy --locked --all-targets
 
   desktop-preview:
     needs: lint-workflows
