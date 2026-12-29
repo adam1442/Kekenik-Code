@@ -77,8 +77,9 @@ vi.mock('../../monaco/themes', () => ({ themeForApp: () => 'dark' }));
 vi.mock('../../monaco/hoverPin', () => ({ pinHoverDelegateFactory() {} }));
 vi.mock('../../monaco/persianAwareness', () => ({ persianAwareness: { attach: () => ({ dispose() {} }), has: () => false, onDidChange: () => () => {}, reset() {} } }));
 
-import { disposeDoc, listDocs, openDoc } from '../../service/documents';
+import { disposeDoc, getDocState, listDocs, openDoc } from '../../service/documents';
 import type { DiffSide } from '../../service/diffStore';
+import { findTabGroups, groupsActions, isPathOpen } from '../../service/groupsStore';
 import { DiffView } from '../DiffView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -111,7 +112,10 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await unmount();
-  for (const d of [...listDocs()]) disposeDoc(d.path);
+  for (const d of [...listDocs()]) {
+    for (const g of findTabGroups(d.path)) groupsActions.closeTab(g, d.path);
+    disposeDoc(d.path);
+  }
   host?.remove();
 });
 
@@ -141,5 +145,25 @@ describe('DiffView: working side that cannot be opened (N-02)', () => {
     expect(h.diffs[0].commands).toBe(1);
     expect(host.textContent).toContain('(editable)');
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe('DiffView: edits to a file without a tab (N-04)', () => {
+  const edit = (): void => (h.diffs[0].model as { modified: InstanceType<typeof h.Model> }).modified.setValue('edited in diff');
+
+  it('opens a tab for the unsaved document when the diff closes', async () => {
+    await mount();
+    edit();
+    expect(isPathOpen('/w/a.cs')).toBe(false);
+    await unmount();
+    expect(getDocState('/w/a.cs')?.dirty).toBe(true);
+    expect(findTabGroups('/w/a.cs')).toHaveLength(1);
+    expect(h.disk.get('/w/a.cs')?.text).toBe('new');
+  });
+
+  it('opens no tab when nothing was edited', async () => {
+    await mount();
+    await unmount();
+    expect(isPathOpen('/w/a.cs')).toBe(false);
   });
 });

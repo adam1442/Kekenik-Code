@@ -2,12 +2,15 @@ import type { editor } from 'monaco-editor';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { uid } from '@/core/ids';
 import { basename } from '@/platform/path';
+import { notify } from '@/state/notifications.store';
 import { useSettings } from '@/state/settings.store';
 import { pinHoverDelegateFactory } from '../monaco/hoverPin';
 import { loadMonaco } from '../monaco/loader';
 import { themeForApp } from '../monaco/themes';
 import { getDocState, openDoc, releaseDoc } from '../service/documents';
 import type { DiffSide } from '../service/diffStore';
+import { EditorService } from '../service/EditorService';
+import { isPathOpen } from '../service/groupsStore';
 import { saveDoc } from '../service/saveService';
 import './diff.css';
 
@@ -22,6 +25,13 @@ interface Props {
   sideBySide: boolean;
   ignoreWhitespace: boolean;
   apiRef?: Ref<DiffApi>;
+}
+
+/** Edits made here must stay visible: an unsaved document without a tab gets one, otherwise Save All would write it unseen. */
+function releaseWorking(path: string): void {
+  if (!getDocState(path)?.dirty || isPathOpen(path)) return releaseDoc(path);
+  void EditorService.openFile(path, { activate: false });
+  notify({ kind: 'info', title: 'Unsaved changes kept', message: `${basename(path)} has unsaved changes and was opened in a tab.`, timeoutMs: 5000 });
 }
 
 /** Monaco diff editor on temporary models (revisions are read-only; a working-tree side shares the real document). */
@@ -48,7 +58,7 @@ export function DiffView({ left, right, sideBySide, ignoreWhitespace, apiRef }: 
         d?.setModel(null);
         d?.dispose();
         temps.forEach((m) => m.dispose());
-        if (held) releaseDoc(held);
+        if (held) releaseWorking(held);
       };
       try {
         const monaco = await loadMonaco();
