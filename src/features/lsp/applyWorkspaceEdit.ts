@@ -159,22 +159,41 @@ export async function applyWorkspaceEdit(edit: WorkspaceEdit, opts: ApplyOptions
         const path = normalize(fromFileUri(op.uri));
         resourceOps++;
         touched.add(path);
-        const exists = !!(await fs.stat(path));
-        if (exists && op.ignoreIfExists && !op.overwrite) continue;
-        if (!exists) await fs.mkdir(path.slice(0, path.lastIndexOf('/')) || '/', true);
-        await fs.writeBytes(path, new Uint8Array());
-        if (!exists) undos.push(() => fs.remove(path));
+        const st = await fs.stat(path);
+        // LSP: an existing file is only replaced with `overwrite`; `ignoreIfExists` skips; otherwise the operation fails.
+        if (st && !op.overwrite) {
+          if (op.ignoreIfExists) continue;
+          throw new Error(`Cannot create: ${path} already exists`);
+        }
+        if (st) {
+          if (st.kind !== 'file') throw new Error(`Cannot overwrite ${path}: it is not a file`);
+          const old = await fs.readBytes(path);
+          await fs.writeBytes(path, new Uint8Array(), { atomic: true });
+          undos.push(async () => {
+            if ((await fs.stat(path))?.size) return false; // written to afterwards → leave it alone
+            await fs.writeBytes(path, old, { atomic: true });
+          });
+        } else {
+          await fs.mkdir(path.slice(0, path.lastIndexOf('/')) || '/', true);
+          await fs.writeBytes(path, new Uint8Array());
+          undos.push(() => fs.remove(path));
+        }
       } else if (op.kind === 'rename') {
         const from = normalize(fromFileUri(op.oldUri));
         const to = normalize(fromFileUri(op.newUri));
         resourceOps++;
         touched.add(to);
+        let replaced: Snapshot | null = null;
         if (await fs.stat(to)) {
           if (op.ignoreIfExists && !op.overwrite) continue;
           if (!op.overwrite) throw new Error(`Cannot rename: ${to} already exists`);
+          replaced = await snapshotTree(fs, to, { files: 0, bytes: 0 }); // what the rename overwrites, for Undo
         }
         await renamePath(fs, from, to);
-        undos.push(() => renamePath(fs, to, from));
+        undos.push(async () => {
+          await renamePath(fs, to, from);
+          if (replaced) await restoreTree(fs, to, replaced);
+        });
       } else {
         const path = normalize(fromFileUri(op.uri));
         resourceOps++;
@@ -184,9 +203,12 @@ export async function applyWorkspaceEdit(edit: WorkspaceEdit, opts: ApplyOptions
           if (op.ignoreIfNotExists) continue;
           throw new Error(`Cannot delete missing ${path}`);
         }
-        const bytes = st.kind === 'file' ? await fs.readBytes(path) : null;
+        const snap = st.kind === 'symlink' ? null : await snapshotTree(fs, path, { files: 0, bytes: 0 });
         await fs.remove(path, { recursive: op.recursive });
-        if (bytes) undos.push(() => fs.writeBytes(path, bytes));
+        if (snap) undos.push(async () => {
+          if (await fs.stat(path)) return false; // something new lives there now → leave it alone
+          await restoreTree(fs, path, snap);
+        });
       }
     }
   } catch (err) {
@@ -231,8 +253,40 @@ export async function applyWorkspaceEdit(edit: WorkspaceEdit, opts: ApplyOptions
   return result;
 }
 
+// ---------- snapshots of what a resource operation destroys (Undo) ----------
+type Snapshot = { kind: 'file'; bytes: Uint8Array } | { kind: 'dir'; children: { name: string; snap: Snapshot }[] };
+type Fs = Awaited<typeof platformReady>['fs'];
+/** Upper bounds for keeping a deleted/overwritten folder in memory; beyond them the operation is refused instead of losing data without Undo. */
+export const SNAPSHOT_MAX_FILES = 20_000;
+export const SNAPSHOT_MAX_BYTES = 64 * 1024 * 1024;
+
+async function snapshotTree(fs: Fs, path: string, budget: { files: number; bytes: number }): Promise<Snapshot> {
+  const st = await fs.stat(path);
+  if (st?.kind !== 'dir') {
+    if (st && (budget.bytes += st.size) > SNAPSHOT_MAX_BYTES) throw new Error(`Cannot keep ${path} for Undo: more than ${SNAPSHOT_MAX_BYTES / 1024 / 1024} MB`);
+    if (++budget.files > SNAPSHOT_MAX_FILES) throw new Error(`Cannot keep ${path} for Undo: more than ${SNAPSHOT_MAX_FILES} files`);
+    return { kind: 'file', bytes: await fs.readBytes(path) };
+  }
+  const children: { name: string; snap: Snapshot }[] = [];
+  for (const e of await fs.readDir(path)) {
+    if (e.kind === 'symlink') continue; // links are not followed or restored
+    children.push({ name: e.name, snap: await snapshotTree(fs, `${path}/${e.name}`, budget) });
+  }
+  return { kind: 'dir', children };
+}
+
+async function restoreTree(fs: Fs, path: string, snap: Snapshot): Promise<void> {
+  if (snap.kind === 'file') {
+    await fs.mkdir(path.slice(0, path.lastIndexOf('/')) || '/', true);
+    await fs.writeBytes(path, snap.bytes, { atomic: true });
+    return;
+  }
+  await fs.mkdir(path, true);
+  for (const c of snap.children) await restoreTree(fs, `${path}/${c.name}`, c.snap);
+}
+
 /** Renames a file on disk; if it is open in the editor the tab follows (saved first so no edits are lost). */
-async function renamePath(fs: Awaited<typeof platformReady>['fs'], from: string, to: string): Promise<void> {
+async function renamePath(fs: Fs, from: string, to: string): Promise<void> {
   const groups = findTabGroups(from);
   if (getDoc(from) && getDocState(from)?.dirty) await saveDoc(from);
   await fs.mkdir(to.slice(0, to.lastIndexOf('/')) || '/', true);
