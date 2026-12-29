@@ -33,3 +33,13 @@ Scans already-parsed XAML of the WPF project service (cap `maxXamlFiles`, ≤2.5
 * ✅ 32 parser checks + 10 helper-planner checks (node bundle), `tsc`, build.
 * 🟡 Error-number meanings are WPF-internal (the docs say so); classification prefers the message text. 39 vs 40 and 4–8, 16/17, 23 follow common traces.
 * ⏭ On device: ConsoleTraceListener output reaching stdout of a WinExe under `dotnet run`/`dotnet watch`; linking quality on real projects; DAP forwarding.
+
+## XAML analysis (no run needed)
+Runtime lines only exist after the helper above was applied and the app ran, so the window used to stay empty. It is now also filled by a **static analysis** of the XAML (`staticScan.ts`, scheduled by `staticMonitor.ts`, setting `bindingErrors.staticAnalysis`, default on):
+
+* Uses the XAML project service (`resolveBinding`, the same resolution as the editor's `wpf.bindingPath` hint), so nothing is reported when the DataContext or a type on the path is unknown/open. Generated members (`[RelayCommand]`, `[ObservableProperty]`) count as members.
+* Reports a binding path missing on the ViewModel (with a “Did you mean …” hint), an `ElementName` that matches no `x:Name`, and **Command bindings**: command not found (`command-not-found`), bound to a method, to a string/other type that is not an `ICommand` (`command-invalid`).
+* Timer (2 s) compares a signature of the project versions; the scan runs once the XAML/C# stopped changing. Skipped in Power Save Mode and without a WPF project. “Rescan” button / `Binding Errors: Analyze XAML Bindings` forces it.
+* Static groups have `origin: 'static'`, list every place in `locations`, count towards the status badge, honour “Ignore this pattern”, and are not removed by “Clear Runtime Errors” (they are re-derived from the XAML).
+* Runtime errors whose target property is `Command` are explained as command problems and are matched by the panel's “Commands” filter.
+* Tests: `tests/bindingErrorsStatic.test.ts`.

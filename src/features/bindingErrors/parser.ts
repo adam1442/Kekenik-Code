@@ -14,6 +14,10 @@ export type BindingKind =
   | 'update-source'
   | 'get-value'
   | 'type-conversion'
+  /** Static analysis only: a `Command` binding whose command does not exist on the data context. */
+  | 'command-not-found'
+  /** Static analysis only: a `Command` binding that leads to something that is not an ICommand (a method, a string, …). */
+  | 'command-invalid'
   | 'other';
 
 export type BindingLevel = 'Critical' | 'Error' | 'Warning' | 'Information' | 'Verbose';
@@ -200,3 +204,6 @@ export function simpleTypeName(t: string | undefined): string {
 export function groupKey(e: BindingError): string {
   return [e.kind, e.path ?? '', `${e.targetElement ?? ''}.${e.targetProperty ?? ''}`, e.dataItemType ?? ''].join('|');
 }
+
+/** A binding whose target property is `Command` (Button.Command, MenuItem.Command, KeyBinding.Command, …). */
+export const isCommandTarget = (targetProperty: string | undefined): boolean => !!targetProperty && /(?:^|\.)Command$/.test(targetProperty);

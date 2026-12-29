@@ -1,3 +1,4 @@
+import { normalizeThemeValue, themeSelectOptions } from '@/features/themes/options';
 import { useCallback, useMemo, useState } from 'react';
 import { executeAction, getAction } from '@/actions/registry';
 import { KEYMAP_SCHEMES } from '@/actions/types';
@@ -113,7 +114,7 @@ function Customize() {
   return (
     <div className="wl-page wl-form">
       <h2>Customize</h2>
-      <label>Color theme<Select value={theme} onChange={(v) => setSetting('appearance.theme', v)} options={[...themes.map((t) => ({ value: t.id, label: t.name })), { value: 'system', label: 'Sync with OS' }]} /></label>
+      <label>Color theme<Select value={normalizeThemeValue(theme)} onChange={(v) => setSetting('appearance.theme', v)} options={themeSelectOptions(themes, { system: true })} /></label>
       <label>Keymap<Select value={scheme} onChange={(v) => useKeymap.getState().setScheme(v as typeof scheme)} options={KEYMAP_SCHEMES.map((s) => ({ value: s, label: SCHEME_TITLES[s] }))} /></label>
       <label>UI font size<input className="input" type="number" min={10} max={20} value={size} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 10 && n <= 20) setSetting('appearance.uiFontSize', n); }} /></label>
       <div><Button onClick={() => openSettings('appearance')}>All settings…</Button></div>

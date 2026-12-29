@@ -2,7 +2,7 @@
 
 Collects WPF data-binding errors from the debug output and shows them in a tool window with a status-bar badge.
 
-Parses `System.Windows.Data Error:` lines produced by the running app, groups them and links them to the XAML. Adds a helper code action for App.xaml.cs.
+Parses `System.Windows.Data Error:` lines produced by the running app, groups them and links them to the XAML. Also analyzes the XAML itself (no run needed) and lists bindings to properties or commands that do not exist on the ViewModel, and `Command` bindings that are not an `ICommand`. Adds a helper code action for App.xaml.cs.
 
 ## Commands and shortcuts
 
@@ -14,6 +14,7 @@ Find them with **Search Everywhere ▸ Actions** (Ctrl+Shift+A). Shortcuts shown
 | Enable WPF Binding Error Output | `wpf.enableBindingErrorOutput` | — |
 | Binding Errors | `bindingErrors.open` | — |
 | Binding Errors: Clear | `bindingErrors.clear` | — |
+| Binding Errors: Analyze XAML Bindings | `bindingErrors.rescan` | — |
 
 ## Settings
 

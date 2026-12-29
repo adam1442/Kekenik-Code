@@ -29,6 +29,14 @@ export interface SourceLocation {
   column: number;
 }
 
+/** Candidates of a static group are the places the XAML analysis found (no guessing needed). */
+export function staticCandidates(g: BindingGroup, limit = 20): XamlCandidate[] {
+  return g.locations.slice(0, limit).map((l) => ({ file: l.file, line: l.line, column: l.column, offset: l.offset, score: 99, confidence: 'High' as const, reasons: ['found by the XAML analysis'], snippet: l.snippet, viewModelType: g.dataItemType || undefined }));
+}
+
+/** Where a group's binding is: exact for static groups, a ranked guess for runtime ones. */
+export const candidatesFor = (g: BindingGroup, limit = 8): Promise<XamlCandidate[]> => (g.origin === 'static' ? Promise.resolve(staticCandidates(g, Math.max(limit, 20))) : findXamlCandidates(g, limit));
+
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 function lineCol(text: string, offset: number): { line: number; column: number } {

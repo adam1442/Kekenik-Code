@@ -10,6 +10,7 @@ import { Switch } from '@/ui/Switch';
 import { UiIcon } from '@/ui/icons/UiIcon';
 import { POWER_SAVE_OVERLAY } from './definitions';
 import { useDraft } from './draft';
+import { THEME_SETTING_KEYS, ThemeSelect } from './ThemeSelect';
 import type { SettingDefinition } from './types';
 
 export function Mark({ text, query }: { text: string; query: string }): ReactNode {
@@ -92,6 +93,7 @@ function Control({ def }: { def: SettingDefinition }) {
   const api = useDraft();
   const value = api.valueOf(def.key);
   const set = (v: unknown): void => api.stage(def.key, v);
+  if (THEME_SETTING_KEYS.has(def.key)) return <ThemeSelect def={def} />;
   switch (def.type) {
     case 'boolean':
       return <Switch block checked={value === true} onChange={set} label={<span className="st-title">{def.title}</span>} />;

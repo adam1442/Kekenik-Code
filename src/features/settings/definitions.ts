@@ -24,9 +24,9 @@ const SEARCHC = ['Tools', 'Search'];
 
 /** Settings owned by agent 8 (appearance, startup, notifications, memory, advanced). */
 export const OWN_DEFINITIONS: SettingDefinition[] = [
-  d('appearance.theme', 'string', 'islands-dark', 'Theme', APPEARANCE, { description: 'Id of a theme folder in data/themes (islands-dark, islands-light, …) or "system" to follow the OS. Pick one in Settings ▸ Appearance ▸ Themes.', group: 'Theme' }),
-  d('appearance.systemDarkTheme', 'string', 'islands-dark', 'Theme used when the OS is dark', APPEARANCE, { description: 'Only used when the theme is "system".', group: 'Theme' }),
-  d('appearance.systemLightTheme', 'string', 'islands-light', 'Theme used when the OS is light', APPEARANCE, { description: 'Only used when the theme is "system".', group: 'Theme' }),
+  d('appearance.theme', 'string', 'islands-dark', 'Theme', APPEARANCE, { description: 'Pick a light or a dark theme (a folder in data/themes), or Sync with OS. The theme is applied as soon as you select it.', group: 'Theme' }),
+  d('appearance.systemDarkTheme', 'string', 'islands-dark', 'Theme used when the OS is dark', APPEARANCE, { description: 'Only used when the theme is Sync with OS.', group: 'Theme' }),
+  d('appearance.systemLightTheme', 'string', 'islands-light', 'Theme used when the OS is light', APPEARANCE, { description: 'Only used when the theme is Sync with OS.', group: 'Theme' }),
   d('appearance.uiFont', 'string', '', 'UI font', APPEARANCE, { description: 'Font family of menus, trees and dialogs. Empty = Inter with Vazirmatn fallback.', group: 'Fonts and zoom' }),
   d('appearance.uiFontSize', 'number', 13, 'UI font size', APPEARANCE, { min: 10, max: 20, unit: 'px', group: 'Fonts and zoom' }),
   d('appearance.zoom', 'number', 100, 'Interface zoom', APPEARANCE, { min: 50, max: 200, step: 10, unit: '%', description: 'Scales the whole window (CSS zoom).', group: 'Fonts and zoom' }),
