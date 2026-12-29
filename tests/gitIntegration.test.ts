@@ -36,6 +36,7 @@ import { mapBlame, revertEdit, UNCOMMITTED } from '@/features/git/editor/bufferM
 import { lineDiff } from '@/features/git/editor/lineDiff';
 import { buildHunkPatch, listHunks } from '@/features/git/hunks';
 import { exactText } from '@/features/git/patch';
+import { retryCommand } from '@/features/git/utils';
 
 const svc = new CliGitService();
 let dir = '';
@@ -223,5 +224,12 @@ describe('editor mapping', () => {
     const blame = [undefined, ...['ann', 'bob'].map((author, i) => ({ line: i + 1, hash: author, author, time: 1, summary: '' }))] as Parameters<typeof mapBlame>[0];
     const out = mapBlame(blame, ['one', 'two'], ['new', 'one', 'TWO']);
     expect(out.slice(1).map((b) => b.hash)).toEqual([UNCOMMITTED, 'ann', UNCOMMITTED]);
+  });
+});
+
+describe('retry in terminal', () => {
+  it('is offered only for commands no shell would reinterpret', () => {
+    expect(retryCommand('git push --progress origin ویژگی/می‌شود')).toBe('git push --progress origin ویژگی/می‌شود');
+    for (const name of ['$(calc)', 'a&calc', 'a;b', 'a|b', "a'b", 'a`b']) expect(retryCommand(`git push origin ${name}`)).toBeNull();
   });
 });

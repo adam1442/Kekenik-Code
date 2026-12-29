@@ -8,7 +8,7 @@ import { PushDialog, type PushChoice } from './dialogs/PushDialog';
 import { showGitWindow, useLogUi } from './log/logStore';
 import { getGitSettings } from './settings';
 import { GitError, type FileChange, type GitOp, type OpResult } from './types';
-import { quoteForShell } from './utils';
+import { retryCommand } from './utils';
 import { needsSave, saveDirtyDocs } from './editorSync';
 import { useCommitUi } from './commit/commitStore';
 
@@ -22,7 +22,8 @@ export function reportGitError(label: string, e: unknown, root?: string): void {
   if (e instanceof Error && e.message === 'Cancelled') return;
   const err = e instanceof GitError ? e : null;
   const actions = [{ label: 'Show Console', run: () => showGitWindow('console') }];
-  if (err?.auth && root && err.command) actions.unshift({ label: 'Retry in Terminal', run: () => void openInTerminal(root, err.command.replace(/^git /, 'git ').split(' ').map((p, i) => (i === 0 ? p : quoteForShell(p))).join(' ')) });
+  const retry = err?.auth && root && err.command ? retryCommand(err.command) : null;
+  if (retry && root) actions.unshift({ label: 'Retry in Terminal', run: () => void openInTerminal(root, retry) });
   notify({ kind: 'error', title: `${label} failed`, message: (err?.stderr.trim() || (e instanceof Error ? e.message : String(e))).slice(0, 700), actions, timeoutMs: 12000 });
 }
 
