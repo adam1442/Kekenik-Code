@@ -1,6 +1,7 @@
 import { platformReady } from '@/app/services';
 import { registerSettings } from '@/features/settings/registry';
 import { useSettings } from '@/state/settings.store';
+import { localAiWanted } from './providers/local/policy';
 import { LOCAL_DEFS } from './providers/local/settings';
 import { boundedWait } from './timeout';
 
@@ -11,7 +12,7 @@ import { boundedWait } from './timeout';
  */
 registerSettings(LOCAL_DEFS);
 
-const wanted = (v: Record<string, unknown>): boolean => v['smart.enabled'] !== false && v['smart.ghostText'] !== false && v['ai.local.enabled'] === true;
+const wanted = localAiWanted;
 
 let running = false;
 let gen = 0;

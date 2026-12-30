@@ -4,6 +4,7 @@ import { useSettings } from '@/state/settings.store';
 import { deleteModelFile, runConnectionTest, switchModel, type ActionEnv, type TestReport, type TestStep } from './actions';
 import type { AiLocalStatus, AiProgress, AiServerStatus, Catalog, LocalBackend, LocalModelFile, StartOptions } from './backend';
 import { SpeedMeter } from './format';
+import { localAiWanted } from './policy';
 import { getLocalSettings } from './settings';
 import { TauriLocalBackend } from './tauriBackend';
 
@@ -81,6 +82,7 @@ export const downloadModel = (id: string): Promise<void> => run(() => be().downl
 export const cancelDownload = (target: string): Promise<void> => run(() => be().cancelDownload(target));
 export const importModel = (path: string): Promise<void> => run(() => be().importModel(path));
 export const stopServer = (): Promise<void> => run(async () => { await be().stop(); usePanel.setState({ rss: null }); await refresh(); });
+/** The explicit Start button: a deliberate user action, deliberately NOT subject to `localAiWanted` (that policy gates only *automatic* starts: `selectModel`, the lazy runtime). */
 export const startServer = (o: StartOptions): Promise<void> => run(async () => { usePanel.setState({ server: { ...(usePanel.getState().server ?? emptyServer), state: 'starting', message: 'Loading the model...' } }); await be().start(o); await refresh(); });
 export const verifyModel = (id: string): Promise<void> => run(() => be().verifyModel(id));
 export const openModelsDir = (): Promise<void> => run(() => be().openModelsDir());
@@ -91,6 +93,7 @@ const env = (): ActionEnv => ({
   set: (k, v) => { setSetting(k, v); },
   raw: (k) => useSettings.getState().values[k],
   now: () => performance.now(),
+  autoStart: () => localAiWanted(useSettings.getState().values),
 });
 
 /** Stops the old model completely, starts the new one (when the feature is on). No application restart. */

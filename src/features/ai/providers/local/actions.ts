@@ -12,7 +12,14 @@ export interface ActionEnv {
   /** Raw value of a setting (for the JSON side tables). */
   raw(key: string): unknown;
   now(): number;
+  /**
+   * Central policy: may an *automatic* start happen right now (Smart Completion on && ghost text on && local provider on)? Asked again
+   * after every await, because a setting can flip while a model is stopping or loading. The explicit Start button does not use it.
+   * Absent = the old rule (`settings().enabled`).
+   */
+  autoStart?(): boolean;
 }
+const mayAutoStart = (env: ActionEnv): boolean => env.autoStart ? env.autoStart() : env.settings().enabled;
 
 /**
  * Switches the model without restarting the application: the running process is stopped completely (and awaited) before the new
@@ -24,8 +31,10 @@ export async function switchModel(env: ActionEnv, file: string): Promise<{ start
   const st = await env.backend.status();
   if (st.server.state !== 'stopped') await env.backend.stop();
   env.set('ai.local.model', file);
-  if (!before.enabled || !st.allowed || !st.engine.installed || !file) return { started: false };
+  // "Use" only changes the selection unless the runtime is wanted *now* (checked after the awaits above, not from the settings read before them)
+  if (!mayAutoStart(env) || !st.allowed || !st.engine.installed || !file) return { started: false };
   await env.backend.start(startOptions({ ...before, model: file }));
+  if (!mayAutoStart(env)) { await env.backend.stop(); return { started: false }; } // switched off while the model was loading
   return { started: true };
 }
 
@@ -70,8 +79,11 @@ export async function runConnectionTest(env: ActionEnv, onStep: (s: TestStep) =>
   const step = (name: TestStep['name'], ok: boolean, ms: number | null, detail: string): void => { const t = { name, ok, ms, detail }; rep.steps.push(t); onStep(t); };
   const fail = (e: unknown, name: TestStep['name'], ms: number | null): TestReport => { rep.error = e instanceof Error ? e.message : String(e); step(name, false, ms, rep.error); return rep; };
   let startedHere = false;
+  const cancelled = (name: TestStep['name'], ms: number | null = null): TestReport => fail('Cancelled', name, ms);
   try {
+    if (signal.aborted) return cancelled('check');
     const st = await env.backend.status();
+    if (signal.aborted) return cancelled('check');
     if (!st.allowed) return fail(st.reason ?? 'Local AI is not available on this system', 'check', null);
     if (!st.engine.installed) return fail('The model engine is not installed. Install it first.', 'check', null);
     if (!s.model) return fail('No model selected. Choose one with “Use”.', 'check', null);
@@ -81,10 +93,13 @@ export async function runConnectionTest(env: ActionEnv, onStep: (s: TestStep) =>
     const t0 = env.now();
     try { await env.backend.start(startOptions(s)); } catch (e) { return fail(e, 'start', env.now() - t0); }
     startedHere = !wasRunning;
+    // Cancel during the (long) model load: the answer of `start` arrives after the abort event, so the state is read here, not awaited as an event.
+    if (signal.aborted) return cancelled('start', env.now() - t0);
     if (!wasRunning) rep.startupMs = Math.round(env.now() - t0);
     step('start', true, rep.startupMs, wasRunning ? 'already running (start-up time not measured)' : 'process started and loaded the model');
 
     const sv = (await env.backend.status()).server;
+    if (signal.aborted) return cancelled('health');
     if (sv.state !== 'ready') return fail(sv.error ?? `The model server is “${sv.state}”, not ready`, 'health', null);
     step('health', true, null, 'the server answers');
 
@@ -93,6 +108,8 @@ export async function runConnectionTest(env: ActionEnv, onStep: (s: TestStep) =>
     const params = { prefix: SAMPLE_PREFIX, suffix: SAMPLE_SUFFIX, maxTokens: 24, temperature: 0 };
     const ac = new AbortController();
     const onAbort = (): void => ac.abort();
+    // the child signal starts in the caller's state: an abort that already happened is never re-dispatched
+    if (signal.aborted) return cancelled('infill', 0);
     signal.addEventListener('abort', onAbort, { once: true });
     const guard = setTimeout(() => ac.abort(), 90_000);
     try {
@@ -103,12 +120,14 @@ export async function runConnectionTest(env: ActionEnv, onStep: (s: TestStep) =>
         else if (e.kind === 'cancelled') return fail(signal.aborted ? 'Cancelled' : 'No answer within 90 s', 'infill', Math.round(env.now() - t1));
       }
     } finally { clearTimeout(guard); signal.removeEventListener('abort', onAbort); }
+    if (signal.aborted) return cancelled('infill', Math.round(env.now() - t1));
     rep.totalMs = Math.round(env.now() - t1);
     rep.text = raw.trim();
     if (!rep.text) return fail('The model started but produced an empty completion.', 'infill', rep.totalMs);
     step('infill', true, rep.totalMs, `first token after ${rep.firstTokenMs ?? '?'} ms`);
 
     try { rep.rssBytes = (await env.backend.processInfo()).rssBytes; } catch { rep.rssBytes = null; }
+    if (signal.aborted) return cancelled('infill', rep.totalMs); // a cancel that raced with the answer: nothing is reported or remembered
     rep.ok = true;
     const map = parseMeasured(env.raw('ai.local.measured'));
     env.set('ai.local.measured', JSON.stringify(withMeasured(map, s.model, {
@@ -118,6 +137,7 @@ export async function runConnectionTest(env: ActionEnv, onStep: (s: TestStep) =>
   } catch (e) {
     return fail(e, rep.steps.length ? 'infill' : 'check', null);
   } finally {
-    if (!s.enabled && startedHere) { try { await env.backend.stop(); } catch { /* already gone */ } }
+    // a test never leaves behind a process the runtime contract does not want (policy asked now, not read before the test)
+    if (!mayAutoStart(env) && startedHere) { try { await env.backend.stop(); } catch { /* already gone */ } }
   }
 }

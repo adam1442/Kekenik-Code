@@ -26,7 +26,7 @@ const flush = async (): Promise<void> => { await act(async () => { await new Pro
 async function mount(be: FakeBackend, settings: Record<string, unknown> = {}): Promise<void> {
   be.catalogData = CATALOG;
   setPanelBackend(be);
-  useSettings.setState({ values: settings });
+  useSettings.setState({ values: settings, appValues: { ...settings } }); // `values` is rebuilt from `appValues` on every change, as in the app
   usePanel.setState({ status: null, catalog: null, local: [], progress: {}, server: null, error: null, testing: false, report: null, steps: [], speeds: {}, rss: null, busy: false });
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -137,6 +137,17 @@ describe('Local Model page', () => {
     await mount(be, { 'ai.local.model': 'qwen2.5-coder-0.5b-q8_0.gguf', 'ai.local.enabled': true });
     await click(button('Use'));
     expect(be.calls).toEqual(['stop', 'start:refact-1.6b-fim-q4_k_m.gguf']);
+    expect(useSettings.getState().values['ai.local.model']).toBe('refact-1.6b-fim-q4_k_m.gguf');
+  });
+
+  it('ghost text off (master and local on): Use only changes the selection, no process is started (SC-18)', async () => {
+    const be = new FakeBackend();
+    be.serverState = 'ready'; be.currentModel = 'qwen2.5-coder-0.5b-q8_0.gguf';
+    be.local = [file('qwen2.5-coder-0.5b-q8_0.gguf', 'qwen2.5-coder-0.5b-q8_0'), file('refact-1.6b-fim-q4_k_m.gguf', 'refact-1.6b-fim-q4_k_m')];
+    be.statusOverride = { models: [{ id: 'qwen2.5-coder-0.5b-q8_0', state: 'ready', bytes: 1, path: 'p' }, { id: 'refact-1.6b-fim-q4_k_m', state: 'ready', bytes: 1, path: 'p' }] };
+    await mount(be, { 'ai.local.model': 'qwen2.5-coder-0.5b-q8_0.gguf', 'ai.local.enabled': true, 'smart.enabled': true, 'smart.ghostText': false });
+    await click(button('Use'));
+    expect(be.calls.some((c) => c.startsWith('start'))).toBe(false);
     expect(useSettings.getState().values['ai.local.model']).toBe('refact-1.6b-fim-q4_k_m.gguf');
   });
 
