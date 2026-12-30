@@ -4,12 +4,15 @@
 //!   in memory at a time (capped by `max_file_size`), results handed to a sink in batches.
 //! * `Mode::Files` lists files; `Mode::Text` searches line by line with the `regex` crate.
 //! * Columns / lengths are UTF-16 code units, 1-based, exactly like the browser implementation.
-//! * Binary files (NUL in the first 8 KB), oversized files and unreadable files are skipped (the
-//!   latter are counted in `Summary::errors`).
+//! * Text is decoded like the editor does (`decodeBytes` in `encoding.ts`): BOM, UTF-16 without BOM,
+//!   valid UTF-8, otherwise Windows-1256. Columns therefore refer to the same text that Replace writes.
+//! * Binary files (NUL in the first 8 KB of a file that is not UTF-16), oversized files and unreadable
+//!   files are skipped (the latter are counted in `Summary::errors`).
 //! * Cancellation is an `AtomicBool` polled per directory entry and every 256 lines.
 //! * Whole-word matching is verified after the match (the `regex` crate has no look-around):
 //!   the characters before/after must not be letters, digits or `_`.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::ignored_dirs::IGNORED_DIRS;
+use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, WINDOWS_1256};
 use globset::{GlobBuilder, GlobMatcher};
 use ignore::WalkBuilder;
 use regex::{Regex, RegexBuilder};
@@ -30,8 +35,6 @@ const MATCH_BATCH: usize = 200;
 const FILE_BATCH: usize = 2000;
 const FLUSH_EVERY: Duration = Duration::from_millis(40);
 
-/// Directories that are never searched (unless `respect_gitignore` is off, then only `.git`).
-const SKIP_DIRS: [&str; 6] = ["bin", "obj", "node_modules", ".vs", ".idea", ".git"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -225,7 +228,7 @@ impl Prune {
         }
         let rel = rel_of(&self.root, path);
         if self.respect {
-            if SKIP_DIRS.contains(&lname.as_str()) {
+            if IGNORED_DIRS.contains(&lname.as_str()) {
                 return false;
             }
             // Old-style NuGet `packages/` next to a .sln, and Kekenik's own portable cache.
@@ -242,7 +245,12 @@ impl Prune {
 
 fn has_solution(root: &Path) -> bool {
     std::fs::read_dir(root)
-        .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().to_ascii_lowercase().ends_with(".sln")))
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                [".sln", ".slnx", ".slnf"].iter().any(|ext| name.ends_with(ext))
+            })
+        })
         .unwrap_or(false)
 }
 
@@ -342,6 +350,73 @@ pub fn run(plan: &Plan, cancel: &AtomicBool, mut sink: impl FnMut(Event)) -> Sum
     sum
 }
 
+/// What the first bytes of a file say about its encoding (mirrors `decodeBytes` in `encoding.ts`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sniff {
+    /// UTF-8 with BOM (the BOM is skipped).
+    Utf8Bom,
+    /// UTF-16 with or without BOM; the number is the length of the BOM to skip.
+    Utf16(&'static Encoding, usize),
+    /// No BOM, no UTF-16 pattern: valid UTF-8, else Windows-1256 (decided on the whole file).
+    Plain,
+    /// NUL bytes in a file that is not UTF-16.
+    Binary,
+}
+
+/// UTF-16 without BOM: ASCII-heavy text has a NUL in every other byte (same thresholds as the editor).
+fn sniff_utf16_without_bom(head: &[u8]) -> Option<&'static Encoding> {
+    let n = head.len().min(4096) & !1;
+    if n < 8 {
+        return None;
+    }
+    let (mut even, mut odd) = (0usize, 0usize);
+    for pair in head[..n].chunks_exact(2) {
+        even += usize::from(pair[0] == 0);
+        odd += usize::from(pair[1] == 0);
+    }
+    let pairs = (n / 2) as f64;
+    if odd as f64 > pairs * 0.3 && (even as f64) < pairs * 0.02 {
+        return Some(UTF_16LE);
+    }
+    if even as f64 > pairs * 0.3 && (odd as f64) < pairs * 0.02 {
+        return Some(UTF_16BE);
+    }
+    None
+}
+
+fn sniff(head: &[u8]) -> Sniff {
+    if head.starts_with(&[0xFF, 0xFE]) {
+        return Sniff::Utf16(UTF_16LE, 2);
+    }
+    if head.starts_with(&[0xFE, 0xFF]) {
+        return Sniff::Utf16(UTF_16BE, 2);
+    }
+    if let Some(enc) = sniff_utf16_without_bom(head) {
+        return Sniff::Utf16(enc, 0);
+    }
+    if head.contains(&0) {
+        return Sniff::Binary;
+    }
+    if head.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        Sniff::Utf8Bom
+    } else {
+        Sniff::Plain
+    }
+}
+
+/// Decodes the whole file: UTF-16 as detected, valid UTF-8 as is, anything else as Windows-1256
+/// (typical for legacy Persian code bases). Malformed input never fails; it becomes U+FFFD.
+fn decode(data: &[u8], sniffed: Sniff) -> Cow<'_, str> {
+    match sniffed {
+        Sniff::Utf16(enc, bom) => enc.decode_without_bom_handling(&data[bom.min(data.len())..]).0,
+        Sniff::Utf8Bom => String::from_utf8_lossy(&data[3.min(data.len())..]),
+        Sniff::Plain | Sniff::Binary => match std::str::from_utf8(data) {
+            Ok(s) => Cow::Borrowed(s),
+            Err(_) => WINDOWS_1256.decode_without_bom_handling(data).0,
+        },
+    }
+}
+
 /// Returns Ok(true) when the file was searched, Ok(false) when it was skipped on purpose.
 #[allow(clippy::too_many_arguments)]
 fn scan_file(
@@ -368,14 +443,14 @@ fn scan_file(
         }
         n += r;
     }
-    if head[..n].contains(&0) {
+    let sniffed = sniff(&head[..n]);
+    if sniffed == Sniff::Binary {
         return Ok(false);
     }
     let mut data = Vec::with_capacity(size as usize);
     data.extend_from_slice(&head[..n]);
     f.take(max_size + 1 - n as u64).read_to_end(&mut data)?;
-    let text = String::from_utf8_lossy(&data);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let text = decode(&data, sniffed);
     let front = (plan.to_front)(path);
 
     for (i, raw) in text.split('\n').enumerate() {
@@ -596,5 +671,93 @@ mod tests {
         let (m, _, _) = collect(&plan(&r, "needle", false, true, false), &AtomicBool::new(false));
         assert_eq!(m[0].column, 5001);
         assert!(m[0].preview.len() <= 400 && m[0].preview.contains("needle"));
+    }
+
+    /// UTF-16 bytes of `s` (LE or BE), optionally with a BOM.
+    fn utf16_bytes(s: &str, le: bool, bom: bool) -> Vec<u8> {
+        let mut v = Vec::new();
+        if bom {
+            v.extend(if le { [0xFF, 0xFE] } else { [0xFE, 0xFF] });
+        }
+        for u in s.encode_utf16() {
+            v.extend(if le { u.to_le_bytes() } else { u.to_be_bytes() });
+        }
+        v
+    }
+
+    /// Windows-1256 bytes of the Persian word "سلام" (D3 E1 C7 E3): not valid UTF-8.
+    const SALAM_1256: [u8; 4] = [0xD3, 0xE1, 0xC7, 0xE3];
+
+    fn hits_for(r: &Path, pat: &str) -> Vec<(String, u32, u32, u32)> {
+        let (m, _, _) = collect(&plan(r, pat, false, true, false), &AtomicBool::new(false));
+        m.iter().map(|x| (x.path.rsplit('/').next().unwrap().to_string(), x.line, x.column, x.length)).collect()
+    }
+
+    #[test]
+    fn utf16_files_are_searched_not_skipped_as_binary() {
+        let r = tmp("utf16files");
+        let text = "-- script\r\nPRINT N'\u{633}\u{644}\u{627}\u{645}' -- hello\r\n";
+        write(&r, "le_bom.sql", &utf16_bytes(text, true, true));
+        write(&r, "le.sql", &utf16_bytes(text, true, false));
+        write(&r, "be_bom.sql", &utf16_bytes(text, false, true));
+        write(&r, "be.sql", &utf16_bytes(text, false, false));
+        let mut got = hits_for(&r, "\u{633}\u{644}\u{627}\u{645}");
+        got.sort();
+        // `PRINT N'` is 8 units, so the word starts at column 9; the BOM is not counted.
+        let want: Vec<_> = ["be.sql", "be_bom.sql", "le.sql", "le_bom.sql"].iter().map(|n| (n.to_string(), 2, 9, 4)).collect();
+        assert_eq!(got, want);
+        assert_eq!(hits_for(&r, "script").len(), 4);
+    }
+
+    #[test]
+    fn windows_1256_files_are_decoded_like_the_editor() {
+        let r = tmp("cp1256");
+        // Line 1 alone is valid UTF-8 (D4 A1 is U+0521); the second line makes the file Windows-1256, as in the editor.
+        let mut data = b"var t = \"".to_vec();
+        data.extend([0xD4, 0xA1]);
+        data.extend(b" x\"; Foo();\r\n// ");
+        data.extend(SALAM_1256);
+        data.extend(b"\r\n");
+        write(&r, "legacy.cs", &data);
+        assert_eq!(hits_for(&r, "\u{633}\u{644}\u{627}\u{645}"), vec![("legacy.cs".to_string(), 2, 4, 4)]);
+        // `ش،` are two UTF-16 units in Windows-1256 (one in a UTF-8 reading), so Foo is at column 17, not 16.
+        assert_eq!(hits_for(&r, "Foo"), vec![("legacy.cs".to_string(), 1, 17, 3)]);
+    }
+
+    #[test]
+    fn valid_utf8_persian_and_bom_keep_their_columns() {
+        let r = tmp("utf8fa");
+        write(&r, "plain.txt", "\u{633}\u{644}\u{627}\u{645} hello\n".as_bytes());
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend("\u{633}\u{644}\u{627}\u{645} hello\n".as_bytes());
+        write(&r, "bom.txt", &bom);
+        let mut got = hits_for(&r, "hello");
+        got.sort();
+        assert_eq!(got, vec![("bom.txt".to_string(), 1, 6, 5), ("plain.txt".to_string(), 1, 6, 5)]);
+    }
+
+    #[test]
+    fn nul_bytes_outside_utf16_are_still_binary() {
+        let r = tmp("binary");
+        write(&r, "a.bin", b"hello\0world");
+        let mut exe = b"MZ\x90\0\x03\0\0\0hello".to_vec();
+        exe.extend([0u8; 64]);
+        write(&r, "b.exe", &exe);
+        assert!(hits_for(&r, "hello").is_empty());
+    }
+
+    #[test]
+    fn packages_dir_is_skipped_next_to_any_solution_file() {
+        for sol in ["App.sln", "App.slnx", "App.slnf", "APP.SLNX"] {
+            let r = tmp(&format!("sol-{sol}"));
+            write(&r, sol, b"<Solution />\n");
+            write(&r, "packages/a/b.txt", b"needle pkg\n");
+            write(&r, "src/keep.txt", b"needle\n");
+            assert_eq!(hits_for(&r, "needle"), vec![("keep.txt".to_string(), 1, 1, 6)], "{sol}");
+        }
+        // Without a solution file `packages/` is an ordinary folder.
+        let r = tmp("no-sol");
+        write(&r, "packages/a/b.txt", b"needle pkg\n");
+        assert_eq!(hits_for(&r, "needle").len(), 1);
     }
 }

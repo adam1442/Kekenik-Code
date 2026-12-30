@@ -70,7 +70,7 @@ KNOWN LIMITATIONS (this build)
 ------------------------------
 * Not verified on every Windows build yet: the terminal (ConPTY needs Windows 10 version 1809 or newer), the language servers and
   Find-in-Files are native, but were developed without a Windows machine - report problems with data\logs\kekenik.log.
-* Deleting files is permanent (no Recycle Bin).
+* Deleting in the Explorer moves items to the Recycle Bin (it asks first if that is not possible).
 * With "Open files dropped from Windows Explorer" enabled (default) Windows does not allow in-app
   drag & drop (reordering tabs, moving files in the Explorer panel). Turn the option off in
   Settings > Advanced and restart if you prefer in-app drag & drop.

@@ -177,6 +177,47 @@ fn read_dir_impl(path: &str) -> Result<Vec<DirEntryInfo>, String> {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// A plain `rename` over an existing file leaves the new file with the temp file's attributes and an ACL inherited
+/// from the folder, so a hidden/system flag or an explicit ACL of the original would be lost (M-03). The temp file is
+/// therefore created with the same hidden/system flags, and on Windows `ReplaceFileW` copies the ACL as well.
+#[cfg(windows)]
+fn keep_hidden_and_system(opts: &mut fs::OpenOptions, existing: Option<&fs::Metadata>) {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+    if let Some(m) = existing {
+        opts.attributes(m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM));
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_hidden_and_system(_opts: &mut fs::OpenOptions, _existing: Option<&fs::Metadata>) {}
+
+/// Puts the finished temp file in place of `target`.
+#[cfg(windows)]
+fn swap_in(tmp: &Path, target: &Path, target_exists: bool) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_MERGE_ERRORS};
+    if target_exists {
+        let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(std::iter::once(0)).collect() };
+        let (replaced, replacement) = (wide(target), wide(tmp));
+        // SAFETY: both buffers are NUL-terminated and outlive the call; the optional arguments are null.
+        let ok = unsafe {
+            ReplaceFileW(replaced.as_ptr(), replacement.as_ptr(), std::ptr::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, std::ptr::null(), std::ptr::null())
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        // Not every volume / sharing mode supports it: fall back to the plain replace below.
+    }
+    fs::rename(tmp, target)
+}
+
+#[cfg(not(windows))]
+fn swap_in(tmp: &Path, target: &Path, _target_exists: bool) -> io::Result<()> {
+    fs::rename(tmp, target)
+}
+
 /// Temp file in the same directory + fsync + rename. Refuses read-only targets.
 fn write_atomic(native: &Path, data: &[u8]) -> io::Result<()> {
     let target = match fs::symlink_metadata(native) {
@@ -197,7 +238,10 @@ fn write_atomic(native: &Path, data: &[u8]) -> io::Result<()> {
     let tmp = dir.join(format!(".{name}.kk{}-{}.tmp", std::process::id(), TMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
 
     let result = (|| {
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        keep_hidden_and_system(&mut opts, existing.as_ref());
+        let mut f = opts.open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
         drop(f);
@@ -207,7 +251,7 @@ fn write_atomic(native: &Path, data: &[u8]) -> io::Result<()> {
         // Antivirus / indexers can hold the destination briefly on Windows: retry a few times.
         let mut last = None;
         for attempt in 0..4 {
-            match fs::rename(&tmp, &target) {
+            match swap_in(&tmp, &target, existing.is_some()) {
                 Ok(()) => return Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied && attempt < 3 => {
                     last = Some(e);
@@ -384,12 +428,29 @@ pub async fn fs_mkdir(path: String, recursive: Option<bool>) -> Result<(), Strin
     .await
 }
 
-/// `to_trash` is accepted for contract compatibility; deletion is permanent (no Recycle Bin
-/// dependency, see docs/DECISIONS.md D-09A-6).
+/// Recycle Bin on Windows. Links are only unlinked (their target is not touched) and a non-recursive call still
+/// refuses a non-empty folder, so both go through `remove_impl`.
+#[cfg(windows)]
+fn trash_impl(path: &str, recursive: bool) -> Result<(), String> {
+    let native = to_native(path)?;
+    let meta = fs::symlink_metadata(&native).map_err(|e| io_err("fs_remove", path, &e))?;
+    if meta.file_type().is_symlink() || (meta.is_dir() && !recursive) {
+        return remove_impl(path, recursive);
+    }
+    crate::trash::move_to_recycle_bin(&native)
+}
+
+/// Other systems have no Recycle Bin support here (docs/DECISIONS.md D-09A-6): deletion is permanent.
+#[cfg(not(windows))]
+fn trash_impl(path: &str, recursive: bool) -> Result<(), String> {
+    remove_impl(path, recursive)
+}
+
 #[tauri::command]
 pub async fn fs_remove(path: String, recursive: Option<bool>, to_trash: Option<bool>) -> Result<(), String> {
-    let _ = to_trash;
-    blocking(move || remove_impl(&path, recursive.unwrap_or(false))).await
+    let recursive = recursive.unwrap_or(false);
+    let remove = if to_trash.unwrap_or(false) { trash_impl } else { remove_impl };
+    blocking(move || remove(&path, recursive)).await
 }
 
 #[tauri::command]
@@ -475,7 +536,12 @@ fn contains_seq(hay: &[String], needle: &[String]) -> bool {
 
 impl IgnoreSet {
     fn new(root: &Path, user: &[String]) -> Self {
-        let mut rel: Vec<Vec<String>> = ["node_modules", "bin", "obj", ".vs"].iter().map(|s| segs(s)).collect();
+        // `.git` itself is not ignored here (its `objects`/`lfs` are, below): the app watches git state.
+        let mut rel: Vec<Vec<String>> = crate::ignored_dirs::IGNORED_DIRS
+            .iter()
+            .filter(|n| !crate::ignored_dirs::VCS_DIRS.contains(*n))
+            .map(|s| segs(s))
+            .collect();
         let abs = vec![segs(".git/objects"), segs(".git/lfs")];
         if root.file_name().map(|n| n == ".git").unwrap_or(false) {
             rel.push(segs("objects"));
@@ -513,32 +579,36 @@ enum ChangeState {
     Renamed(String),
 }
 
+type Order = Vec<Option<(String, ChangeState)>>;
+type Transition<'a> = &'a dyn Fn(Option<&ChangeState>) -> Option<Option<ChangeState>>;
+
+/// Applies `f` to the state recorded for `path` (`None` result = keep, `Some(None)` = forget, `Some(Some(s))` = replace).
+fn set_state(order: &mut Order, index: &mut HashMap<String, usize>, path: String, f: Transition<'_>) {
+    match index.get(&path).copied() {
+        Some(i) => {
+            let cur = order[i].as_ref().map(|(_, s)| s);
+            if let Some(next) = f(cur) {
+                order[i] = next.map(|s| (path.clone(), s));
+            }
+        }
+        None => {
+            if let Some(Some(s)) = f(None) {
+                index.insert(path.clone(), order.len());
+                order.push(Some((path, s)));
+            }
+        }
+    }
+}
+
 /// Coalesces a raw batch into at most one change per path, preserving first-seen order.
 fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
     let mut order: Vec<Option<(String, ChangeState)>> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut pending_from: VecDeque<String> = VecDeque::new();
 
-    let mut set = |path: String, f: &dyn Fn(Option<&ChangeState>) -> Option<Option<ChangeState>>| {
-        match index.get(&path).copied() {
-            Some(i) => {
-                let cur = order[i].as_ref().map(|(_, s)| s);
-                if let Some(next) = f(cur) {
-                    order[i] = next.map(|s| (path.clone(), s));
-                }
-            }
-            None => {
-                if let Some(Some(s)) = f(None) {
-                    index.insert(path.clone(), order.len());
-                    order.push(Some((path, s)));
-                }
-            }
-        }
-    };
-
     for raw in batch {
         match raw {
-            Raw::Create(p) => set(to_frontend(&p), &|cur| match cur {
+            Raw::Create(p) => set_state(&mut order, &mut index, to_frontend(&p), &|cur| match cur {
                 Some(ChangeState::Deleted) => Some(Some(ChangeState::Modified)), // replaced
                 Some(_) => None,
                 None => Some(Some(ChangeState::Created)),
@@ -548,21 +618,35 @@ fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
                 if fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false) {
                     continue;
                 }
-                set(to_frontend(&p), &|cur| match cur {
+                set_state(&mut order, &mut index, to_frontend(&p), &|cur| match cur {
                     None => Some(Some(ChangeState::Modified)),
                     Some(_) => None,
                 })
             }
-            Raw::Remove(p) => set(to_frontend(&p), &|cur| match cur {
-                Some(ChangeState::Created) => Some(None), // created and deleted within the window
-                _ => Some(Some(ChangeState::Deleted)),
-            }),
+            Raw::Remove(p) => {
+                let path = to_frontend(&p);
+                // `A -> B` followed by a delete of `B` in the same window: `A` is gone too and nobody else will say so (M-08).
+                let renamed_from = match index.get(&path).and_then(|&i| order[i].as_ref()) {
+                    Some((_, ChangeState::Renamed(old))) => Some(old.clone()),
+                    _ => None,
+                };
+                set_state(&mut order, &mut index, path, &|cur| match cur {
+                    Some(ChangeState::Created) => Some(None), // created and deleted within the window
+                    _ => Some(Some(ChangeState::Deleted)),
+                });
+                if let Some(old) = renamed_from {
+                    set_state(&mut order, &mut index, old, &|cur| match cur {
+                        Some(ChangeState::Created) => Some(None), // `A` was itself created in this window: nothing to report
+                        _ => Some(Some(ChangeState::Deleted)),
+                    });
+                }
+            }
             Raw::RenameFrom(p) => pending_from.push_back(to_frontend(&p)),
             Raw::RenameTo(p) => {
                 let new = to_frontend(&p);
                 match pending_from.pop_front() {
-                    Some(old) => set(new, &|_| Some(Some(ChangeState::Renamed(old.clone())))),
-                    None => set(new, &|cur| match cur {
+                    Some(old) => set_state(&mut order, &mut index, new, &|_| Some(Some(ChangeState::Renamed(old.clone())))),
+                    None => set_state(&mut order, &mut index, new, &|cur| match cur {
                         None => Some(Some(ChangeState::Created)),
                         Some(_) => None,
                     }),
@@ -570,13 +654,13 @@ fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
             }
             Raw::RenameBoth(a, b) => {
                 let old = to_frontend(&a);
-                set(to_frontend(&b), &|_| Some(Some(ChangeState::Renamed(old.clone()))));
+                set_state(&mut order, &mut index, to_frontend(&b), &|_| Some(Some(ChangeState::Renamed(old.clone()))));
             }
         }
     }
     for old in pending_from {
         // Moved out of the watched tree (or the "to" half was lost): treat as deleted.
-        set(old, &|_| Some(Some(ChangeState::Deleted)));
+        set_state(&mut order, &mut index, old, &|_| Some(Some(ChangeState::Deleted)));
     }
 
     order
@@ -722,4 +806,188 @@ pub fn fs_unwatch(registry: State<'_, Arc<WatchRegistry>>, id: String) -> Result
 pub fn fs_dispose(registry: State<'_, Arc<WatchRegistry>>) -> Result<(), String> {
     registry.clear();
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// H-02: when Windows drops change details (the read buffer overflows), the watcher has to say so, or the
+    /// frontend never checks its open files again (`OVERFLOW_EVENT`).
+    #[test]
+    fn buffer_overflow_is_reported_as_a_rescan() {
+        let dir = std::env::temp_dir().join(format!("kk-watch-overflow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (rescan_tx, rescan_rx) = mpsc::channel::<()>();
+        let mut release = Some(release_rx);
+        let mut watcher = RecommendedWatcher::new(
+            move |res: notify::Result<notify::Event>| {
+                // Stall the first delivery so that the OS buffer fills up behind it.
+                if let Some(rx) = release.take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(60));
+                }
+                if matches!(&res, Ok(ev) if ev.need_rescan()) {
+                    let _ = rescan_tx.send(());
+                }
+            },
+            notify::Config::default(),
+        )
+        .unwrap();
+        watcher.watch(&dir, RecursiveMode::Recursive).unwrap();
+
+        for i in 0..5_000 {
+            fs::write(dir.join(format!("changed-during-a-big-branch-switch-{i:05}.cs")), b"x").unwrap();
+        }
+        release_tx.send(()).unwrap();
+
+        let rescan = rescan_rx.recv_timeout(Duration::from_secs(30));
+        drop(watcher);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(rescan.is_ok(), "events were dropped without a rescan notification");
+    }
+
+    fn pb(p: &str) -> PathBuf {
+        PathBuf::from(p)
+    }
+
+    /// `(type, path, oldPath)` triples, in output order.
+    fn summary(batch: Vec<Raw>) -> Vec<(String, String, Option<String>)> {
+        coalesce(batch).into_iter().map(|c| (c.kind.to_string(), c.path, c.old_path)).collect()
+    }
+
+    fn row(kind: &str, p: &str, old: Option<&str>) -> (String, String, Option<String>) {
+        (kind.to_string(), to_frontend(&pb(p)), old.map(|o| to_frontend(&pb(o))))
+    }
+
+    /// M-08: `A -> B` and then a delete of `B` inside one window must report both `B` and `A` as deleted.
+    #[test]
+    fn delete_after_rename_also_reports_the_old_path() {
+        let got = summary(vec![Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs")), Raw::Remove(pb("/w/b.cs"))]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/b.cs", None)), "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/a.cs", None)), "{got:?}");
+    }
+
+    #[test]
+    fn delete_after_from_to_rename_halves_also_reports_the_old_path() {
+        let got = summary(vec![Raw::RenameFrom(pb("/w/a.cs")), Raw::RenameTo(pb("/w/b.cs")), Raw::Remove(pb("/w/b.cs"))]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/b.cs", None)), "{got:?}");
+        assert!(got.contains(&row("deleted", "/w/a.cs", None)), "{got:?}");
+    }
+
+    /// The old path was itself created in the same window: it never existed as far as the frontend knows.
+    #[test]
+    fn delete_after_rename_of_a_new_file_reports_only_the_new_path() {
+        let got = summary(vec![Raw::Create(pb("/w/a.cs")), Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs")), Raw::Remove(pb("/w/b.cs"))]);
+        assert_eq!(got, vec![row("deleted", "/w/b.cs", None)]);
+    }
+
+    #[test]
+    fn rename_without_delete_and_plain_delete_are_unchanged() {
+        assert_eq!(summary(vec![Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs"))]), vec![row("renamed", "/w/b.cs", Some("/w/a.cs"))]);
+        assert_eq!(summary(vec![Raw::Remove(pb("/w/a.cs"))]), vec![row("deleted", "/w/a.cs", None)]);
+        assert!(summary(vec![Raw::Create(pb("/w/a.cs")), Raw::Remove(pb("/w/a.cs"))]).is_empty());
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kk-atomic-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    /// M-03: the target is replaced as a whole and no temp file is left behind.
+    #[test]
+    fn write_atomic_replaces_a_file_and_leaves_no_temp_file() {
+        let dir = scratch_dir("replace");
+        let target = dir.join("App.csproj");
+        fs::write(&target, "<Project>old and much longer content</Project>").unwrap();
+        write_atomic(&target, b"<Project/>").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"<Project/>");
+        assert_eq!(leftovers(&dir), vec!["App.csproj".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_creates_a_missing_file_and_refuses_a_directory() {
+        let dir = scratch_dir("create");
+        let target = dir.join("New.cs");
+        write_atomic(&target, "class Persian_سلام {}".as_bytes()).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "class Persian_سلام {}");
+        assert!(write_atomic(&dir, b"x").is_err());
+        assert_eq!(leftovers(&dir), vec!["New.cs".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_refuses_a_read_only_file_and_keeps_it_intact() {
+        let dir = scratch_dir("readonly");
+        let target = dir.join("Locked.sln");
+        fs::write(&target, "keep").unwrap();
+        let mut perms = fs::metadata(&target).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&target, perms).unwrap();
+        assert!(write_atomic(&target, b"lost").is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        assert_eq!(leftovers(&dir), vec!["Locked.sln".to_string()]);
+        let mut perms = fs::metadata(&target).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&target, perms).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// M-03: replacing a file by rename must not drop its hidden flag.
+    #[cfg(windows)]
+    #[test]
+    fn write_atomic_keeps_the_hidden_and_system_attributes() {
+        use std::os::windows::fs::MetadataExt;
+        let dir = scratch_dir("hidden");
+        let target = dir.join("Hidden.csproj");
+        fs::write(&target, "old").unwrap();
+        let status = std::process::Command::new("attrib").arg("+h").arg("+s").arg(&target).status().unwrap();
+        assert!(status.success());
+        let before = fs::metadata(&target).unwrap().file_attributes();
+        assert_eq!(before & 0x6, 0x6, "the test file should be hidden and system");
+
+        write_atomic(&target, b"new").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        let after = fs::metadata(&target).unwrap().file_attributes();
+        assert_eq!(after & 0x6, 0x6, "hidden/system attributes were lost: {after:#x}");
+        let _ = std::process::Command::new("attrib").arg("-h").arg("-s").arg(&target).status();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// M-03: an explicit ACL entry on the original must survive (the temp file only has the inherited ACL).
+    #[cfg(windows)]
+    #[test]
+    fn write_atomic_keeps_an_explicit_acl() {
+        let dir = scratch_dir("acl");
+        let target = dir.join("Acl.sln");
+        fs::write(&target, "old").unwrap();
+        let acl = |p: &Path| -> String {
+            let out = std::process::Command::new("icacls").arg(p).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).replace(p.to_string_lossy().as_ref(), "<file>")
+        };
+        let baseline = acl(&target);
+        // `*S-1-1-0` is "Everyone" in every language.
+        let status = std::process::Command::new("icacls").arg(&target).arg("/grant").arg("*S-1-1-0:(R)").output().unwrap().status;
+        assert!(status.success());
+        let granted = acl(&target);
+        assert_ne!(granted, baseline, "the explicit entry was not added");
+
+        write_atomic(&target, b"new").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(acl(&target), granted, "the ACL of the original file was not preserved");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

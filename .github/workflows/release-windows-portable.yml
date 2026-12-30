@@ -43,12 +43,9 @@ jobs:
         run: |
           $v = $env:RELEASE_VERSION
           if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Invalid version '$v' (expected 1.2.3 or 1.2.3-preview.1)" }
-          (Get-Content src/app/version.ts -Raw) -replace "APP_VERSION = '[^']*'", "APP_VERSION = '$v'" | Set-Content src/app/version.ts -NoNewline
-          (Get-Content src-tauri/tauri.conf.json -Raw) -replace '"version":\s*"[^"]*"', "`"version`": `"$v`"" | Set-Content src-tauri/tauri.conf.json -NoNewline
-          # Only the [package] version line (first match) in Cargo.toml.
-          $c = Get-Content src-tauri/Cargo.toml -Raw
-          $c = [regex]::Replace($c, '(?m)^version = "[^"]*"', "version = `"$v`"", 1)
-          Set-Content src-tauri/Cargo.toml $c -NoNewline
+          # One script stamps every place the version lives (version.ts, package.json + lock, tauri.conf.json, Cargo.toml + lock) so they cannot drift.
+          node scripts/set-version.mjs $v
+          if ($LASTEXITCODE -ne 0) { throw "set-version failed" }
 
       - uses: actions/setup-node@v4
         with:

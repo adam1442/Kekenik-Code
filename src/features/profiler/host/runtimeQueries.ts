@@ -1,13 +1,11 @@
 import { ProfilerError, type ProfilerHostClient } from './client';
+import { ANALYSIS_TIMEOUT_MS, SharedQueryClient } from './sharedQueryClient';
 import type { SessionRef } from './cpuQueries';
 import type {
   AllocInfo, AllocSiteRow, AllocTypeRow, CounterRow, ExceptionGroupRow, ExceptionInfo, ExceptionRow, FreezeInfo, FreezeRow,
   GcEvent, GcInfo, JitRow, LargeAllocRow, LockInfo, LockRow, MarkerRow, PoolInfo, QueryParams, RuntimeResult, RuntimeView,
   StartupInfo, ThreadListRow, TimeRange,
 } from './protocol';
-
-/** The first query of a session analyses the whole trace. */
-const ANALYSIS_TIMEOUT_MS = 10 * 60_000;
 
 /** What the runtime views share; `range` is the brush of the master timeline. */
 export interface RuntimeFilter {
@@ -26,28 +24,11 @@ type Options = PageOptions & Partial<Pick<QueryParams, 'sort' | 'points' | 'thre
  * Typed `query` wrappers for the runtime-event views of one session. Same rules as `CpuQueries`: identical requests in
  * flight share one promise and a new filter cancels everything asked with the old one (`E_CANCELLED`).
  */
-export class RuntimeQueries {
-  private filter: RuntimeFilter;
-  private abort = new AbortController();
-  private readonly inFlight = new Map<string, Promise<unknown>>();
+export class RuntimeQueries extends SharedQueryClient<RuntimeFilter> {
   private readonly joined = new WeakMap<Promise<unknown>, Promise<unknown>>();
 
   constructor(private readonly client: Pick<ProfilerHostClient, 'request'>, private readonly ref: SessionRef, filter: Partial<RuntimeFilter> = {}) {
-    this.filter = { ...DEFAULT_RUNTIME_FILTER, ...filter };
-  }
-
-  setFilter(next: Partial<RuntimeFilter>): void {
-    const filter = { ...this.filter, ...next };
-    if (JSON.stringify(filter) === JSON.stringify(this.filter)) return;
-    this.filter = filter;
-    this.cancel();
-  }
-
-  /** Cancels every request in flight. Call when the view closes. */
-  cancel(): void {
-    this.abort.abort();
-    this.abort = new AbortController();
-    this.inFlight.clear();
+    super(DEFAULT_RUNTIME_FILTER, filter, 'The request was cancelled.');
   }
 
   private query<Row, Info = undefined>(view: RuntimeView, options: Options = {}): Promise<RuntimeResult<Row, Info>> {
@@ -56,22 +37,7 @@ export class RuntimeQueries {
       samples: null, includeIdle: false, myCodeOnly: false, collapseExternal: false, module: null, namespacePrefix: null,
       points: null, thresholdMs: null, compareSessionId: null, ...options,
     };
-    const key = JSON.stringify(params);
-    const running = this.inFlight.get(key) as Promise<RuntimeResult<Row, Info>> | undefined;
-    if (running) return running;
-    const signal = this.abort.signal;
-    const promise = this.client
-      .request('query', params, { signal, timeoutMs: ANALYSIS_TIMEOUT_MS })
-      .then((result) => {
-        // An answer that raced the cancellation belongs to the old filter: never show it.
-        if (signal.aborted) throw new ProfilerError('E_CANCELLED', 'The request was cancelled.');
-        return result as unknown as RuntimeResult<Row, Info>;
-      })
-      .finally(() => {
-        if (this.inFlight.get(key) === promise) this.inFlight.delete(key);
-      });
-    this.inFlight.set(key, promise);
-    return promise;
+    return this.share(JSON.stringify(params), (signal) => this.client.request('query', params, { signal, timeoutMs: ANALYSIS_TIMEOUT_MS }) as unknown as Promise<RuntimeResult<Row, Info>>);
   }
 
   /**
@@ -79,7 +45,7 @@ export class RuntimeQueries {
    * most 500 rows at once, and cuts a page of rows with stacks that would not fit in one protocol line.
    */
   private allRows<Row, Info>(view: RuntimeView, options: Options): Promise<RuntimeResult<Row, Info>> {
-    const signal = this.abort.signal;
+    const signal = this.signal;
     const first = this.query<Row, Info>(view, options);
     // Callers that share the first request share the whole list too.
     let all = this.joined.get(first) as Promise<RuntimeResult<Row, Info>> | undefined;

@@ -1,6 +1,7 @@
 import { useSettings } from '@/state/settings.store';
 import { useInlayServer } from './state';
 import type { SettingDefinition } from '@/features/settings/types';
+import { coerce } from '@/features/settings/coerce';
 
 /** Declarative inlay-hint settings (Editor ▸ Inlay Hints). Values live under `inlay.*`. */
 export type InlayDisplayMode = 'on' | 'off' | 'offUnlessPressed' | 'onUnlessPressed';
@@ -96,14 +97,6 @@ const FIELD: Record<keyof InlaySettings, string> = Object.fromEntries(
 
 const DEF = new Map(INLAY_DEFS.map((d) => [d.key, d]));
 
-function coerce(d: SettingDefinition, v: unknown): unknown {
-  switch (d.type) {
-    case 'boolean': return typeof v === 'boolean' ? v : d.default;
-    case 'number': return typeof v === 'number' && Number.isFinite(v) ? Math.min(d.max ?? v, Math.max(d.min ?? v, v)) : d.default;
-    case 'enum': return typeof v === 'string' && d.enum?.includes(v) ? v : d.default;
-    default: return typeof v === 'string' ? v : d.default;
-  }
-}
 export function resolveInlay(values: Record<string, unknown>): InlaySettings {
   const out: Record<string, unknown> = {};
   for (const [field, key] of Object.entries(FIELD)) out[field] = coerce(DEF.get(key) as SettingDefinition, values[key]);

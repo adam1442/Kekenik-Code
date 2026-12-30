@@ -3,7 +3,7 @@ import { basename } from '@/platform/path';
 import { useWorkspace } from '@/state/workspace.store';
 import { FileIcon, type FileIconProps } from '@/ui/icons/FileIcon';
 import { useEditorSettings } from '../editorSettings';
-import { docKey, getDoc, reloadDoc, useDocs, type DocState } from '../service/documents';
+import { docKey, getDoc, keepBuffer, reloadDoc, useDocs, type DocState } from '../service/documents';
 import { EditorService, type SymbolNode } from '../service/EditorService';
 import { groupsActions, useGroups } from '../service/groupsStore';
 import { useCaret } from '../service/uiState';
@@ -21,11 +21,7 @@ import { DocBars } from './docBars';
 
 // ---------------------------------------------------------------- banners
 function DocBanner({ doc }: { doc: DocState }) {
-  const forget = (): void => {
-    const d = getDoc(doc.path);
-    if (d) d.mtimeMs = Date.now() + 1; // "keep mine": ignore this disk state
-    useDocs.setState((s) => ({ docs: { ...s.docs, [docKey(doc.path)]: { ...doc, external: 'none' } } }));
-  };
+  const forget = (): void => void keepBuffer(doc.path);
   if (doc.external === 'changed') {
     return (
       <div className="kk-banner warn" role="status">

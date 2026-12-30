@@ -1,7 +1,7 @@
 import { platform } from '@/app/services';
 import { applyWorkspaceEdit } from '@/features/lsp/applyWorkspaceEdit';
 import { EditorService } from '@/features/editor/service/EditorService';
-import { readText } from '@/platform/fsUtils';
+import { decodeBytes } from '@/features/editor/io/encoding';
 import { toFileUri } from '@/platform/path';
 import type { TextEdit, WorkspaceEdit } from 'vscode-languageserver-types';
 import type { FGroup } from './findStore';
@@ -15,7 +15,8 @@ export interface ReplacePlan { edits: PlannedEdit[]; files: number; skipped: num
 async function linesOf(path: string): Promise<string[]> {
   const model = EditorService.getDocument(path)?.model;
   if (model) return model.getLinesContent();
-  return (await readText(platform().fs, path)).split(/\r?\n/);
+  // Same decoder as `applyWorkspaceEdit` (BOM / UTF-16 / UTF-8 / Windows-1256): the text that is planned is the text that is written.
+  return decodeBytes(await platform().fs.readBytes(path)).text.split(/\r?\n/);
 }
 
 /** Dry run: re-verifies every selected match against the current file text (stale hits are skipped, never guessed). */

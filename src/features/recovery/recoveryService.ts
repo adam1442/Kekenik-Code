@@ -7,7 +7,7 @@ import { EditorService } from '@/features/editor/service/EditorService';
 import { useSafetyUi } from '@/features/history/uiStore';
 import { dirname, join } from '@/platform/path';
 import { notify } from '@/state/notifications.store';
-import { clearJournal, listJournal, recoveryRoot, removeJournalFile } from './journal';
+import { clearJournal, journalNow, listJournal, recoveryRoot, removeJournalFile } from './journal';
 import { hotExitMode } from './settings';
 import type { RecoveryItem } from './types';
 
@@ -44,6 +44,21 @@ export async function buildItems(): Promise<RecoveryItem[]> {
   return items;
 }
 
+const isHeld = (fileName: string): boolean => fileName.includes('-');
+
+/** Moves an undecided entry aside, so that editing the same file again cannot overwrite (or remove) its text. */
+async function hold(it: RecoveryItem): Promise<RecoveryItem> {
+  const fileName = `${it.fileName.replace(/(-\d+)?\.json$/, '')}-${it.entry.savedAt}.json`;
+  if (fileName === it.fileName) return it;
+  try {
+    await (await platformReady).fs.rename(join(it.dir, it.fileName), join(it.dir, fileName));
+    return { ...it, id: `${it.dir}/${fileName}`, fileName };
+  } catch (err) {
+    log.warn(`cannot hold the journal entry of ${it.entry.path}`, err);
+    return it;
+  }
+}
+
 /** Opens each file as a dirty tab holding the journaled text (missing files are re-created first). */
 export async function recoverItems(items: RecoveryItem[]): Promise<number> {
   const fs = (await platformReady).fs;
@@ -64,6 +79,13 @@ export async function recoverItems(items: RecoveryItem[]): Promise<number> {
         doc.model.pushStackElement();
         doc.model.setEOL(e.eol === 'CRLF' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
         patchDoc(doc.key, { encoding: e.encoding as EncodingId, bom: e.bom });
+        if (it.diskChanged) {
+          // The buffer is still based on the OLD file: autosave stays off, a manual save asks, and the journal keeps saying so.
+          doc.mtimeMs = e.diskMtime;
+          patchDoc(doc.key, { external: 'changed' });
+        }
+        // A held entry is replaced by the normal one of this session (and kept when that cannot be written).
+        if (isHeld(it.fileName) && (await journalNow(e.path))) await removeJournalFile(it.dir, it.fileName);
       }
       n++;
     } catch (err) {
@@ -91,8 +113,11 @@ export async function startRecoveryCheck(): Promise<void> {
     const items = await buildItems();
     if (items.length === 0) return;
     if (hotExitMode() === 'remember') {
-      const n = await recoverItems(items);
+      // A file that changed or disappeared while the app was closed is not restored silently: the user compares first.
+      const conflicts = items.filter((i) => i.diskChanged || !i.exists);
+      const n = await recoverItems(items.filter((i) => !conflicts.includes(i)));
       if (n) notify({ kind: 'info', title: 'Unsaved changes restored', message: `${n} file${n === 1 ? '' : 's'} reopened with unsaved changes (hot exit).`, timeoutMs: 5000 });
+      if (conflicts.length) useSafetyUi.setState({ recovery: await Promise.all(conflicts.map(hold)) });
       return;
     }
     // An entry can only exist after a crash (lock left behind) or after “Decide Later” in an earlier dialog — offer it in both cases.

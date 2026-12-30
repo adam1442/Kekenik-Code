@@ -3,7 +3,8 @@
 .kk-diff-head { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; background: var(--bg-tool); border-bottom: 1px solid var(--border); flex: none; }
 .kk-diff-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kk-diff-spacer { flex: 1; }
-.kk-diff-view { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.kk-diff-view { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; min-width: 0; }
 .kk-diff-labels { display: flex; flex: none; font-size: 11px; color: var(--text-2); background: var(--bg-tool); }
 .kk-diff-labels span { flex: 1; padding: 3px 10px; border-right: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kk-diff-host { flex: 1; min-height: 0; }
+.kk-diff-error { padding: 16px; color: var(--error); overflow: auto; overflow-wrap: anywhere; }

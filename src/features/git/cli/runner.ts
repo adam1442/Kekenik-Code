@@ -136,6 +136,17 @@ async function spawnGit(cwd: string, args: string[], o: RunOpts): Promise<RawRes
   const h = await platform().process.spawn({ command: exe, args: full, cwd, env: { ...BASE_ENV, ...o.env }, killTreeOnExit: true });
   const out: Uint8Array[] = [];
   const err: string[] = [];
+  let errLen = 0;
+  // One streaming decoder per process: a multi-byte character split between two chunks is decoded whole (L-02).
+  const errDecoder = new TextDecoder('utf-8');
+  const pushErr = (t: string): void => {
+    if (!t) return;
+    if (errLen < 200_000) {
+      err.push(t);
+      errLen += t.length;
+    }
+    o.onStderr?.(t);
+  };
   let bytes = 0;
   const max = o.maxBytes ?? 64 * 1024 * 1024;
   let aborted: string | null = null;
@@ -149,11 +160,7 @@ async function spawnGit(cwd: string, args: string[], o: RunOpts): Promise<RawRes
     if (bytes > max) return kill('Output too large');
     out.push(c);
   });
-  h.onStderr((c) => {
-    const t = decodeUtf8(c);
-    if (err.join('').length < 200_000) err.push(t);
-    o.onStderr?.(t);
-  });
+  h.onStderr((c) => pushErr(errDecoder.decode(c, { stream: true })));
   const offCancel = o.token?.onCancellationRequested(() => kill('Cancelled'));
   const timer = setTimeout(() => kill('Timed out'), o.timeoutMs ?? 120_000);
   let code: number | null;
@@ -163,6 +170,7 @@ async function spawnGit(cwd: string, args: string[], o: RunOpts): Promise<RawRes
     clearTimeout(timer);
     offCancel?.();
   }
+  pushErr(errDecoder.decode()); // an incomplete sequence at the very end becomes U+FFFD instead of vanishing
   const stderr = err.join('');
   logEnd(id, code, Math.round(performance.now() - started), aborted ?? stderr);
   if (aborted) throw new GitError(aborted, stderr, code, false, `git ${args.join(' ')}`);

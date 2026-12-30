@@ -3,7 +3,7 @@ import { Emitter } from '@/core/events';
 import { normalize, normalizeKey, relative } from '@/platform/path';
 import { notify } from '@/state/notifications.store';
 import { useWorkspace } from '@/state/workspace.store';
-import { disposeDoc, docKey, getDoc, getDocState, listDocs, releaseDoc, reloadDoc, useDocs, openDoc, type Doc } from './documents';
+import { disposeDoc, docKey, getDoc, getDocState, listDocs, releaseDoc, reloadDoc, renameDoc, saveViewState, useDocs, openDoc, type Doc } from './documents';
 import { useDiffs, type DiffOptions, type DiffSide } from './diffStore';
 import { ensureWatching } from './externalChanges';
 import { findTabGroups, getMruList, groupsActions, isPathOpen, useGroups, type SplitDir } from './groupsStore';
@@ -135,7 +135,7 @@ export const EditorService = {
     if (st?.dirty && lastView) {
       const choice = await confirmClose([path]);
       if (choice === 'cancel') return false;
-      if (choice === 'save' && !(await saveDoc(path))) return false;
+      if (choice === 'save' && (!(await saveDoc(path)) || getDocState(path)?.dirty)) return false; // still dirty: typed while saving
       discard = choice === 'discard';
     }
     groupsActions.closeTab(gid, path);
@@ -150,7 +150,7 @@ export const EditorService = {
     if (dirty.length > 0) {
       const choice = await confirmClose([...new Set(dirty)]);
       if (choice === 'cancel') return false;
-      if (choice === 'save') for (const p of new Set(dirty)) if (!(await saveDoc(p))) return false;
+      if (choice === 'save') for (const p of new Set(dirty)) if (!(await saveDoc(p)) || getDocState(p)?.dirty) return false;
       for (const i of items) {
         groupsActions.closeTab(i.groupId, i.path);
         closeEmitter.fire(i);
@@ -159,7 +159,7 @@ export const EditorService = {
       }
       return true;
     }
-    for (const i of items) await this.closeTab(i.path, i.groupId);
+    for (const i of items) if (!(await this.closeTab(i.path, i.groupId))) return false;
     return true;
   },
 
@@ -224,10 +224,12 @@ export const EditorService = {
   renameFile(oldPath: string, newPath: string): void {
     const next = normalize(newPath);
     fileRenamedEmitter.fire({ oldPath, newPath: next });
-    const wasDirty = !!getDocState(oldPath)?.dirty;
+    if (getDocState(oldPath)?.dirty) {
+      const model = getDoc(oldPath)?.model;
+      for (const ed of editors.values()) if (model && ed.getModel() === model) saveViewState(oldPath, ed.saveViewState());
+      renameDoc(oldPath, next);
+    } else disposeDoc(oldPath);
     groupsActions.renamePath(oldPath, next);
-    if (!wasDirty) disposeDoc(oldPath);
-    else notify({ kind: 'warning', title: 'File renamed', message: 'Unsaved changes remain in the editor; save to write them to the new name.' });
   },
 
   /** Registers code that runs for every Monaco editor instance (existing and future). */

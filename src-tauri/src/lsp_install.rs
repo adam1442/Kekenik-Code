@@ -1,7 +1,9 @@
 //! Language-server provisioning into `data/tools/` (never bundled into the executable).
 //!
 //! * `roslyn`    -> NuGet package `roslyn-language-server.win-x64` from nuget.org
-//!                  (~65 MB, needs the .NET 10+ runtime). Extracted to
+//!                  (~65 MB, needs the .NET 10+ runtime). The tested version is pinned together with its
+//!                  SHA-512 (`lsp_pin.rs`); a download that does not match is discarded. Taking the newest
+//!                  release instead is opt-in (`latest`). Extracted to
 //!                  `data/tools/roslyn-ls/<version>/`, entry point `Microsoft.CodeAnalysis.LanguageServer.dll`.
 //! * `csharp-ls` -> `dotnet tool install csharp-ls --tool-path data/tools/csharp-ls` (needs a .NET SDK).
 //!
@@ -27,14 +29,13 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use crate::events;
+use crate::lsp_pin::{choose_roslyn_version, verify_roslyn_download, ROSLYN_PINNED_VERSION};
 use crate::paths::{to_frontend, AppPaths};
 use crate::process;
 use crate::util::blocking;
 
 pub const INSTALL_EVENT: &str = "lsp://install";
 const ROSLYN_PACKAGE: &str = "roslyn-language-server.win-x64";
-/// Used only when nuget.org's version index cannot be read.
-const ROSLYN_FALLBACK_VERSION: &str = "5.13.0-1.26514.10";
 /// Older installs cannot analyse current C# (partial properties, C# 14/15), so they are replaced.
 const ROSLYN_MIN_VERSION: &str = "5.13.0";
 const ROSLYN_DLL: &str = "Microsoft.CodeAnalysis.LanguageServer.dll";
@@ -264,7 +265,8 @@ pub(crate) fn download(url: &str, part: &Path, cancel: &AtomicBool, report: &mut
     Err(format!("download failed after 3 attempts: {last}. Check the network / proxy settings and try again."))
 }
 
-fn resolve_roslyn_version() -> String {
+/// Newest version listed by nuget.org (only consulted when the user opts in to `latest`).
+fn newest_roslyn_on_nuget() -> Option<String> {
     let url = format!("https://api.nuget.org/v3-flatcontainer/{ROSLYN_PACKAGE}/index.json");
     let latest = agent()
         .get(&url)
@@ -274,10 +276,10 @@ fn resolve_roslyn_version() -> String {
         .and_then(|r| r.into_string().ok())
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| v.get("versions")?.as_array()?.last()?.as_str().map(str::to_string));
-    latest.unwrap_or_else(|| {
-        log::warn!("could not read the NuGet version index; using the pinned Roslyn LS version {ROSLYN_FALLBACK_VERSION}");
-        ROSLYN_FALLBACK_VERSION.to_string()
-    })
+    if latest.is_none() {
+        log::warn!("could not read the NuGet version index; using the pinned Roslyn LS version {ROSLYN_PINNED_VERSION}");
+    }
+    latest
 }
 
 // ------------------------------------------------------------------------------------------
@@ -334,7 +336,7 @@ fn extract_roslyn(nupkg: &Path, dest: &Path, cancel: &AtomicBool, report: &mut d
     Ok(())
 }
 
-fn install_roslyn(app: &AppHandle, prov: &Provisioner, paths: &AppPaths, cancel: &AtomicBool, force: bool) -> Result<InstallStatus, String> {
+fn install_roslyn(app: &AppHandle, prov: &Provisioner, paths: &AppPaths, cancel: &AtomicBool, force: bool, latest: bool) -> Result<InstallStatus, String> {
     let sid = "roslyn";
     if !cfg!(windows) {
         return Err("the Roslyn language server package provided for Kekenik Code is win-x64 only".into());
@@ -353,9 +355,9 @@ fn install_roslyn(app: &AppHandle, prov: &Provisioner, paths: &AppPaths, cancel:
             let _ = fs::remove_dir_all(e.path());
         }
     }
-    let mut st = InstallStatus::new(sid, "downloading", "Looking up the latest Roslyn language server...");
+    let mut st = InstallStatus::new(sid, "downloading", if latest { "Looking up the latest Roslyn language server..." } else { "Preparing the tested Roslyn language server..." });
     prov.set(app, &st);
-    let version = resolve_roslyn_version();
+    let version = choose_roslyn_version(latest, if latest { newest_roslyn_on_nuget() } else { None });
     st.version = Some(version.clone());
     let url = format!("https://api.nuget.org/v3-flatcontainer/{ROSLYN_PACKAGE}/{0}/{ROSLYN_PACKAGE}.{0}.nupkg", version.to_ascii_lowercase());
     let dl_dir = paths.cache_dir.join("downloads");
@@ -372,6 +374,11 @@ fn install_roslyn(app: &AppHandle, prov: &Provisioner, paths: &AppPaths, cancel:
             prov.set(app, &st2);
         };
         download(&url, &part, cancel, &mut report)?;
+    }
+    // The pinned version must match its SHA-512 before a single byte is extracted or run.
+    if let Err(e) = verify_roslyn_download(&part, &version) {
+        let _ = fs::remove_file(&part); // never reuse a file that failed the check
+        return Err(e);
     }
 
     let tmp = root.join(format!(".tmp-{version}-{}", std::process::id()));
@@ -518,6 +525,7 @@ pub async fn lsp_install(
     server_id: String,
     force: Option<bool>,
     dotnet_path: Option<String>,
+    latest: Option<bool>,
 ) -> Result<InstallStatus, String> {
     is_known(&server_id)?;
     let prov = prov.inner().clone();
@@ -533,9 +541,10 @@ pub async fn lsp_install(
     let first = InstallStatus::new(&server_id, "downloading", "Preparing installation...");
     prov.set(&app, &first);
     let force = force.unwrap_or(false);
+    let latest = latest.unwrap_or(false);
     drop(tauri::async_runtime::spawn_blocking(move || {
         let result = match server_id.as_str() {
-            "roslyn" => install_roslyn(&app, &prov, &paths, &cancel, force),
+            "roslyn" => install_roslyn(&app, &prov, &paths, &cancel, force, latest),
             _ => install_csharp_ls(&app, &prov, &paths, &cancel, force, dotnet_path),
         };
         let fin = match result {
@@ -570,7 +579,7 @@ mod tests {
     fn rejects_the_old_server_and_orders_versions_numerically() {
         assert!(!is_supported_roslyn("5.0.0-1.25277.114"));
         assert!(!is_supported_roslyn("5.9.0-1.26303.1"));
-        assert!(is_supported_roslyn(ROSLYN_FALLBACK_VERSION));
+        assert!(is_supported_roslyn(ROSLYN_PINNED_VERSION));
         assert!(version_key("5.13.0") > version_key("5.9.0"));
         assert!(version_key("5.13.0") > version_key("5.13.0-1.26514.10"));
     }

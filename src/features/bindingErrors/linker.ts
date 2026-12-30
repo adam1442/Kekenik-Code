@@ -3,6 +3,7 @@ import { bindingParts, dataContextAt, extName } from '../xaml/project/core/dataC
 import { forEachMarkup } from '../xaml/project/core/markupWalk';
 import { getRuntime } from '../xaml/project/runtime/service';
 import { getSetting } from '@/features/settings/api';
+import { lineCol } from '@/platform/textPosition';
 import { simpleTypeName } from './parser';
 import type { BindingGroup } from './store';
 
@@ -38,16 +39,6 @@ export function staticCandidates(g: BindingGroup, limit = 20): XamlCandidate[] {
 export const candidatesFor = (g: BindingGroup, limit = 8): Promise<XamlCandidate[]> => (g.origin === 'static' ? Promise.resolve(staticCandidates(g, Math.max(limit, 20))) : findXamlCandidates(g, limit));
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
-
-function lineCol(text: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let last = -1;
-  for (let i = text.indexOf('\n'); i >= 0 && i < offset; i = text.indexOf('\n', i + 1)) {
-    line++;
-    last = i;
-  }
-  return { line, column: offset - last };
-}
 
 const confidenceOf = (score: number): Confidence => (score >= 9 ? 'High' : score >= 6 ? 'Medium' : 'Low');
 

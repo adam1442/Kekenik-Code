@@ -110,7 +110,7 @@ export const groupsActions = {
       if (existing) {
         if (opts.pin !== undefined && existing.pinned !== opts.pin) tabs = sortPinned(tabs.map((t) => (t === existing ? { ...t, pinned: !!opts.pin } : t)));
       } else {
-        const at = opts.index ?? (g.active ? tabs.findIndex((t) => t.path === g.active) + 1 : tabs.length);
+        const at = opts.index ?? (g.active ? tabs.findIndex((t) => !!g.active && same(t.path, g.active)) + 1 : tabs.length);
         const firstUnpinned = tabs.findIndex((t) => !t.pinned);
         const min = opts.pin ? 0 : firstUnpinned < 0 ? tabs.length : firstUnpinned;
         const next = [...tabs];
@@ -130,8 +130,9 @@ export const groupsActions = {
   activateTab(groupId: number, path: string): void {
     set((s) => {
       const g = s.groups[groupId];
-      if (!g || !g.tabs.some((t) => t.path === path)) return s;
-      return { groups: { ...s.groups, [groupId]: { ...g, active: path } }, focused: groupId, mru: touchMru(s.mru, path) };
+      const actual = g?.tabs.find((t) => same(t.path, path))?.path;
+      if (!g || actual === undefined) return s;
+      return { groups: { ...s.groups, [groupId]: { ...g, active: actual } }, focused: groupId, mru: touchMru(s.mru, actual) };
     });
   },
 
@@ -140,15 +141,16 @@ export const groupsActions = {
     set((s) => {
       const g = s.groups[groupId];
       if (!g) return s;
-      const tabs = g.tabs.filter((t) => t.path !== path);
-      if (tabs.length === g.tabs.length) return s;
+      const idx = g.tabs.findIndex((t) => same(t.path, path));
+      if (idx < 0) return s;
+      const gone = g.tabs[idx].path;
+      const tabs = g.tabs.filter((t) => !same(t.path, path));
       let active = g.active;
-      if (active === path) {
-        const idx = g.tabs.findIndex((t) => t.path === path);
-        const byMru = s.mru.find((p) => p !== path && tabs.some((t) => t.path === p));
+      if (active && same(active, gone)) {
+        const byMru = s.mru.find((p) => tabs.some((t) => t.path === p));
         active = byMru ?? tabs[Math.min(idx, tabs.length - 1)]?.path ?? null;
       }
-      const closed = [path, ...s.closed.filter((p) => !same(p, path))].slice(0, CLOSED_STACK_LIMIT);
+      const closed = [gone, ...s.closed.filter((p) => !same(p, gone))].slice(0, CLOSED_STACK_LIMIT);
       const groups = { ...s.groups, [groupId]: { ...g, tabs, active } };
       if (tabs.length === 0 && Object.keys(groups).length > 1) {
         delete groups[groupId];
@@ -165,7 +167,7 @@ export const groupsActions = {
   moveTab(fromGroup: number, toGroup: number, path: string, index: number): void {
     const st = get();
     const from = st.groups[fromGroup];
-    const tab = from?.tabs.find((t) => t.path === path);
+    const tab = from?.tabs.find((t) => same(t.path, path));
     if (!from || !tab || !st.groups[toGroup]) return;
     if (fromGroup === toGroup) {
       set((s) => {
@@ -177,7 +179,7 @@ export const groupsActions = {
       });
       return;
     }
-    groupsActions.openTab(path, { groupId: toGroup, index, pin: tab.pinned });
+    groupsActions.openTab(tab.path, { groupId: toGroup, index, pin: tab.pinned });
     // closeTab would push to the "recently closed" stack; moving is not closing.
     const closedBefore = get().closed;
     groupsActions.closeTab(fromGroup, path);
@@ -188,7 +190,7 @@ export const groupsActions = {
     set((s) => {
       const g = s.groups[groupId];
       if (!g) return s;
-      return { groups: { ...s.groups, [groupId]: { ...g, tabs: sortPinned(g.tabs.map((t) => (t.path === path ? { ...t, pinned } : t))) } } };
+      return { groups: { ...s.groups, [groupId]: { ...g, tabs: sortPinned(g.tabs.map((t) => (same(t.path, path) ? { ...t, pinned } : t))) } } };
     });
   },
 

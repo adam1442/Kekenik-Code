@@ -6,7 +6,7 @@ Later agents compare against these numbers. "CI" = GitHub `ubuntu-latest` (4 vCP
 
 | Metric | Value | Source |
 |---|---|---|
-| `dist/index.html` (single file, Monaco + workers + dictionaries inlined) | **9,424.01 kB** (vite's kB = 1000 B) | CI `linux` job, `npm run build` |
+| `dist/index.html` (single file, Monaco + workers + dictionaries inlined; **historical, before H-06**: the build is code-split now, see `npm run size`) | **9,424.01 kB** (vite's kB = 1000 B) | CI `linux` job, `npm run build` |
 | modules transformed | 4,920 | same |
 | `npm run build` wall time | **17.6 s** in CI (18.4 s incl. npm) | same |
 | `npm run build` in the sandbox | **OOM-killed** (exit −9) after 30 s at ≈1,485 MB peak RSS with `--max-old-space-size=1700` | sandbox |

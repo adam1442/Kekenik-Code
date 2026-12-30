@@ -3,10 +3,17 @@ export interface Disposable { dispose(): void }
 
 export interface FileStat { path: string; kind: 'file' | 'dir' | 'symlink'; size: number; mtimeMs: number; readonly?: boolean }
 export interface DirEntry { name: string; path: string; kind: FileStat['kind']; size: number; mtimeMs: number }
-export type FsChange = { type: 'created' | 'modified' | 'deleted' | 'renamed'; path: string; oldPath?: string };
+export type FsChange = {
+  type: 'created' | 'modified' | 'deleted' | 'renamed';
+  path: string;
+  oldPath?: string;
+  /** Events were dropped: `path` is the watched root and anything below it may have changed. */
+  rescan?: boolean;
+};
 
 export interface FileSystemService {
   readBytes(path: string): Promise<Uint8Array>;
+  /** Writes through a temp file and replaces the target, so it is never left truncated. Pass `atomic: false` only for scratch/temporary files. */
   writeBytes(path: string, data: Uint8Array, opts?: { atomic?: boolean }): Promise<void>;
   stat(path: string): Promise<FileStat | null>;
   readDir(path: string): Promise<DirEntry[]>;
@@ -57,7 +64,7 @@ export interface LspInstallStatus { serverId: LspServerId; state: LspInstallStat
 /** Native hosts install language servers into the portable `data/tools/` folder (absent in the browser preview). */
 export interface LspProvisioner {
   status(serverId: LspServerId): Promise<LspInstallStatus>;
-  install(serverId: LspServerId, o?: { force?: boolean; dotnetPath?: string; signal?: AbortSignal; onProgress?: (s: LspInstallStatus) => void }): Promise<LspInstallStatus>;
+  install(serverId: LspServerId, o?: { force?: boolean; /** Roslyn: install the newest NuGet release instead of the tested, hash-pinned one (opt-in). */ latest?: boolean; dotnetPath?: string; signal?: AbortSignal; onProgress?: (s: LspInstallStatus) => void }): Promise<LspInstallStatus>;
   cancel(serverId: LspServerId): Promise<void>;
 }
 export interface LanguageServerHost { createTransport(): LspTransport; readonly provisioner?: LspProvisioner }

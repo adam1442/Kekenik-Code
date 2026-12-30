@@ -38,10 +38,10 @@ export function ServerInstallPanel() {
 
   if (!prov) return <div className="st-note">Language servers are installed by the desktop app.</div>;
 
-  const run = async (id: LspServerId, force: boolean): Promise<void> => {
+  const run = async (id: LspServerId, force: boolean, latest = false): Promise<void> => {
     setBusy(id);
     setProgress('');
-    await installOrUpdateServer(id, { force, onProgress: (t) => setProgress(t) });
+    await installOrUpdateServer(id, { force, latest, onProgress: (t) => setProgress(t) });
     setBusy(null);
     setProgress('');
     await refresh();
@@ -59,10 +59,11 @@ export function ServerInstallPanel() {
             <div className="st-body">
               <div className="st-title">{SERVER_NAMES[id]}</div>
               <div className="st-desc">{describe(s)}</div>
-              {id === 'roslyn' && <div className="st-desc">Needs the .NET {ROSLYN_MIN_RUNTIME_MAJOR}+ runtime. About 65 MB, downloaded from nuget.org into data\tools\roslyn-ls.</div>}
+              {id === 'roslyn' && <div className="st-desc">Needs the .NET {ROSLYN_MIN_RUNTIME_MAJOR}+ runtime. About 65 MB, downloaded from nuget.org into data\tools\roslyn-ls. The tested version is installed and its SHA-512 is checked; “Update to latest” takes the newest release instead (not tested with this app, not hash-checked).</div>}
               {id === 'csharp-ls' && <div className="st-desc">Installed with “dotnet tool install” into data\tools\csharp-ls; needs the .NET SDK.</div>}
               <div className="st-toolbar">
-                <Button disabled={busy !== null} onClick={() => void run(id, installed)}>{installed ? 'Update' : 'Install'}</Button>
+                <Button disabled={busy !== null} onClick={() => void run(id, installed)}>{installed ? (id === 'roslyn' ? 'Reinstall tested version' : 'Update') : 'Install'}</Button>
+                {id === 'roslyn' && <Button disabled={busy !== null} onClick={() => void run(id, true, true)}>Update to latest</Button>}
                 {id === 'roslyn' ? <Button disabled={busy !== null} onClick={() => void selectRoslynFolder()}>Select server folder…</Button> : <Button disabled={busy !== null} onClick={() => void selectCsharpLsExecutable()}>Select executable…</Button>}
                 {busy === id && <Button onClick={() => void prov.cancel(id)}>Cancel</Button>}
               </div>

@@ -2,8 +2,11 @@ import { useBookmarks } from '@/features/bookmarks/store';
 import { historyHooks } from '@/features/history/hooks';
 /** File-system operations used by the Explorer (rename / move / copy with "Copy of …" / merge / delete) + open-tab retargeting. */
 import { platformReady } from '@/app/services';
+import { disposeDoc, getDocState, listDocs } from '@/features/editor/service/documents';
 import { EditorService } from '@/features/editor/service/EditorService';
-import { basename, dirname, extname, fromFileUri, isUnder, join, normalizeKey } from '@/platform/path';
+import { allOpenPaths, isPathOpen, useGroups } from '@/features/editor/service/groupsStore';
+import { basename, dirname, extname, isUnder, join, normalizeKey } from '@/platform/path';
+import { confirmDialog } from '../project/dialogs';
 import { syncLegacyProjects } from '../project/legacySync';
 import { useBreakpoints } from '../debug/breakpoints';
 
@@ -21,9 +24,19 @@ export async function uniqueCopyName(destDir: string, name: string, isDir: boole
 }
 
 export function retargetOpenTabs(oldPath: string, newPath: string): void {
-  for (const m of EditorService.listOpenModels()) {
-    const p = fromFileUri(m.uri.toString());
+  // Tabs, not models: an inactive tab may have been unloaded (`maxLiveModels`). A document can also exist without a tab.
+  const paths = new Map<string, string>();
+  for (const p of [...listDocs().map((d) => d.path), ...allOpenPaths()]) paths.set(normalizeKey(p), p);
+  for (const p of paths.values()) {
     if (isUnder(oldPath, p, true)) EditorService.renameFile(p, newPath + p.slice(oldPath.length));
+  }
+}
+
+/** A dirty buffer already sitting at the target (its file was deleted outside) would be replaced by the moved one. */
+function assertNoUnsavedAt(src: string, target: string): void {
+  if (normalizeKey(src) === normalizeKey(target)) return;
+  if (listDocs().some((d) => isUnder(target, d.path, true) && getDocState(d.path)?.dirty)) {
+    throw new Error(`“${basename(target)}” has unsaved changes in the editor; save or close it first`);
   }
 }
 
@@ -57,6 +70,7 @@ export async function moveEntry(src: string, destDir: string): Promise<string> {
   if (st.kind === 'dir' && isUnder(src, destDir, true)) throw new Error('Cannot move a folder into itself');
   const targetStat = await fs.stat(target);
   if (!targetStat) {
+    assertNoUnsavedAt(src, target);
     await fs.rename(src, target);
     retargetOpenTabs(src, target);
     useBreakpoints.getState().renamePath(src, target);
@@ -75,6 +89,7 @@ export async function renameEntry(src: string, newName: string): Promise<string>
   const fs = (await platformReady).fs;
   const target = join(dirname(src), newName);
   if (normalizeKey(target) !== normalizeKey(src) && (await exists(target))) throw new Error(`“${newName}” already exists`);
+  assertNoUnsavedAt(src, target);
   await fs.rename(src, target);
   retargetOpenTabs(src, target);
   useBreakpoints.getState().renamePath(src, target);
@@ -84,15 +99,33 @@ export async function renameEntry(src: string, newName: string): Promise<string>
   return target;
 }
 
-export async function deleteEntries(paths: string[], toTrash = true): Promise<void> {
+/**
+ * Deletes after closing every affected tab with ONE unsaved-changes question. Returns false, having deleted nothing,
+ * when the user cancels (or a requested save fails).
+ */
+export async function deleteEntries(paths: string[], toTrash = true): Promise<boolean> {
   const fs = (await platformReady).fs;
-  await historyHooks.beforeDelete(paths);
+  const doomed = (p: string): boolean => paths.some((root) => isUnder(root, p, true));
+  // A dirty document without a tab (edited by a tool) gets a background one, so it is part of the question.
+  for (const d of listDocs()) {
+    if (doomed(d.path) && getDocState(d.path)?.dirty && !isPathOpen(d.path)) await EditorService.openFile(d.path, { activate: false });
+  }
+  const tabs = Object.values(useGroups.getState().groups).flatMap((g) => g.tabs.filter((t) => doomed(t.path)).map((t) => ({ path: t.path, groupId: g.id })));
+  if (!(await EditorService.closeTabs(tabs))) return false;
+  await historyHooks.beforeDelete(paths); // after the question: "Save" changes what there is to snapshot
   for (const p of paths) {
-    for (const m of EditorService.listOpenModels()) {
-      const mp = fromFileUri(m.uri.toString());
-      if (isUnder(p, mp, true)) await EditorService.closeTab(mp).catch(() => false);
+    try {
+      await fs.remove(p, { recursive: true, toTrash });
+    } catch (e) {
+      // Only the "cannot recycle" failure may turn into a permanent delete, and only if the user says so.
+      if (!toTrash || !String(e instanceof Error ? e.message : e).includes('could not be moved to the Recycle Bin')) throw e;
+      const ok = await confirmDialog({ title: 'Delete permanently?', message: `“${basename(p)}” could not be moved to the Recycle Bin. Delete it permanently?`, confirmLabel: 'Delete permanently' });
+      if (!ok) continue;
+      await fs.remove(p, { recursive: true });
     }
-    await fs.remove(p, { recursive: true, toTrash });
+    // Closed clean documents linger for a grace period; their file is gone now.
+    for (const d of listDocs()) if (isUnder(p, d.path, true)) disposeDoc(d.path);
     await syncLegacyProjects(p, null);
   }
+  return true;
 }

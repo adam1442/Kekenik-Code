@@ -79,6 +79,17 @@ export function refreshResolvedTheme(): void {
   useSettings.setState((s) => derive(s));
 }
 
+/**
+ * `editor.formatOnSave` was folded into `format.onSave`. An explicit `format.onSave` wins; otherwise the old switch keeps
+ * what the user asked for (on = language-server formatting; off stays off, also as a workspace override).
+ */
+export function migrateFormatOnSave(input: Values): Values {
+  if (!('editor.formatOnSave' in input)) return input;
+  const { 'editor.formatOnSave': legacy, ...values } = input;
+  if (values['format.onSave'] === undefined && typeof legacy === 'boolean') values['format.onSave'] = legacy ? 'lsp' : 'off';
+  return values;
+}
+
 /** Schema migrations: version N → N+1. `raw` may be the legacy v1 shape `{theme, reduceMotion, values}`. */
 export function migrateSettings(raw: unknown): Values {
   if (!raw || typeof raw !== 'object') return {};
@@ -91,7 +102,7 @@ export function migrateSettings(raw: unknown): Values {
     version = 2;
   }
   for (const k of Object.keys(values)) if (SECRET_KEY.test(k)) delete values[k];
-  return values;
+  return migrateFormatOnSave(values);
 }
 
 const wsKey = (root: string): string => `settings.ws:${root}`;

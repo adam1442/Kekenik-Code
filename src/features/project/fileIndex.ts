@@ -11,11 +11,14 @@ import { notify } from '@/state/notifications.store';
 import { create } from 'zustand';
 import { workspaceWatcher } from './workspaceWatcher';
 import type { FsChange } from '@/platform/types';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
 export type FileIndexState = 'idle' | 'indexing' | 'ready' | 'capped';
 export const FILE_INDEX_CAP = 300_000;
 const CHUNK = 2000;
-const BASE_EXCLUDE = ['.git', 'node_modules', 'bin', 'obj', '.vs', '.idea'];
+/** Watcher changes kept while the first scan runs; more than this → the scan is repeated instead (M-07). */
+const MAX_QUEUED = 100_000;
+const BASE_EXCLUDE = ignoredDirList();
 
 export const useFileIndexState = create<{ state: FileIndexState; count: number }>(() => ({ state: 'idle', count: 0 }));
 const yieldMain = (): Promise<void> => new Promise((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 50 }) : setTimeout(r, 0)));
@@ -27,6 +30,9 @@ class FileIndexService {
   private unwatch: (() => void) | null = null;
   private extraExclude: string[] = [];
   private notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Changes reported by the watcher while `build()` is running (M-07). */
+  private queued: FsChange[] = [];
+  private queueLost = false;
   private readonly emitter = new Emitter<void>();
   root = '';
   readonly onDidChange = this.emitter.event;
@@ -50,6 +56,8 @@ class FileIndexService {
     this.stop();
     this.root = root;
     this.extraExclude = [];
+    this.queued = [];
+    this.queueLost = false;
     this.unwatch = workspaceWatcher.subscribe((b) => void this.onBatch(b));
     await this.build();
   }
@@ -61,6 +69,8 @@ class FileIndexService {
     this.unwatch = null;
     this.set = new Set();
     this.cached = null;
+    this.queued = [];
+    this.queueLost = false;
     useFileIndexState.setState({ state: 'idle', count: 0 });
     this.emitter.fire();
   }
@@ -97,6 +107,21 @@ class FileIndexService {
       await this.build();
       return;
     }
+    // Changes that happened during the scan are applied in order before the index is declared ready. Events that
+    // arrive meanwhile are still queued (state is `indexing`), so the loop picks them up too.
+    while (this.queued.length && !this.queueLost) {
+      const pending = this.queued;
+      this.queued = [];
+      await this.apply(pending);
+      if (ctl.signal.aborted) return;
+    }
+    if (ctl.signal.aborted) return;
+    if (this.queueLost) {
+      this.queueLost = false;
+      this.queued = [];
+      await this.build();
+      return;
+    }
     useFileIndexState.setState({ state: overflow ? 'capped' : 'ready', count: this.set.size });
     this.changed();
   }
@@ -107,29 +132,35 @@ class FileIndexService {
   }
 
   private async onBatch(batch: FsChange[]): Promise<void> {
-    if (!this.root || this.state === 'indexing') return;
+    if (!this.root) return;
+    if (this.state === 'indexing') {
+      if (this.queued.length + batch.length > MAX_QUEUED) { this.queued = []; this.queueLost = true; }
+      else if (!this.queueLost) this.queued.push(...batch);
+      return;
+    }
+    await this.apply(batch);
+  }
+
+  private async apply(batch: FsChange[]): Promise<void> {
     const fs = (await platformReady).fs;
-    let dirty = false;
     const rel = (p: string): string => relative(this.root, p);
-    const drop = (p: string): void => {
-      const r = rel(p);
-      if (this.set.delete(r)) dirty = true;
-      const pre = `${r}/`;
-      for (const f of this.set) if (f.startsWith(pre)) { this.set.delete(f); dirty = true; }
-    };
+    // L-03: nothing is removed from `set` while the batch is walked. Dropped paths are recorded with the sequence
+    // number of the event, additions are collected, and the set is scanned ONCE at the end.
+    let seq = 0;
+    const dropped = new Map<string, number>(); // rel path (file or directory) -> last event that dropped it
+    const added: { rel: string; seq: number }[] = [];
+    const drop = (p: string): void => { dropped.set(rel(p), seq); };
     const add = async (p: string, depth = 0): Promise<void> => {
-      if (!isUnder(this.root, p) || this.ignored(rel(p)) || this.set.size >= FILE_INDEX_CAP) return;
+      if (!isUnder(this.root, p) || this.ignored(rel(p)) || this.set.size + added.length >= FILE_INDEX_CAP) return;
       const st = await fs.stat(p);
       if (!st) return;
       if (st.kind === 'dir') {
         if (depth > 12) return;
         for (const e of await fs.readDir(p)) await add(e.path, depth + 1);
-      } else if (!this.set.has(rel(p))) {
-        this.set.add(rel(p));
-        dirty = true;
-      }
+      } else added.push({ rel: rel(p), seq });
     };
     for (const c of batch) {
+      seq++;
       try {
         if (c.type === 'deleted') drop(c.path);
         else if (c.type === 'renamed') {
@@ -137,6 +168,21 @@ class FileIndexService {
           await add(c.path);
         } else if (c.type === 'created') await add(c.path);
       } catch { /* racing deletes are expected while building */ }
+    }
+    // Last drop event covering `r` (the path itself or any ancestor directory), or 0.
+    const droppedAt = (r: string): number => {
+      if (!dropped.size) return 0;
+      let last = dropped.get(r) ?? 0;
+      for (let i = r.indexOf('/'); i !== -1; i = r.indexOf('/', i + 1)) last = Math.max(last, dropped.get(r.slice(0, i)) ?? 0);
+      return last;
+    };
+    let dirty = false;
+    if (dropped.size) {
+      for (const f of this.set) if (droppedAt(f) > 0) { this.set.delete(f); dirty = true; }
+    }
+    for (const a of added) {
+      if (droppedAt(a.rel) > a.seq) continue; // removed again later in the same batch
+      if (!this.set.has(a.rel)) { this.set.add(a.rel); dirty = true; }
     }
     if (dirty) this.changed();
   }

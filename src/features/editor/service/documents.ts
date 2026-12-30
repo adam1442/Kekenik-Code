@@ -204,6 +204,15 @@ async function loadDoc(path: string): Promise<Doc> {
       },
     },
   }));
+  bindModel(doc);
+  docEvents.opened.fire(doc);
+  enforceModelCap();
+  return doc;
+}
+
+/** Keeps `DocState` and the doc events in step with the model. */
+function bindModel(doc: Doc): void {
+  const { model, key } = doc;
   doc.disposables.push(
     model.onDidChangeContent(() => {
       const dirty = model.getAlternativeVersionId() !== doc.savedVersion;
@@ -222,9 +231,52 @@ async function loadDoc(path: string): Promise<Doc> {
     model.onDidChangeLanguage((e) => patchDoc(key, { languageId: e.newLanguage })),
   );
   { const off = persianAwareness.onDidChange((m) => m === model && patchDoc(key, { persian: true })); doc.disposables.push({ dispose: off }); }
+}
+
+/**
+ * Re-keys a document after its file was renamed or moved, keeping the buffer: a new model under the new URI with the same
+ * text, line endings, encoding, BOM and dirty state. The old model is disposed (which drops its journal entry) and the
+ * new one is announced, so it gets its own. Monaco cannot move undo history to another model.
+ */
+export function renameDoc(oldPath: string, newPath: string): void {
+  const old = getDoc(oldPath);
+  const st = getDocState(oldPath);
+  const monaco = getMonaco();
+  if (!old || !st || !monaco) return;
+  const text = old.model.getValue();
+  const options = old.model.getOptions();
+  const manual = manualLanguage.delete(old.key);
+  const languageId = manual || st.large === 'huge' ? old.model.getLanguageId() : languageIdForPath(newPath, text);
+  const viewState = viewStates.get(old.key);
+  disposeDoc(oldPath);
+  disposeDoc(newPath); // a clean leftover of a file that used to be there
+  const key = docKey(newPath);
+  if (manual) manualLanguage.add(key);
+  if (viewState) saveViewState(newPath, viewState);
+  const uri = monaco.Uri.parse(toFileUri(newPath));
+  monaco.editor.getModel(uri)?.dispose();
+  const model = monaco.editor.createModel(text, languageId, uri);
+  model.setEOL(st.eol === 'CRLF' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+  model.updateOptions({ tabSize: options.tabSize, indentSize: options.indentSize ?? options.tabSize, insertSpaces: options.insertSpaces, trimAutoWhitespace: true });
+  // -1 is never a version id: a dirty buffer stays dirty until it is saved.
+  const doc: Doc = { key, path: newPath, model, savedVersion: st.dirty ? -1 : model.getAlternativeVersionId(), props: old.props, mtimeMs: old.mtimeMs, lastUsed: old.lastUsed, disposables: [] };
+  doc.disposables.push(persianAwareness.attach(model, text));
+  live.set(key, doc);
+  // "deleted" is what the watcher says about the old name after our own rename.
+  const external: ExternalState = st.external === 'changed' ? 'changed' : 'none';
+  useDocs.setState((s) => ({ docs: { ...s.docs, [key]: { ...st, path: newPath, languageId, external, persian: persianAwareness.has(model) } } }));
+  bindModel(doc);
   docEvents.opened.fire(doc);
-  enforceModelCap();
-  return doc;
+  if (st.dirty) docEvents.contentChanged.fire(doc);
+  // The new folder may have its own .editorconfig.
+  void getEditorConfig()
+    .then((r) => r.resolve(newPath))
+    .then((props) => {
+      if (getDoc(newPath) !== doc) return;
+      doc.props = props;
+      if (props.indent_style !== undefined || props.indent_size !== undefined || props.tab_width !== undefined) applyEditorConfig(doc);
+    })
+    .catch(() => undefined);
 }
 
 /** Applies `.editorconfig` indentation (or defaults + detection) to a model. */
@@ -262,16 +314,33 @@ export async function reloadDoc(path: string, forced?: EncodingId): Promise<void
   const decoded = decodeBytes(bytes, forced);
   const monaco = await loadMonaco();
   doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text: decoded.text }], () => null);
+  // Follow the file's line endings in both directions (majority, like a freshly created model); part of the same undo step.
+  const breaks = decoded.text.split('\n').length - 1;
+  if (breaks > 0) {
+    const crlf = decoded.text.split('\r\n').length - 1 > breaks / 2;
+    if (crlf !== (doc.model.getEOL() === '\r\n')) doc.model.pushEOL(crlf ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+  }
   doc.model.pushStackElement();
-  doc.savedVersion = doc.model.getAlternativeVersionId();
+  doc.savedVersion = doc.model.getAlternativeVersionId(); // after the EOL change: it bumps the version too
   doc.mtimeMs = st?.mtimeMs ?? doc.mtimeMs;
-  if (/\r\n/.test(decoded.text.slice(0, 4096))) doc.model.setEOL(monaco.editor.EndOfLineSequence.CRLF);
   persianAwareness.reset(doc.model, decoded.text);
   patchDoc(doc.key, {
     encoding: decoded.encoding, bom: decoded.bom, dirty: false, external: 'none', persian: persianAwareness.has(doc.model),
     eol: doc.model.getEOL() === '\r\n' ? 'CRLF' : 'LF', sizeBytes: bytes.length,
   });
   docEvents.dirtyChanged.fire(doc);
+}
+
+/** `Doc.mtimeMs` of a document whose deleted file the user chose to keep: saving may create it again. */
+export const KEPT_DELETED = -1;
+
+/** "Keep mine" / "Keep": accept the current disk state as seen, so the next save overwrites (or recreates) it. */
+export async function keepBuffer(path: string): Promise<void> {
+  const doc = getDoc(path);
+  if (!doc) return;
+  const st = await (await platformReady).fs.stat(path);
+  doc.mtimeMs = st?.mtimeMs ?? KEPT_DELETED;
+  patchDoc(doc.key, { external: 'none' });
 }
 
 // ---------- lifecycle ----------

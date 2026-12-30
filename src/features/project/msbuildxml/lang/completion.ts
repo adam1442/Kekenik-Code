@@ -11,11 +11,12 @@ import { MsbuildXmlEditor } from '../editor';
 import { attrOf, scanXml, type XNode } from '../scan';
 import { cursorContext, enclosingElement, type CursorContext } from './context';
 import { isStable, packageVersions, searchPackageIds } from './packages';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 type M = typeof Monaco;
 export interface CompletionEnv { monaco: M; powerSave(): boolean }
 
-const IGNORED_DIRS = new Set(['bin', 'obj', '.git', '.vs', '.idea', 'node_modules']);
+const IGNORED_DIRS = ignoredDirSet();
 const FRAMEWORK_REFS = ['Microsoft.NETCore.App', 'Microsoft.AspNetCore.App', 'Microsoft.WindowsDesktop.App', 'Microsoft.WindowsDesktop.App.WPF', 'Microsoft.WindowsDesktop.App.WindowsForms'];
 const COMMON_USINGS = ['System', 'System.Collections.Generic', 'System.IO', 'System.Linq', 'System.Net.Http', 'System.Threading', 'System.Threading.Tasks'];
 const PROJECT_CHILDREN = ['PropertyGroup', 'ItemGroup', 'Import', 'Target', 'Choose', 'UsingTask', 'ItemDefinitionGroup', 'Sdk'];

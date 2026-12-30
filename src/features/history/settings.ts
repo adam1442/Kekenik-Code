@@ -2,11 +2,12 @@ import type { Disposable } from '@/platform/types';
 import { getSetting } from '@/features/settings/api';
 import { registerSettings } from '@/features/settings/registry';
 import type { SettingDefinition } from '@/features/settings/types';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
 const CAT = ['Editor', 'Local History'];
 const d = (key: string, type: SettingDefinition['type'], def: unknown, title: string, extra: Partial<SettingDefinition> = {}): SettingDefinition => ({ key, type, default: def, title, category: CAT, scope: 'app', ...extra });
 
-export const DEFAULT_IGNORE = ['bin', 'obj', '.git', 'node_modules', '.vs'];
+export const DEFAULT_IGNORE = ignoredDirList();
 
 export const HISTORY_DEFS: readonly SettingDefinition[] = [
   d('history.enabled', 'boolean', true, 'Keep local history', { description: 'Automatic snapshots of edited files (save, external change, before refactorings / cleanup / Git operations).', group: 'General', order: 1 }),

@@ -21,6 +21,7 @@ import { setActiveController } from './session';
 import { useShaderStatus } from './statusStore';
 import { TargetWidget } from './TargetWidget';
 import './glsl.css';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
 const TIP_KEY = 'targetTipShown';
 
@@ -87,7 +88,7 @@ export function activateInApp(ctx: PluginContext): void {
           controller.client.filesChanged(paths);
           if (paths.some((p) => p.endsWith('/.kekenik/shader-targets.json'))) void controller.reloadTargets();
         },
-        { ignore: ['.git', 'bin', 'obj', 'node_modules'] },
+        { ignore: ignoredDirList() },
       );
       if (closed || watched !== root) stop();
       else unwatch = stop;

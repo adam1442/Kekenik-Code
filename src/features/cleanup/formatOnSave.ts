@@ -44,8 +44,8 @@ async function postSaveDotnet(path: string): Promise<void> {
 
 export function installFormatOnSave(): void {
   registerFormatter(async ({ path }) => { await preSave(path); });
-  saveEvents.afterSave.event(({ path }) => {
-    if (mode() !== 'dotnetFormatWhitespace' || !isCs(path)) return;
+  saveEvents.afterSave.event(({ path, auto }) => {
+    if (auto || mode() !== 'dotnetFormatWhitespace' || !isCs(path)) return;
     const prev = timers.get(path);
     if (prev) clearTimeout(prev);
     timers.set(path, setTimeout(() => { timers.delete(path); void delay(0).then(() => postSaveDotnet(path)); }, 2000));

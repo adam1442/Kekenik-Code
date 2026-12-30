@@ -1,7 +1,5 @@
-import { adopter } from '@/core/registrationScope';
-import { toDisposable } from '@/core/disposable';
 import { registerAction } from '@/actions/registry';
-import { docEvents, listDocs, type Doc } from '@/features/editor/service/documents';
+import { startOnFirstLanguage } from '@/features/editor/service/startOnFirstLanguage';
 import { EditorService } from '@/features/editor/service/EditorService';
 import { registerSettings } from '@/features/settings/registry';
 import type { SettingDefinition } from '@/features/settings/types';
@@ -28,28 +26,11 @@ export function register(): void {
     ['collection.create', 'Generate ObservableCollection Property from Selected Type'], ['partial.add', 'Add partial to Class'],
   ];
 
-  // Monaco's provider is registered lazily; `stopped` makes late callbacks a no-op after the plugin was disabled.
-  const adopt = adopter();
-  let stopped = false;
-  adopt(toDisposable(() => { stopped = true; }));
-  let started = false;
-  function start(): void {
-    if (started || stopped) return;
-    started = true;
-    void Promise.all([import('@/features/editor/monaco/loader'), import('./provider')]).then(async ([loader, provider]) => {
-      adopt(provider.registerMvvmProvider(await loader.loadMonaco()));
-    }).catch((e) => { started = false; console.warn('[mvvm] provider registration failed', e); });
-  }
-  const watched = new WeakSet<object>();
-  function consider(doc: Doc): void {
-    if (started) return;
-    if (doc.model.getLanguageId() === 'csharp') { start(); return; }
-    if (watched.has(doc.model)) return;
-    watched.add(doc.model);
-    doc.model.onDidChangeLanguage((e) => { if (e.newLanguage === 'csharp') start(); });
-  }
-  docEvents.opened.event(consider);
-  listDocs().forEach(consider);
+  // Monaco's provider is registered lazily, when the first C# document opens.
+  startOnFirstLanguage('csharp', async () => {
+    const [loader, provider] = await Promise.all([import('@/features/editor/monaco/loader'), import('./provider')]);
+    return provider.registerMvvmProvider(await loader.loadMonaco());
+  }, 'mvvm');
 
   TITLES.forEach(([id, title], i) => registerAction({
     id: `refactor.mvvm.${id}`, title, category: 'Refactor', aliases: ['mvvm', 'viewmodel', 'inpc', 'toolkit'], when: 'editorFocus',

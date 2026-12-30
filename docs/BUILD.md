@@ -5,7 +5,7 @@
 npm ci
 npm run tauri dev        # Vite on http://localhost:1420 (fixed port) + Rust debug build, DevTools on
 npm run dev              # frontend only in a browser - no Rust needed; in-memory files, no processes
-npm run build            # frontend only (dist/index.html, single file)
+npm run build            # frontend only (dist/index.html + code-split dist/assets/*)
 npm run tauri build -- --no-bundle --target x86_64-pc-windows-msvc   # release exe, no installer
 ```
 The first Rust build downloads and compiles ~400 crates (10-20 min on a weak machine); later builds are incremental in debug.
@@ -38,7 +38,7 @@ If `data/` is not writable the app uses `%APPDATA%\KekenikCode\` and reports `po
 * **Antivirus false positives**: the exe is unsigned, built with Rust and spawns `dotnet`/`git`; heuristic engines sometimes flag that. Add the folder to the exclusion list or report the false positive to the vendor. Code signing is intentionally not part of the workflow.
 * **SmartScreen "Windows protected your PC"**: More info > Run anyway (unsigned executable, no reputation yet).
 * **Drag & drop inside the app does not work**: that is the price of native file drops on Windows; turn off "Open files dropped from Windows Explorer" in Settings > Advanced and restart.
-* **Files are not moved to the Recycle Bin**: deletion is permanent in this build.
+* **Recycle Bin**: deleting in the Explorer and Asset Manager moves items to the Recycle Bin. If that is not possible (for example a path of 240+ characters) the Explorer asks before deleting permanently.
 
 
 ## AGENT 09B notes
@@ -63,4 +63,4 @@ If `data/` is not writable the app uses `%APPDATA%\KekenikCode\` and reports `po
 
 
 ## Build memory (`JavaScript heap out of memory`)
-`npm run build` makes one inlined HTML file (Monaco + workers + dictionaries) and needs several GB of V8 heap. `.npmrc` (`node-options=--max-old-space-size=6144`) and the `NODE_OPTIONS` env of the workflows set the limit; `tauri build` runs `npm run build` as `beforeBuildCommand`, so both apply to it. Do not lower these values (1200 MB made the CI build crash with exit code 134).
+`npm run build` is a normal code-split Vite build (H-06: `dist/index.html` + `dist/assets/*.js|css`; lazy `import()`s such as Monaco, xterm, the profiler and the GLSL worker are separate chunks that Tauri serves and the WebView parses only when first used; `npm run size` prints initial vs. all JS). Rollup still has to render ~5,300 modules and needs a large V8 heap. `.npmrc` (`node-options=--max-old-space-size=6144`) and the `NODE_OPTIONS` env of the workflows set the limit; `tauri build` runs `npm run build` as `beforeBuildCommand`, so both apply to it. Do not lower these values for CI (1200 MB made the old single-file CI build crash with exit code 134; the code-split build completes locally with 1200 MB in ~3.5 min on a 2 GB machine, but that is a lower bound).

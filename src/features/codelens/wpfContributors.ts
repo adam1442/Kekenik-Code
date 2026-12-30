@@ -3,6 +3,7 @@ import { modelPath } from '@/features/lsp/adapters/convert';
 import { useWorkspace } from '@/state/workspace.store';
 import { symbolsOf } from './classify';
 import type { CodeLensContributor, Lens } from './registry';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 /**
  * WPF lenses (P2). Cheap, file based: the sibling .xaml of a *.xaml.cs file is read from disk (cached per mtime) and scanned
@@ -10,7 +11,7 @@ import type { CodeLensContributor, Lens } from './registry';
  * NOT done: lenses inside .xaml files (x:Key usages, inferred ViewModel on the root element).
  */
 const NOT_EVENT = new Set(['Name', 'Content', 'Text', 'Header', 'Title', 'Tag', 'Style', 'Source', 'ToolTip', 'Uid', 'Language', 'FontFamily', 'Background', 'Foreground', 'Visibility', 'Cursor', 'Width', 'Height', 'Margin', 'Padding']);
-const SKIP_DIRS = new Set(['bin', 'obj', '.git', 'node_modules', '.vs', '.idea']);
+const SKIP_DIRS = ignoredDirSet();
 
 export interface XamlUse { el: string; ev: string; line: number }
 export interface XamlInfo { names: number; uses: Map<string, XamlUse[]> }

@@ -7,8 +7,8 @@ export async function readText(fs: FileSystemService, path: string): Promise<str
   return decoder.decode(await fs.readBytes(path));
 }
 
-export async function writeText(fs: FileSystemService, path: string, text: string): Promise<void> {
-  await fs.writeBytes(path, encoder.encode(text));
+export async function writeText(fs: FileSystemService, path: string, text: string, opts?: { atomic?: boolean }): Promise<void> {
+  await fs.writeBytes(path, encoder.encode(text), opts);
 }
 
 export async function exists(fs: FileSystemService, path: string): Promise<boolean> {

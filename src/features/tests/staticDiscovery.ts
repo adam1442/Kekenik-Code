@@ -5,10 +5,11 @@ import type { ProjectModel } from '@/features/project/types';
 import { getSetting } from '@/features/settings/api';
 import { detectFrameworks, scanText } from './scan';
 import type { ProjectTests } from './types';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 export { detectFrameworks, owningTestProject, replaceFileEntries, scanText } from './scan';
 
-const SKIP_DIRS = new Set(['bin', 'obj', 'node_modules', '.git', '.vs', '.idea', 'packages', 'TestResults']);
+const SKIP_DIRS = ignoredDirSet('packages', 'TestResults');
 
 const yieldMain = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 

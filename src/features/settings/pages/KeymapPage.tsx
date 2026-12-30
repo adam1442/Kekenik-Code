@@ -1,4 +1,4 @@
-import { overlayDoc } from '@/ui/overlayDoc';
+import { downloadText, pickTextFile } from '@/ui/fileTransfer';
 import { useMemo, useState } from 'react';
 import { listActions } from '@/actions/registry';
 import { KEYMAP_SCHEMES, type KeymapScheme } from '@/actions/types';
@@ -9,13 +9,6 @@ import { Button } from '@/ui/Button';
 import { Select } from '@/ui/Select';
 import { VirtualList } from '@/ui/VirtualList';
 import { KeyCapture } from '../SettingsForm';
-
-function download(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const a = overlayDoc().createElement('a');
-  a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
 
 export default function KeymapPage() {
   const scheme = useKeymap((s) => s.scheme);
@@ -45,14 +38,12 @@ export default function KeymapPage() {
         <label>Keymap:&nbsp;</label>
         <Select aria-label="Keymap scheme" value={scheme} onChange={(v) => useKeymap.getState().setScheme(v as KeymapScheme)} options={KEYMAP_SCHEMES.map((s) => ({ value: s, label: SCHEME_TITLES[s] }))} />
         <input className="input" style={{ flex: 1, minWidth: 140 }} type="search" aria-label="Filter actions" placeholder="Search actions or shortcuts" value={q} onChange={(e) => setQ(e.target.value)} />
-        <Button onClick={() => download('kekenik-keymap.json', JSON.stringify(exportKeymap(), null, 2))}>Export</Button>
+        <Button onClick={() => downloadText('kekenik-keymap.json', JSON.stringify(exportKeymap(), null, 2))}>Export</Button>
         <Button onClick={() => {
-          const input = overlayDoc().createElement('input'); input.type = 'file'; input.accept = '.json';
-          input.onchange = () => void input.files?.[0]?.text().then((t) => {
+          pickTextFile('.json', (t) => {
             try { const f = JSON.parse(t) as KeymapFile; if (f.version !== 1) throw new Error('Unsupported keymap file version'); useKeymap.getState().importFile(f); notify({ kind: 'success', title: 'Keymap imported' }); }
             catch (err) { notify({ kind: 'error', title: 'Import failed', message: err instanceof Error ? err.message : String(err) }); }
           });
-          input.click();
         }}>Import</Button>
         <Button onClick={() => useKeymap.getState().resetAll()}>Reset scheme</Button>
       </div>

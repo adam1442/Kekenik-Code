@@ -3,7 +3,6 @@ import { fileURLToPath } from "url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { viteSingleFile } from "vite-plugin-singlefile";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,7 +11,7 @@ const __dirname = path.dirname(__filename);
 export default defineConfig({
   // Relative asset URLs: the Tauri build serves dist/ from a custom protocol, not from "/".
   base: "./",
-  plugins: [react(), tailwindcss(), viteSingleFile()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
@@ -30,7 +29,9 @@ export default defineConfig({
   build: {
     // Oldest WebView2 we care about is a Chromium 105-era Fixed Version runtime.
     target: "chrome105",
-    // The output is one huge inlined HTML file: gzipping it only to print a size wastes time and memory.
+    // Normal Vite code splitting (H-06): dynamic import()s (Monaco features, xterm, profiler, GLSL, ...) stay separate
+    // chunks in dist/assets, which Tauri serves, so they are parsed only when first used. Gzipping every chunk only to
+    // print a size wastes time and memory; `npm run size` / `scripts/check-bundle.mjs` report sizes.
     reportCompressedSize: false,
     chunkSizeWarningLimit: 100000,
   },

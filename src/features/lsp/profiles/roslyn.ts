@@ -7,11 +7,12 @@ import { roslynOptions, stripLanguagePrefix } from './roslynConfig';
 import { buildLegendMap, ROSLYN_TOKEN_TYPES } from '../semanticLegend';
 import type { ProfileContext, ServerProfile } from './types';
 import type { WorkspaceDescriptor } from '../types';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 /** Fired when Roslyn reports projects that need `dotnet restore` (agent 5 wires this to DotnetService). */
 export const roslynEvents = { projectNeedsRestore: new Emitter<string[]>() };
 
-const IGNORED_DIRS = new Set(['bin', 'obj', '.git', 'node_modules', '.vs', '.idea']);
+const IGNORED_DIRS = ignoredDirSet();
 
 async function findProjects(root: string): Promise<string[]> {
   const fs = (await platformReady).fs;

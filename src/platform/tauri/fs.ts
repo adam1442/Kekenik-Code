@@ -20,8 +20,9 @@ export class TauriFs implements FileSystemService {
 
   async writeBytes(path: string, data: Uint8Array, opts?: { atomic?: boolean }): Promise<void> {
     try {
-      // Raw body + headers: file contents never pass through JSON/base64.
-      await invoke<void>('fs_write_bytes', data, { headers: { path: encodeURIComponent(path), atomic: opts?.atomic ? '1' : '0' } });
+      // Atomic (temp file + replace) unless a caller says `atomic: false`: a crash, power loss or full disk must never
+      // leave a half-written .csproj/.sln behind (M-03). Raw body + headers: file contents never pass through JSON/base64.
+      await invoke<void>('fs_write_bytes', data, { headers: { path: encodeURIComponent(path), atomic: opts?.atomic === false ? '0' : '1' } });
     } catch (e) {
       throw toFsError(e, path);
     }
@@ -93,7 +94,7 @@ export class TauriFs implements FileSystemService {
         notify({ kind: 'warning', title: 'Too many file changes at once', message: 'Some changes may not be shown yet. Use Reload from Disk / refresh the Explorer if the tree looks stale.', timeoutMs: 8000 });
       }
       try {
-        onChange([{ type: 'modified', path: root }]);
+        onChange([{ type: 'modified', path: root, rescan: true }]);
       } catch (e) {
         console.error('[fs.watch] listener threw', e);
       }

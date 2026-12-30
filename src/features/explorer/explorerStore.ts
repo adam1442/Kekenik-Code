@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { ExplorerViewId } from '../project/session';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
 export interface ExplorerOptions {
   alwaysSelectOpened: boolean;
@@ -12,7 +13,7 @@ export interface ExplorerOptions {
 }
 
 export const DEFAULT_OPTIONS: ExplorerOptions = { alwaysSelectOpened: false, showHidden: false, showBinObj: false, nesting: true, sort: 'name', compact: false, showMembers: false };
-export const DEFAULT_HIDDEN_NAMES = ['bin', 'obj', '.vs', '.idea', 'node_modules', '.git'];
+export const DEFAULT_HIDDEN_NAMES = ignoredDirList();
 
 export interface ClipboardState { mode: 'copy' | 'cut'; paths: string[] }
 

@@ -6,6 +6,7 @@ import { Checkbox } from '@/ui/Checkbox';
 import { IconButton } from '@/ui/IconButton';
 import { sidesForRevisions } from '../diffSources';
 import type { ChangedFile } from '../types';
+import { GitErrorPane, gitErrorText } from './GitErrorPane';
 
 interface Props {
   root: string;
@@ -25,6 +26,8 @@ export function ChangedFilesView({ root, a, b, files, layout = 'v' }: Props) {
   const [sides, setSides] = useState<{ left: DiffSide; right: DiffSide } | null>(null);
   const [inline, setInline] = useState(false);
   const [ws, setWs] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const seq = useRef(0);
 
   useEffect(() => setSel(files[0]?.path ?? null), [files]);
@@ -32,14 +35,19 @@ export function ChangedFilesView({ root, a, b, files, layout = 'v' }: Props) {
   useEffect(() => {
     const f = files.find((x) => x.path === sel);
     const mine = ++seq.current;
+    setError(null);
     if (!f) {
       setSides(null);
       return;
     }
     void sidesForRevisions(root, a, b, f).then((s) => {
       if (mine === seq.current) setSides(s);
-    }).catch(() => mine === seq.current && setSides(null));
-  }, [sel, files, root, a, b]);
+    }).catch((e) => {
+      if (mine !== seq.current) return;
+      setSides(null);
+      setError(gitErrorText(e));
+    });
+  }, [sel, files, root, a, b, attempt]);
 
   return (
     <div className={`git-cfv ${layout}`}>
@@ -60,7 +68,7 @@ export function ChangedFilesView({ root, a, b, files, layout = 'v' }: Props) {
           <IconButton icon="structure" size="sm" title={inline ? 'Side-by-Side' : 'Inline'} active={inline} onClick={() => setInline((v) => !v)} />
           <Checkbox checked={ws} onChange={setWs} label="Ignore whitespace" />
         </div>
-        {sides ? <DiffView left={sides.left} right={sides.right} sideBySide={!inline} ignoreWhitespace={ws} /> : <div className="git-dim pad">Select a file to see its diff</div>}
+        {error !== null ? <GitErrorPane title="Could not load the diff" message={error} onRetry={() => setAttempt((n) => n + 1)} /> : sides ? <DiffView left={sides.left} right={sides.right} sideBySide={!inline} ignoreWhitespace={ws} /> : <div className="git-dim pad">Select a file to see its diff</div>}
       </div>
     </div>
   );

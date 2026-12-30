@@ -1,5 +1,6 @@
 import type { PtyHandle, PtyOptions, PtyService, ShellProfile, Unsubscribe } from '../types';
 import { base64ToBytes, EventRouter, invoke, newId } from './core';
+import { ExitLatch } from './exitLatch';
 
 interface DataPayload { id: string; data: string }
 interface ExitPayload { id: string; code: number | null }
@@ -19,10 +20,9 @@ class NativePty implements PtyHandle {
   pid?: number;
   private readonly decoder = new TextDecoder('utf-8'); // streaming: multi-byte characters may span events
   private readonly dataSubs = new Set<(d: string) => void>();
-  private readonly exitSubs = new Set<(c: number | null) => void>();
   private backlog: string[] | null = [];
   private backlogChars = 0;
-  private exitCode: number | null | undefined;
+  private readonly exit = new ExitLatch();
   private offs: Unsubscribe[] = [];
   // writes are coalesced per tick and sent one at a time, so keystrokes can never be reordered
   private pendingInput = '';
@@ -60,16 +60,14 @@ class NativePty implements PtyHandle {
   }
 
   private finish(code: number | null): void {
-    if (this.exitCode !== undefined) return;
+    if (this.exit.done) return;
     this.pushData(this.decoder.decode()); // flush a dangling partial character
-    this.exitCode = code;
     this.detach(); // the exit event is emitted after the last data event
-    for (const s of [...this.exitSubs]) s(code);
-    this.exitSubs.clear();
+    this.exit.fire(code);
   }
 
   write(data: string): void {
-    if (this.exitCode !== undefined || !data) return;
+    if (this.exit.done || !data) return;
     this.pendingInput += data;
     if (!this.writing) {
       this.writing = true;
@@ -79,7 +77,7 @@ class NativePty implements PtyHandle {
 
   private async flushInput(): Promise<void> {
     try {
-      while (this.pendingInput && this.exitCode === undefined) {
+      while (this.pendingInput && !this.exit.done) {
         const data = this.pendingInput;
         this.pendingInput = '';
         await invoke<void>('pty_write', { id: this.id, data }).catch(() => undefined); // session ended mid-write
@@ -90,7 +88,7 @@ class NativePty implements PtyHandle {
   }
 
   resize(cols: number, rows: number): void {
-    if (this.exitCode !== undefined) return;
+    if (this.exit.done) return;
     const c = Math.max(1, Math.floor(cols));
     const r = Math.max(1, Math.floor(rows));
     const key = `${c}x${r}`;
@@ -100,7 +98,7 @@ class NativePty implements PtyHandle {
   }
 
   kill(): void {
-    if (this.exitCode !== undefined) return;
+    if (this.exit.done) return;
     void invoke<void>('pty_kill', { id: this.id }).catch(() => undefined); // the exit event follows and detaches
   }
 
@@ -116,13 +114,7 @@ class NativePty implements PtyHandle {
   }
 
   onExit(cb: (code: number | null) => void): Unsubscribe {
-    if (this.exitCode !== undefined) {
-      const code = this.exitCode;
-      queueMicrotask(() => cb(code));
-      return () => undefined;
-    }
-    this.exitSubs.add(cb);
-    return () => void this.exitSubs.delete(cb);
+    return this.exit.onExit(cb);
   }
 }
 

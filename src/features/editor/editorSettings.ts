@@ -1,6 +1,7 @@
 import type { editor } from 'monaco-editor';
 import { useMemo } from 'react';
 import { useSettings } from '@/state/settings.store';
+import { resolveSettings } from '@/features/settings/coerce';
 
 /**
  * Declarative editor settings. Agent 8 renders the Settings UI from `EDITOR_SETTING_DEFS`; values live in the shared
@@ -50,7 +51,6 @@ export const EDITOR_SETTING_DEFS: readonly SettingDef[] = [
   S('rulers', '', 'Rulers', 'Comma separated columns, e.g. 100,120.', 'Appearance'),
   B('mouseWheelZoom', false, 'Ctrl+wheel zoom', 'Zoom the editor font with Ctrl + mouse wheel.', 'Appearance'),
   B('showBreadcrumbs', true, 'Show breadcrumbs', 'Show the path + symbol breadcrumbs row above the editor.', 'Appearance'),
-  B('formatOnSave', false, 'Format on save', 'Run the registered document formatter before saving.', 'Save'),
   E('autosave', 'onBlur', ['off', 'onBlur', 'afterDelay'], 'Autosave', 'When to save modified files automatically.', 'Save'),
   N('autosaveDelay', 3, 1, 600, 'Autosave delay (s)', 'Idle seconds before saving when autosave is "afterDelay".', 'Save'),
   B('trimWhitespace', false, 'Trim trailing whitespace on save', 'Used when .editorconfig does not specify trim_trailing_whitespace.', 'Save'),
@@ -94,7 +94,6 @@ export interface EditorSettings {
   rulers: string;
   mouseWheelZoom: boolean;
   showBreadcrumbs: boolean;
-  formatOnSave: boolean;
   autosave: 'off' | 'onBlur' | 'afterDelay';
   autosaveDelay: number;
   trimWhitespace: boolean;
@@ -120,21 +119,7 @@ export const EDITOR_DEFAULTS = Object.fromEntries(EDITOR_SETTING_DEFS.map((d) =>
 
 /** Merge stored overrides over defaults, validating type, enum membership and numeric range. */
 export function resolveEditorSettings(values: Record<string, unknown>): EditorSettings {
-  const out: Record<string, unknown> = {};
-  for (const d of EDITOR_SETTING_DEFS) {
-    const v = values[d.key];
-    let ok = false;
-    if (d.type === 'boolean') ok = typeof v === 'boolean';
-    else if (d.type === 'string') ok = typeof v === 'string';
-    else if (d.type === 'enum') ok = typeof v === 'string' && !!d.enum?.includes(v);
-    else if (typeof v === 'number' && Number.isFinite(v)) {
-      ok = true;
-      out[d.key.slice(7)] = Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, v));
-      continue;
-    }
-    out[d.key.slice(7)] = ok ? v : d.default;
-  }
-  return out as unknown as EditorSettings;
+  return resolveSettings<EditorSettings>(EDITOR_SETTING_DEFS, values, (d) => d.key.slice(7));
 }
 
 export function getEditorSettings(): EditorSettings {

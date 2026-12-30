@@ -4,9 +4,10 @@ import { useProjects } from '@/features/project/projectStore';
 import { basename, dirname, extname, isUnder, join, relative } from '@/platform/path';
 import { useWorkspace } from '@/state/workspace.store';
 import type { CleanupRequest, CleanupScope } from './types';
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 
 const EXTS = ['.cs', '.xaml'];
-const SKIP = new Set(['bin', 'obj', '.git', 'node_modules', '.vs']);
+const SKIP = ignoredDirSet();
 const CAP = 5000;
 const isProj = (p: string): boolean => /\.(cs|vb|fs)proj$/i.test(p);
 const isSln = (p: string): boolean => /\.(sln|slnx)$/i.test(p);

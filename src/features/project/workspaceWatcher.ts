@@ -3,8 +3,9 @@ import { platformReady } from '@/app/services';
 import { Emitter } from '@/core/events';
 import { normalizeKey } from '@/platform/path';
 import type { FsChange, Unsubscribe } from '@/platform/types';
+import { ignoredDirList } from '@/platform/ignoredDirs';
 
-export const WATCH_IGNORE = ['.git', 'node_modules', '.vs', '.idea', 'bin', 'obj'];
+export const WATCH_IGNORE = ignoredDirList();
 const BATCH_MS = 150;
 
 const emitter = new Emitter<FsChange[]>();

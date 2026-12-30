@@ -8286,7 +8286,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 35
+      "order": 34
     },
     {
       "key": "editor.autoGenerics",
@@ -8301,7 +8301,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 33
+      "order": 32
     },
     {
       "key": "editor.autoParens",
@@ -8316,7 +8316,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 31
+      "order": 30
     },
     {
       "key": "editor.autosave",
@@ -8336,7 +8336,7 @@
       ],
       "multiline": false,
       "group": "Save",
-      "order": 21
+      "order": 20
     },
     {
       "key": "editor.autosaveDelay",
@@ -8353,7 +8353,7 @@
       "max": 600,
       "multiline": false,
       "group": "Save",
-      "order": 22
+      "order": 21
     },
     {
       "key": "editor.autoSemicolon",
@@ -8368,7 +8368,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 32
+      "order": 31
     },
     {
       "key": "editor.bidiMode",
@@ -8387,7 +8387,7 @@
       ],
       "multiline": false,
       "group": "Persian",
-      "order": 29
+      "order": 28
     },
     {
       "key": "editor.bracketColorization",
@@ -8462,7 +8462,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Save",
-      "order": 24
+      "order": 23
     },
     {
       "key": "editor.folding",
@@ -8512,21 +8512,6 @@
       "order": 2
     },
     {
-      "key": "editor.formatOnSave",
-      "type": "boolean",
-      "default": false,
-      "title": "Format on save",
-      "description": "Run the registered document formatter before saving.",
-      "category": [
-        "Editor",
-        "General"
-      ],
-      "scope": "workspace",
-      "multiline": false,
-      "group": "Save",
-      "order": 20
-    },
-    {
       "key": "editor.formatOnSemicolon",
       "type": "boolean",
       "default": true,
@@ -8539,7 +8524,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 36
+      "order": 35
     },
     {
       "key": "editor.hugeFileMb",
@@ -8556,7 +8541,7 @@
       "max": 500,
       "multiline": false,
       "group": "Performance",
-      "order": 26
+      "order": 25
     },
     {
       "key": "editor.insertSpaces",
@@ -8588,7 +8573,7 @@
       "max": 200,
       "multiline": false,
       "group": "Performance",
-      "order": 25
+      "order": 24
     },
     {
       "key": "editor.ligatures",
@@ -8657,7 +8642,7 @@
       "max": 500,
       "multiline": false,
       "group": "Performance",
-      "order": 27
+      "order": 26
     },
     {
       "key": "editor.minimap",
@@ -8722,7 +8707,7 @@
       ],
       "multiline": false,
       "group": "Persian",
-      "order": 28
+      "order": 27
     },
     {
       "key": "editor.renderWhitespace",
@@ -8789,7 +8774,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Persian",
-      "order": 30
+      "order": 29
     },
     {
       "key": "editor.smartEnter",
@@ -8804,7 +8789,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 34
+      "order": 33
     },
     {
       "key": "editor.smartIndent",
@@ -8819,7 +8804,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 37
+      "order": 36
     },
     {
       "key": "editor.smartSemicolon",
@@ -8834,7 +8819,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 38
+      "order": 37
     },
     {
       "key": "editor.smoothScrolling",
@@ -8879,7 +8864,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Editing intelligence",
-      "order": 39
+      "order": 38
     },
     {
       "key": "editor.tabSize",
@@ -8911,7 +8896,7 @@
       "scope": "workspace",
       "multiline": false,
       "group": "Save",
-      "order": 23
+      "order": 22
     },
     {
       "key": "editor.wordWrap",
@@ -9320,7 +9305,7 @@
         "Editor",
         "Code Cleanup"
       ],
-      "scope": "app",
+      "scope": "workspace",
       "enum": [
         "off",
         "lsp",
@@ -9692,9 +9677,10 @@
       "default": [
         "bin",
         "obj",
-        ".git",
+        ".vs",
+        ".idea",
         "node_modules",
-        ".vs"
+        ".git"
       ],
       "title": "Ignored folders / patterns",
       "category": [

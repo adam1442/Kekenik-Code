@@ -1,3 +1,4 @@
+import { APP_VERSION } from '@/app/version';
 import type { CancellationToken } from '@/core/async';
 import { Emitter } from '@/core/events';
 import { createLogger } from '@/core/log';
@@ -271,7 +272,7 @@ export class LspClient {
       'initialize',
       {
         processId: null,
-        clientInfo: { name: 'Kekenik Code', version: '0.3.0' },
+        clientInfo: { name: 'Kekenik Code', version: APP_VERSION },
         locale: 'en',
         rootPath: null,
         rootUri,

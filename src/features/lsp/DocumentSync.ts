@@ -2,7 +2,7 @@ import { isDecompiledCachePath } from '@/features/decompile/virtualDocs';
 import type * as M from 'monaco-editor';
 import { Emitter } from '@/core/events';
 import { createLogger } from '@/core/log';
-import { docEvents } from '@/features/editor/service/documents';
+import { saveEvents } from '@/features/editor/service/saveService';
 import { normalizeKey } from '@/platform/path';
 import { modelPath, toLspRange, wireUri } from './adapters/convert';
 import type { LspClient } from './LspClient';
@@ -24,9 +24,7 @@ export function contentChangesFor(model: M.editor.ITextModel, e: M.editor.IModel
 }
 
 /**
- * Keeps the server's view of open documents identical to the Monaco models.
- * Monaco's `changes` are relative to the pre-event text and non-overlapping; LSP applies them sequentially, so they are
- * sent sorted by offset DESCENDING (later edits first never shift earlier ones). Ties or huge lists fall back to full text.
+ * Keeps the server's view of open documents identical to the Monaco models (the change ordering is described above).
  */
 export class DocumentSync {
   readonly onDidOpen = new Emitter<M.editor.ITextModel>();
@@ -34,7 +32,7 @@ export class DocumentSync {
   readonly onDidChange = new Emitter<M.editor.ITextModel>();
   private readonly open = new Map<string, { model: M.editor.ITextModel; sub: M.IDisposable }>();
   private subs: M.IDisposable[] = [];
-  private offDirty: (() => void) | null = null;
+  private offSave: (() => void) | null = null;
   private disposed = false;
   constructor(
     private readonly monaco: typeof M,
@@ -51,11 +49,8 @@ export class DocumentSync {
       ed.onWillDisposeModel((m) => this.close(m)),
       ed.onDidChangeModelLanguage(({ model }) => (this.languages.has(model.getLanguageId()) ? this.maybeOpen(model) : this.close(model))),
     );
-    this.offDirty = docEvents.dirtyChanged.event((doc) => {
-      if (doc.model.isDisposed() || !this.open.has(wireUri(doc.model))) return;
-      if (!doc.model.getAlternativeVersionId || doc.model.getAlternativeVersionId() !== doc.savedVersion) return;
-      this.client.notify('textDocument/didSave', { textDocument: { uri: wireUri(doc.model) }, ...(this.client.wantsSaveText() ? { text: doc.model.getValue() } : {}) });
-    });
+    // Only real saves: `dirtyChanged` also fires when undo or a reload brings the buffer back to the saved version.
+    this.offSave = saveEvents.afterSave.event(({ path }) => this.didSave(path));
     ed.getModels().forEach((m) => this.maybeOpen(m));
   }
 
@@ -82,12 +77,20 @@ export class DocumentSync {
     this.disposed = true;
     this.subs.forEach((s) => s.dispose());
     this.subs = [];
-    this.offDirty?.();
+    this.offSave?.();
     for (const { model, sub } of this.open.values()) {
       sub.dispose();
       this.onDidClose.fire(model);
     }
     this.open.clear();
+  }
+
+  private didSave(path: string): void {
+    const key = normalizeKey(path);
+    const model = this.openModels().find((m) => normalizeKey(modelPath(m)) === key);
+    if (!model || model.isDisposed()) return;
+    // The buffer, not the written bytes: it is what the server already has, even if the user typed during the write.
+    this.client.notify('textDocument/didSave', { textDocument: { uri: wireUri(model) }, ...(this.client.wantsSaveText() ? { text: model.getValue() } : {}) });
   }
 
   private maybeOpen(model: M.editor.ITextModel): void {

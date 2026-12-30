@@ -15,6 +15,8 @@ export interface InstallOptions {
   dotnetPath?: string;
   /** Re-download (Roslyn) / `dotnet tool update` (csharp-ls) even when a valid install exists. */
   force?: boolean;
+  /** Roslyn: take the newest NuGet release instead of the tested version pinned (with its SHA-512) in the app. Off by default. */
+  latest?: boolean;
   onProgress?(text: string, status: LspInstallStatus): void;
 }
 
@@ -31,6 +33,7 @@ export async function installServer(platform: Platform, serverId: LspServerId, o
   let lastState = '';
   const done = await prov.install(serverId, {
     force: o.force,
+    latest: o.latest,
     dotnetPath: o.dotnetPath,
     onProgress: (s) => {
       o.onProgress?.(progressText(name, s), s);
