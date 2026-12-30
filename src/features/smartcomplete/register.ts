@@ -6,6 +6,7 @@ import { useSettingsDialog } from '@/features/settings/dialogStore';
 import { statusBarWidgets } from '@/shell/statusBarWidgets';
 import { getSmartSettings, onSmartChanged, SMART_DEFS } from './settings';
 import { SmartStatusWidget } from './StatusWidget';
+import '@/features/ai/register'; // layer 2 (local model): settings + one lazy subscription
 
 /**
  * Smart Completion, layer 1 (Agent 1): settings page, toggle command, status indicator.

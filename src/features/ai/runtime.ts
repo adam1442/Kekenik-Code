@@ -1,0 +1,48 @@
+import { useSettings } from '@/state/settings.store';
+import { ContextBuilder } from './context';
+import { ModelSource } from './ghostSource';
+import { setAiExtraSources } from './hook';
+import type { LocalBackend } from './providers/local/backend';
+import { LocalProvider } from './providers/local/provider';
+import { getLocalSettings } from './providers/local/settings';
+import { TauriLocalBackend } from './providers/local/tauriBackend';
+import { ContextSourceRegistry, ProviderRegistry, ToolRegistry } from './registry';
+import { TaskRouter } from './router';
+
+/** Everything the AI layer owns while it is on. Created lazily by `startAi`, released completely by `stopAi`. */
+export interface AiRuntime {
+  providers: ProviderRegistry;
+  contextSources: ContextSourceRegistry;
+  tools: ToolRegistry;
+  router: TaskRouter;
+  context: ContextBuilder;
+  local: LocalProvider;
+  backend: LocalBackend;
+  modelSource: ModelSource;
+}
+
+let current: AiRuntime | null = null;
+export const getAi = (): AiRuntime | null => current;
+
+/** Wires the local provider into the registry/router and into ghost text. Today only `inlineCompletion` is served. */
+export function startAi(backend: LocalBackend = new TauriLocalBackend()): AiRuntime {
+  if (current) return current;
+  const providers = new ProviderRegistry();
+  const contextSources = new ContextSourceRegistry();
+  const tools = new ToolRegistry();
+  const router = new TaskRouter(providers);
+  const local = new LocalProvider(backend, getLocalSettings);
+  providers.register(local);
+  const modelSource = new ModelSource({ router, settings: getLocalSettings, powerSave: () => useSettings.getState().values['system.powerSave'] === true });
+  current = { providers, contextSources, tools, router, context: new ContextBuilder(contextSources), local, backend, modelSource };
+  setAiExtraSources([modelSource]);
+  return current;
+}
+
+/** Off means off: ghost text loses the source, the model process is stopped, listeners are removed. */
+export async function stopAi(): Promise<void> {
+  const rt = current;
+  current = null;
+  setAiExtraSources([]);
+  if (rt) await rt.providers.disposeAll();
+}

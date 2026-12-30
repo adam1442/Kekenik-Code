@@ -6130,6 +6130,139 @@
       "group": "Diagnostics"
     },
     {
+      "key": "ai.local.context",
+      "type": "number",
+      "default": 4096,
+      "title": "Context size (tokens)",
+      "description": "How much code around the caret the model sees. Larger values need more memory and are slower.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 103,
+      "min": 512,
+      "max": 32768,
+      "step": 512
+    },
+    {
+      "key": "ai.local.enabled",
+      "type": "boolean",
+      "default": false,
+      "title": "Use a local AI model for inline completion",
+      "description": "Adds model-written suggestions to ghost text when the pattern suggestions have nothing. The model runs on this PC only (no network), starts when needed and stops when idle or when this is switched off. Needs the engine and a model (see above).",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 100
+    },
+    {
+      "key": "ai.local.idleMinutes",
+      "type": "number",
+      "default": 10,
+      "title": "Stop the model after being idle",
+      "description": "0 = keep it running. The model unloads and its memory is freed after this many minutes without a request.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 104,
+      "min": 0,
+      "max": 240,
+      "step": 1,
+      "unit": "min"
+    },
+    {
+      "key": "ai.local.maxLines",
+      "type": "number",
+      "default": 6,
+      "title": "Maximum suggestion lines",
+      "description": "Longer model output is cut after this many lines.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 106,
+      "min": 1,
+      "max": 30,
+      "step": 1
+    },
+    {
+      "key": "ai.local.maxTokens",
+      "type": "number",
+      "default": 48,
+      "title": "Maximum suggestion length",
+      "description": "Upper bound of generated tokens per suggestion (about 3 characters each). Short suggestions are much faster.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 105,
+      "min": 8,
+      "max": 256,
+      "step": 8,
+      "unit": "tokens"
+    },
+    {
+      "key": "ai.local.model",
+      "type": "string",
+      "default": "",
+      "title": "Model file",
+      "description": "The model in data/models used for completion. Choose it with the “Use” buttons above.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 101
+    },
+    {
+      "key": "ai.local.threads",
+      "type": "number",
+      "default": 0,
+      "title": "CPU threads",
+      "description": "0 = automatic (half of the logical cores). Fewer threads keep the PC responsive while typing.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 102,
+      "min": 0,
+      "max": 64,
+      "step": 1
+    },
+    {
+      "key": "ai.local.timeoutMs",
+      "type": "number",
+      "default": 6000,
+      "title": "Give up after",
+      "description": "A model that has not answered in this time is skipped for that keystroke (it keeps loading in the background).",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 107,
+      "min": 500,
+      "max": 30000,
+      "step": 500,
+      "unit": "ms"
+    },
+    {
       "key": "appearance.compactMode",
       "type": "boolean",
       "default": false,

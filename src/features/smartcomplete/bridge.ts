@@ -14,6 +14,7 @@ import { useSmartStatus } from './statusStore';
 import { SmartStorage } from './storage';
 import type { StyleValues } from './style/model';
 import { fromEditorConfig, type ResolvedStyle } from './style/resolve';
+import { aiExtraSources } from '@/features/ai/hook';
 
 /**
  * Wires the engine into the real application. Loaded lazily (dynamic import from `register.ts`) and only while
@@ -126,6 +127,7 @@ function applyGhost(s: SmartSettings): void {
         fs: env.fs,
         noteInsertion: (model, text, a, b) => noteInsertion({ id: model.id, getVersionId: () => model.getVersionId(), getLineContent: (l) => model.getLineContent(l) }, text, a, b),
         onCandidates: (sink) => setCandidateSink(sink),
+        extraSources: aiExtraSources,
       });
       if (gen !== ghostGen) { void g.stop(); return; }
       ghost = g;

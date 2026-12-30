@@ -3,6 +3,7 @@ import { platformReady } from '@/app/services';
 import { useSetting } from '@/features/settings/api';
 import { notify } from '@/state/notifications.store';
 import { Button } from '@/ui/Button';
+import { LocalModelPanel } from '@/features/ai/providers/local/ModelPanel';
 import { GhostStats } from './GhostStats';
 import { useSmartStatus } from './statusStore';
 import { DIM_KEYS, DIM_TITLES, OPTION_TITLES, decide, GLOBAL_THRESHOLD, PROJECT_THRESHOLD, type StyleProfile } from './style/model';
@@ -85,6 +86,7 @@ export default function SmartCompletionPage() {
         }}>{confirmReset ? 'Click again to reset everything' : 'Reset learned data'}</Button>
         <Button disabled={!eng} onClick={() => void exportStyle()}>Export…</Button>
       </div>
+      {enabled && <LocalModelPanel />}
       {showGhost && eng && <GhostStats ghost={bridge?.getGhost() ?? null} />}
       {showStyle && snap && (
         <div>

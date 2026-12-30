@@ -75,15 +75,23 @@ export class GhostOrchestrator {
     const onAbort = (): void => gather.abort();
     signal.addEventListener('abort', onAbort, { once: true });
     let raw: Suggestion[] = [];
+    let ranSlow = false;
     try {
-      const lists = await Promise.all(sources.map((s) => this.collect(s, ctx, gather)));
-      raw = lists.flat();
+      const fast = sources.filter((s) => !s.slow);
+      const slow = sources.filter((s) => s.slow);
+      raw = (await Promise.all(fast.map((s) => this.collect(s, ctx, gather)))).flat();
+      // Slow (model-backed) sources are asked only when the cheap pattern sources found nothing worth showing.
+      if (slow.length && !signal.aborted && !this.finish(raw, ctx, style).length) {
+        ranSlow = true;
+        raw = raw.concat((await Promise.all(slow.map((s) => this.collect(s, ctx, gather)))).flat());
+      }
     } finally {
       signal.removeEventListener('abort', onAbort);
       this.live.delete(gather);
     }
     if (signal.aborted || this.disposed) return [];
     const items = this.finish(raw, ctx, style);
+    if (ranSlow && !items.length) return items; // a model that timed out (cold start) must not poison the cache
     this.cache.set(key, { at: this.now(), items });
     if (this.cache.size > CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string);
     return items.map((x) => ({ ...x }));
@@ -93,7 +101,7 @@ export class GhostOrchestrator {
 
   private async collect(source: SuggestionSource, ctx: CompletionContext, gather: AbortController): Promise<Suggestion[]> {
     const out: Suggestion[] = [];
-    const budget = this.deps.sourceBudgetMs ?? 150;
+    const budget = source.budgetMs ?? this.deps.sourceBudgetMs ?? 150;
     const child = new AbortController();
     const link = (): void => child.abort();
     gather.signal.addEventListener('abort', link, { once: true });

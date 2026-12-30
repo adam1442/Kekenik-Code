@@ -82,5 +82,9 @@ export interface Suggestion {
 export interface SuggestionSource {
   id: string;
   isEnabled(): boolean;
+  /** Model-backed / expensive: asked only when the cheap sources found nothing (layer 2). */
+  slow?: boolean;
+  /** Own time budget in ms (default: the orchestrator's `sourceBudgetMs`). */
+  budgetMs?: number;
   provide(ctx: CompletionContext, signal: AbortSignal): AsyncIterable<Suggestion>;
 }

@@ -334,6 +334,19 @@ jobs:
         continue-on-error: true
         run: cargo clippy --locked --all-targets
 
+  # The pinned llama.cpp engine + the smallest catalog model, exactly as the application provisions them: SHA-256 against the
+  # catalog, unpack, run, 127.0.0.1 + API key, /infill. (The Rust unit tests of src-tauri/src/ai run in the `rust` job above.)
+  ai-engine-smoke:
+    name: ai engine smoke (windows)
+    needs: lint-workflows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download, verify, start and query the pinned engine
+        shell: pwsh
+        run: ./scripts/ai-engine-smoke.ps1
+
   desktop-preview:
     needs: lint-workflows
     runs-on: windows-latest
