@@ -6227,9 +6227,9 @@
     {
       "key": "ai.local.langXaml",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "title": "Suggest in XAML files",
-      "description": "Model suggestions in .xaml files.",
+      "description": "Not available in this version: model suggestions are made in C# files only.",
       "category": [
         "Editor",
         "Smart Completion"
