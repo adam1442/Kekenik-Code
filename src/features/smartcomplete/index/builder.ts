@@ -1,3 +1,4 @@
+import { ignoredDirSet } from '@/platform/ignoredDirs';
 import { isGeneratedPath } from '../style/analyze';
 import type { ProjectIndex } from './projectIndex';
 
@@ -16,7 +17,8 @@ export interface BuilderDeps {
   clearTimer?(h: unknown): void;
 }
 
-const SKIP_DIRS = new Set(['bin', 'obj', '.git', '.vs', '.idea', 'node_modules', 'packages', 'testresults', '.svn', 'artifacts']);
+/** The application-wide list of directories that are never scanned (D-01), plus a few that only matter for .NET sources. */
+const SKIP_DIRS = ignoredDirSet('packages', 'testresults', '.svn', 'artifacts');
 export const MAX_FILES = 4000;
 export const MAX_FILE_CHARS = 256_000;
 const TICK_MS = 12;

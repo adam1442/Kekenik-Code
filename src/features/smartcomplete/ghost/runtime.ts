@@ -55,6 +55,7 @@ export class GhostRuntime {
   private lastIndexed = new Map<string, string>();
   private stopped = false;
   private mode: 'project' | 'file';
+  private readonly resetHook = (): Promise<void> => this.resetBehavior();
 
   private constructor(private readonly deps: RuntimeDeps, behavior: BehaviorStats) {
     this.behavior = behavior;
@@ -93,6 +94,7 @@ export class GhostRuntime {
       onAccepted: (model, text, a, b) => deps.noteInsertion(model, text, a, b),
     });
     deps.onCandidates((labels) => this.candidates.add(labels));
+    deps.engine.resetHooks.add(this.resetHook);
     this.configure();
   }
 
@@ -192,6 +194,7 @@ export class GhostRuntime {
     this.provider?.dispose();
     this.provider = null;
     this.deps.onCandidates(null);
+    this.deps.engine.resetHooks.delete(this.resetHook);
     this.stopIndexing();
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;

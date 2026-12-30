@@ -59,15 +59,16 @@ describe('GhostRuntime + Monaco adapter', () => {
     const fs = memFs();
     const m = fakeMonaco();
     const { sources, live } = noSubs();
+    const hooks = new Set<() => void | Promise<void>>();
     let sink: ((l: string[]) => void) | null = null;
     const noted: unknown[][] = [];
     settings = { ...settings, ...over };
     const rt = await GhostRuntime.start({
-      monaco: m.monaco, engine: { resolve: () => ({ values: ALLMAN }) } as never, storage: new SmartStorage(fs, 'C:/app/data/smartcomplete'), sources,
+      monaco: m.monaco, engine: { resolve: () => ({ values: ALLMAN }), resetHooks: hooks } as never, storage: new SmartStorage(fs, 'C:/app/data/smartcomplete'), sources,
       settings: () => settings, powerSave: () => false, fs: { readDir: async () => [], readBytes: async () => new Uint8Array() },
       noteInsertion: (...a) => { noted.push(a); }, onCandidates: (s) => { sink = s; },
     });
-    return { rt, m, fs, live, noted, sink: () => sink };
+    return { rt, m, fs, live, noted, hooks, sink: () => sink };
   }
   const call = async (m: ReturnType<typeof fakeMonaco>, text: string, line: number, col: number, over: Record<string, unknown> = {}) => {
     const prov = m.providers[0].p;
@@ -167,6 +168,20 @@ describe('GhostRuntime + Monaco adapter', () => {
     expect(model.listeners).toHaveLength(0); // tracking window closed
     await rt.stop();
     expect(model.listeners).toHaveLength(0);
+  });
+  it('"Reset learned data" also clears the behaviour statistics (and the hook is removed on stop)', async () => {
+    const { rt, m, fs, hooks } = await start();
+    const { res, prov } = await call(m, SRC, 5, 9);
+    prov.handleItemDidShow(res, res.items[0]);
+    await rt.flush();
+    expect(rt.behavior.snapshot().sources.guard.shown).toBe(1);
+    expect([...fs.files.keys()].some((k) => k.endsWith('behavior.json'))).toBe(true);
+    expect(hooks.size).toBe(1);
+    for (const h of hooks) await h();
+    expect(rt.behavior.snapshot().sources).toEqual({});
+    expect([...fs.files.keys()].some((k) => k.endsWith('behavior.json'))).toBe(false);
+    await rt.stop();
+    expect(hooks.size).toBe(0);
   });
   it('Roslyn candidates reach the symbol gate; stop() frees index, cache, candidates and removes every hook', async () => {
     const { rt, m, live, sink } = await start({ projectIndex: true });

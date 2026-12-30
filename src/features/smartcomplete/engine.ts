@@ -67,6 +67,8 @@ export class SmartEngine {
   lastError: string | null = null;
 
   constructor(private readonly deps: EngineDeps) {}
+  /** Other parts (ghost text behaviour statistics) register here to be cleared by "Reset learned data". */
+  readonly resetHooks = new Set<() => void | Promise<void>>();
   /** Shared storage (ghost text keeps its behaviour statistics next to the style profile). */
   get storage(): SmartStorage { return this.deps.storage; }
 
@@ -216,6 +218,7 @@ export class SmartEngine {
     }
     if (scope === 'all' || scope === 'accept') { this.accept = emptyAccept(); this.dirty.accept = false; await storage.remove(ACCEPT_FILE); }
     this.suggested.clear();
+    if (scope === 'all') for (const h of [...this.resetHooks]) { try { await h(); } catch (e) { this.lastError = String(e); } }
   }
 
   exportJson(): string {

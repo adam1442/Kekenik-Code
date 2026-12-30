@@ -12482,7 +12482,7 @@
       "type": "boolean",
       "default": true,
       "title": "Learn from accepted / rejected suggestions",
-      "description": "Counts (never code) how often each kind of suggestion is accepted, partly accepted, rejected or edited right after accepting, and shows what you accept more often. Local only.",
+      "description": "Counts (never code) how often each kind of suggestion is accepted, partly accepted, rejected or edited right after accepting, and favours what you accept more often. Local only.",
       "category": [
         "Editor",
         "Smart Completion"
