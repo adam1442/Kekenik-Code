@@ -105,7 +105,7 @@ fn env_proxy() -> bool {
 
 pub fn agent() -> ureq::Agent {
     let mut b = ureq::AgentBuilder::new()
-        .redirects(5)
+        .redirects(0) // followed by hand in `get`: a redirect from https to plain http (or to another scheme) is refused
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(30))
         .user_agent(concat!("KekenikCode/", env!("CARGO_PKG_VERSION")));
@@ -127,6 +127,69 @@ pub fn agent() -> ureq::Agent {
 // Download
 // ------------------------------------------------------------------------------------------
 
+/// Where a redirect may lead. `https://` targets, scheme-relative (`//host/x`), path-absolute (`/x`) and relative locations are
+/// followed; a downgrade from https to `http://` and any other scheme (`ftp:`, `file:` ...) are refused. (Plain `http://` is only
+/// followed when the download itself started on `http://` - the unit tests use a loopback address.)
+pub fn redirect_target(current: &str, location: &str) -> Result<String, String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return Err("the server sent an empty redirect".into());
+    }
+    let cur_https = current.to_ascii_lowercase().starts_with("https://");
+    let lower = loc.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return Ok(loc.to_string());
+    }
+    if lower.starts_with("http://") {
+        return if cur_https { Err(format!("refusing a redirect from https to plain http ({loc})")) } else { Ok(loc.to_string()) };
+    }
+    if loc.contains("://") || lower.starts_with("data:") || lower.starts_with("file:") || lower.starts_with("javascript:") {
+        return Err(format!("refusing a redirect to an unsupported address ({loc})"));
+    }
+    let scheme = if cur_https { "https" } else { "http" };
+    if let Some(rest) = loc.strip_prefix("//") {
+        return Ok(format!("{scheme}://{rest}"));
+    }
+    let after_scheme = current.find("://").map(|i| i + 3).unwrap_or(0);
+    let path_start = current[after_scheme..].find('/').map(|i| after_scheme + i).unwrap_or(current.len());
+    if loc.starts_with('/') {
+        return Ok(format!("{}{}", &current[..path_start], loc));
+    }
+    let no_query = current.split(['?', '#']).next().unwrap_or(current);
+    let dir_end = no_query.rfind('/').filter(|i| *i >= path_start).map(|i| i + 1).unwrap_or(no_query.len());
+    let base = if dir_end == no_query.len() && !no_query.ends_with('/') { format!("{no_query}/") } else { no_query[..dir_end].to_string() };
+    Ok(format!("{base}{loc}"))
+}
+
+/// One GET (with a `Range` header when resuming) that follows at most 5 redirects through `redirect_target`.
+fn get(agent: &ureq::Agent, url: &str, existing: u64, part: &Path) -> Result<ureq::Response, DlError> {
+    let mut cur = url.to_string();
+    for _ in 0..=5 {
+        let mut req = agent.get(&cur);
+        if existing > 0 {
+            req = req.set("Range", &format!("bytes={existing}-"));
+        }
+        let resp = match req.call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(416, _)) => {
+                let _ = fs::remove_file(part);
+                return Err(DlError::Retry("the partial download was rejected by the server; restarting".into()));
+            }
+            Err(ureq::Error::Status(code, _)) if code >= 500 || code == 429 => return Err(DlError::Retry(format!("server answered HTTP {code}"))),
+            Err(ureq::Error::Status(code, _)) => return Err(DlError::Fatal(format!("HTTP {code} from {cur}"))),
+            Err(ureq::Error::Transport(t)) => return Err(DlError::Retry(format!("network error: {t}"))),
+        };
+        if !matches!(resp.status(), 301 | 302 | 303 | 307 | 308) {
+            return Ok(resp);
+        }
+        let Some(loc) = resp.header("Location") else {
+            return Err(DlError::Fatal(format!("the server answered HTTP {} without a location", resp.status())));
+        };
+        cur = redirect_target(&cur, loc).map_err(DlError::Fatal)?;
+    }
+    Err(DlError::Fatal("too many redirects".into()))
+}
+
 fn attempt(agent: &ureq::Agent, url: &str, part: &Path, expected: u64, cancel: &AtomicBool, report: &mut dyn FnMut(u64, u64)) -> Result<(), DlError> {
     let existing = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
     if expected > 0 && existing == expected {
@@ -137,20 +200,7 @@ fn attempt(agent: &ureq::Agent, url: &str, part: &Path, expected: u64, cancel: &
         let _ = fs::remove_file(part);
     }
     let existing = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-    let mut req = agent.get(url);
-    if existing > 0 {
-        req = req.set("Range", &format!("bytes={existing}-"));
-    }
-    let resp = match req.call() {
-        Ok(r) => r,
-        Err(ureq::Error::Status(416, _)) => {
-            let _ = fs::remove_file(part);
-            return Err(DlError::Retry("the partial download was rejected by the server; restarting".into()));
-        }
-        Err(ureq::Error::Status(code, _)) if code >= 500 || code == 429 => return Err(DlError::Retry(format!("server answered HTTP {code}"))),
-        Err(ureq::Error::Status(code, _)) => return Err(DlError::Fatal(format!("HTTP {code} from {url}"))),
-        Err(ureq::Error::Transport(t)) => return Err(DlError::Retry(format!("network error: {t}"))),
-    };
+    let resp = get(agent, url, existing, part)?;
     let (mut file, mut received, total) = if resp.status() == 206 {
         let total = resp.header("Content-Range").and_then(|v| v.rsplit('/').next()).and_then(|t| t.trim().parse::<u64>().ok()).unwrap_or(expected);
         let f = OpenOptions::new().append(true).open(part).map_err(|e| DlError::Fatal(format!("cannot open {}: {e}", part.display())))?;
@@ -254,6 +304,22 @@ mod tests {
         assert_eq!(parse_proxy_server("socks=s:1080", "https"), None);
         assert_eq!(parse_proxy_server("  ", "https"), None);
         assert_eq!(parse_proxy_server("http://x:1", "https").as_deref(), Some("http://x:1"));
+    }
+
+    #[test]
+    fn redirects_never_leave_https() {
+        let cur = "https://github.com/o/r/releases/download/b1/x.zip";
+        assert_eq!(redirect_target(cur, "https://objects.githubusercontent.com/a?b=1").unwrap(), "https://objects.githubusercontent.com/a?b=1");
+        assert!(redirect_target(cur, "http://evil.example/x.zip").is_err());
+        assert!(redirect_target(cur, "ftp://evil.example/x.zip").is_err());
+        assert!(redirect_target(cur, "file:///C:/Windows/x").is_err());
+        assert!(redirect_target(cur, "").is_err());
+        assert_eq!(redirect_target(cur, "//cdn.example/y").unwrap(), "https://cdn.example/y");
+        assert_eq!(redirect_target(cur, "/other/z.zip").unwrap(), "https://github.com/other/z.zip");
+        assert_eq!(redirect_target("https://h.example/a/b/c?q=1", "d.bin").unwrap(), "https://h.example/a/b/d.bin");
+        assert_eq!(redirect_target("https://h.example", "d.bin").unwrap(), "https://h.example/d.bin");
+        // a download that started on plain http (tests, loopback) may stay on it
+        assert_eq!(redirect_target("http://127.0.0.1:1/a", "http://127.0.0.1:1/b").unwrap(), "http://127.0.0.1:1/b");
     }
 
     #[test]
