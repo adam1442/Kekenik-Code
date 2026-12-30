@@ -84,6 +84,8 @@ export interface SuggestionSource {
   isEnabled(): boolean;
   /** Model-backed / expensive: asked only when the cheap sources found nothing (layer 2). */
   slow?: boolean;
+  /** Anything besides the code that changes this source's answers (e.g. the selected model). It is part of the orchestrator's cache key, so a changed tag never serves a stale answer. */
+  cacheTag?(): string;
   /** Own time budget in ms (default: the orchestrator's `sourceBudgetMs`). */
   budgetMs?: number;
   provide(ctx: CompletionContext, signal: AbortSignal): AsyncIterable<Suggestion>;

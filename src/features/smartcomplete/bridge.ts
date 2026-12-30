@@ -23,6 +23,7 @@ import { aiExtraSources } from '@/features/ai/hook';
 
 let engine: SmartEngine | null = null;
 let starting: Promise<void> | null = null;
+let stopping: Promise<void> | null = null;
 let rankSubs: { dispose(): void }[] = [];
 let monacoSub: { dispose(): void } | null = null;
 let settingsOff: (() => void) | null = null;
@@ -148,6 +149,9 @@ function applySettings(s: SmartSettings): void {
 export async function enableSmart(): Promise<void> {
   if (engine || starting) return starting ?? undefined;
   starting = (async () => {
+    // Off → on in quick succession: the old engine must have written its data before the new one reads it.
+    if (stopping) await stopping.catch(() => undefined);
+    if (engine) return;
     useSmartStatus.setState({ state: 'starting', message: null });
     try {
       const p = await platformReady;
@@ -168,7 +172,15 @@ export async function enableSmart(): Promise<void> {
       settingsOff = onSmartChanged(applySettings);
       useSmartStatus.setState({ state: 'on', portable: info.portable, engineAllowed: info.portable === true, dataDir: dir, message: info.portable ? null : 'The application folder is not writable, so learned data lives in the fallback data folder (%APPDATA%). Engine downloads stay disabled in this mode.' });
     } catch (e) {
+      // Half-started: nothing may stay subscribed or scheduled.
+      const failed = engine;
       engine = null;
+      settingsOff?.();
+      settingsOff = null;
+      installRanking(false);
+      teardownGhost();
+      ghostEnv = null;
+      await failed?.stop().catch(() => undefined);
       useSmartStatus.setState({ state: 'error', message: `Smart Completion could not start: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
       starting = null;
@@ -178,7 +190,14 @@ export async function enableSmart(): Promise<void> {
 }
 
 /** Removes every listener, hook and timer and frees learned data from memory (files on disk are kept). */
-export async function disableSmart(): Promise<void> {
+export function disableSmart(): Promise<void> {
+  if (stopping) return stopping;
+  const p = teardown().finally(() => { if (stopping === p) stopping = null; });
+  stopping = p;
+  return p;
+}
+
+async function teardown(): Promise<void> {
   if (starting) await starting.catch(() => undefined);
   settingsOff?.();
   settingsOff = null;

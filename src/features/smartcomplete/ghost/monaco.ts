@@ -71,9 +71,12 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
       const ctrl = new AbortController();
       const sub = token.onCancellationRequested(() => ctrl.abort());
       try {
-        const ctx = host.buildContext(model, position, context.triggerKind === monaco.languages.InlineCompletionTriggerKind.Explicit ? 'explicit' : 'auto');
+        const trigger = context.triggerKind === monaco.languages.InlineCompletionTriggerKind.Explicit ? 'explicit' : 'auto';
+        // Debounce first, analyse afterwards: tokenising + indexing the whole file is ~40 ms on a 5000-line file and must not run per keystroke.
+        if (!(await host.orchestrator.settle(trigger, ctrl.signal))) return empty;
+        const ctx = host.buildContext(model, position, trigger);
         if (!ctx) return empty;
-        const list = await host.orchestrator.suggest(ctx, ctrl.signal);
+        const list = await host.orchestrator.suggest(ctx, ctrl.signal, { settled: true });
         if (ctrl.signal.aborted || !list.length) return empty;
         const range = new monaco.Range(position.lineNumber, position.column - ctx.partial.length, position.lineNumber, position.column);
         const items = list.map((s) => {

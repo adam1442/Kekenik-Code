@@ -14,15 +14,19 @@ const wanted = (v: Record<string, unknown>): boolean => v['smart.enabled'] !== f
 
 let running = false;
 let gen = 0;
+// Changes are applied strictly one after another: a quick off → on must not start the new runtime while the old one is still
+// stopping its model process (`ai_stop` would kill the process the new runtime has just asked for).
+let chain: Promise<void> = Promise.resolve();
 function sync(on: boolean): void {
   if (on === running) return;
   running = on;
   const my = ++gen;
-  void import('./runtime').then((rt) => {
+  chain = chain.then(async () => {
+    const rt = await import('./runtime');
     if (my !== gen) return; // superseded by a later change
     if (on) rt.startAi();
-    else void rt.stopAi();
-  });
+    else await rt.stopAi();
+  }).catch(() => undefined);
 }
 
 void platformReady.then(() => {

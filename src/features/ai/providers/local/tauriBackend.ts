@@ -43,7 +43,7 @@ class InfillHub {
         this.unlisten = u;
         if (this.subs.size === 0) this.release();
       }).finally(() => { this.pending = null; });
-      await this.pending;
+      try { await this.pending; } catch (e) { this.subs.delete(id); throw e; } // a failed `listen` must not leave a dead subscriber behind
     }
     return () => {
       this.subs.delete(id);

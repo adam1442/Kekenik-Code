@@ -58,14 +58,26 @@ export class GhostOrchestrator {
     });
   }
 
-  /** Never throws. Resolves to `[]` when cancelled, outside code, or nothing is confident enough. */
-  async suggest(ctx: CompletionContext, signal: AbortSignal): Promise<Suggestion[]> {
+  /**
+   * The debounce on its own. The Monaco adapter waits here *before* it builds the (whole-file) context, so a burst of keystrokes costs
+   * nothing but a timer; only the request that survives the pause is analysed. `false` = cancelled / disposed.
+   */
+  settle(trigger: 'auto' | 'explicit', signal: AbortSignal): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    return this.sleep(trigger === 'explicit' ? 0 : this.deps.delayMs(), signal);
+  }
+
+  /** Never throws. Resolves to `[]` when cancelled, outside code, or nothing is confident enough. `settled`: the caller already waited in `settle()`. */
+  async suggest(ctx: CompletionContext, signal: AbortSignal, opts: { settled?: boolean } = {}): Promise<Suggestion[]> {
     if (this.disposed || signal.aborted || !ctx.inCode) return [];
     const sources = this.deps.sources().filter((s) => { try { return s.isEnabled() && !this.isBenched(s.id); } catch { return false; } });
     if (!sources.length) return [];
-    if (!(await this.sleep(ctx.trigger === 'explicit' ? 0 : this.deps.delayMs(), signal))) return [];
+    if (!opts.settled && !(await this.sleep(ctx.trigger === 'explicit' ? 0 : this.deps.delayMs(), signal))) return [];
+    if (signal.aborted || this.disposed) return [];
     const style = this.deps.style?.(ctx) ?? null;
-    const key = fnv1a(`${ctx.path}|${ctx.before.slice(-600)}|${ctx.after.slice(0, 120)}|${JSON.stringify(style)}|${this.deps.version?.() ?? 0}|${sources.map((s) => s.id).join()}`);
+    const tagOf = (): string => sources.map((s) => s.cacheTag?.() ?? '').join('|');
+    const tag = tagOf();
+    const key = fnv1a(`${ctx.path}|${ctx.before.slice(-600)}|${ctx.after.slice(0, 120)}|${JSON.stringify(style)}|${this.deps.version?.() ?? 0}|${sources.map((s) => s.id + (s.cacheTag ? `:${s.cacheTag()}` : '')).join()}`);
     const hit = this.cache.get(key);
     if (hit && this.now() - hit.at < CACHE_TTL) { this.cache.delete(key); this.cache.set(key, hit); return hit.items.map((x) => ({ ...x })); }
     ctx.style = style ?? undefined;
@@ -91,6 +103,7 @@ export class GhostOrchestrator {
     }
     if (signal.aborted || this.disposed) return [];
     const items = this.finish(raw, ctx, style);
+    if (tagOf() !== tag) return items.map((x) => ({ ...x })); // the model was switched while this answer was being made: show it, never cache it
     if (ranSlow && !items.length) return items; // a model that timed out (cold start) must not poison the cache
     this.cache.set(key, { at: this.now(), items });
     if (this.cache.size > CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string);

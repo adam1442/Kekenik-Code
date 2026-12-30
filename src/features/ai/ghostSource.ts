@@ -40,6 +40,9 @@ export class ModelSource implements SuggestionSource {
   readonly slow = true;
   constructor(private readonly deps: ModelSourceDeps) {}
 
+  /** The selected model and every setting that changes what is generated: switching either never serves a cached answer of the old one. */
+  cacheTag(): string { const s = this.deps.settings(); return `${s.model}|${s.maxTokens}|${s.maxLines}|${s.multiline ? 1 : 0}|${s.context}|${s.relatedCode ? 1 : 0}`; }
+
   get budgetMs(): number { const s = this.deps.settings(); return s.timeoutMs + s.debounceMs; }
 
   isEnabled(): boolean {
