@@ -7,6 +7,12 @@
 
 const SPECIAL = /<\|[a-z_]+\|>|<｜[^｜]+｜>|<fim_[a-z]+>|<empty_output>|<\/?s>/gi;
 
+/** Control characters (everything below U+0020 except tab / CR / LF, and DEL) and lone surrogate halves. Valid source code has none of them. */
+// eslint-disable-next-line no-control-regex
+const UNFIT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+/** True when the model's text cannot be code at all (NUL bytes, escape sequences, broken UTF-16): such an answer is dropped, not repaired. */
+export const isGarbage = (s: string): boolean => UNFIT.test(s);
+
 const braceDepth = (s: string): number => {
   let d = 0;
   for (const ch of s) { if (ch === '{') d++; else if (ch === '}') d--; }
@@ -52,6 +58,7 @@ export interface CleanOptions {
 
 /** Returns the text to show as ghost text (`''` = nothing worth showing). */
 export function cleanCompletion(raw: string, o: CleanOptions): string {
+  if (isGarbage(raw)) return '';
   let t = raw.replace(/\r\n?/g, '\n').replace(SPECIAL, '');
   t = trimToSuffix(t, o.suffix);
   t = limitLines(t, o.maxLines);

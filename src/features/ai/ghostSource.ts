@@ -68,6 +68,10 @@ export class ModelSource implements SuggestionSource {
     const link = (): void => child.abort();
     signal.addEventListener('abort', link, { once: true });
     let raw = '';
+    // A healthy server stops at `maxTokens` (a token is ~2-4 characters); a broken one may not. Past this size the answer is a runaway: stop
+    // reading, show nothing (also keeps the per-chunk scans below from becoming quadratic).
+    const hardCap = Math.max(2000, s.maxTokens * 16);
+    let runaway = false;
     try {
       const related = extraTokens > 0 ? await this.deps.extra!(ctx, child.signal, extraTokens, ctx.offset - prefix.length) : [];
       if (signal.aborted) return;
@@ -75,6 +79,7 @@ export class ModelSource implements SuggestionSource {
       for await (const c of this.deps.router.fim('inlineCompletion', { prefix, suffix, maxTokens: s.maxTokens, temperature: 0, language: xaml ? 'xaml' : 'csharp', path: ctx.path, extra }, child.signal)) {
         if (c.type !== 'text') continue;
         raw += c.text;
+        if (raw.length > hardCap) { runaway = true; child.abort(); break; }
         // Stop generating as soon as the answer is a complete statement / block, or enough lines exist (the model is not asked for more).
         if (raw.split('\n').length > maxLines + 1 || (!s.multiline && raw.includes('\n')) || completeAt(raw) >= 0) { child.abort(); break; }
       }
@@ -87,7 +92,7 @@ export class ModelSource implements SuggestionSource {
       signal.removeEventListener('abort', link);
       child.abort();
     }
-    if (signal.aborted) return;
+    if (signal.aborted || runaway) return;
     const text = this.finish(raw, ctx, suffix, maxLines, s.multiline);
     if (!text) return;
     yield { text: ctx.partial + text, sourceId: this.id, pattern: 'model.fim', confidence: Math.min(0.8, 0.62 + Math.min(text.length, 40) / 200) };

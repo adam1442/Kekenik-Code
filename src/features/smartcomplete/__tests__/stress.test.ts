@@ -105,7 +105,7 @@ describe('stress: malformed input never throws and never stalls', () => {
     });
   }
 
-  it('a 200 000-line file: the typing path must not rescan everything more than a few times', async () => {
+  it('a 200 000-line file: the pure pieces stay bounded (the runtime itself refuses files over 256 k chars before any of this)', async () => {
     const line = '        var item = items.Where(x => x.Id > 0).ToList();\n';
     const text = `class A\n{\n    void M()\n    {\n${line.repeat(200_000)}        items.\n    }\n}\n`;
     const offset = text.indexOf('items.\n    }') + 'items.'.length;
