@@ -6,7 +6,8 @@ import { buildContext } from '../ghost/context';
 import { ProjectIndex } from '../index/projectIndex';
 import { analyzeCs, analyzeXaml } from '../style/analyze';
 import { applyStyle } from '../style/apply';
-import type { StyleValues } from '../style/model';
+import { DIMS, type DimKey, type StyleValues } from '../style/model';
+import { fromEditorConfig, resolveStyle } from '../style/resolve';
 import { orchestrator } from './ghostHarness';
 
 /**
@@ -125,6 +126,25 @@ describe('stress: malformed input never throws and never stalls', () => {
         const { out, ms } = timed(() => applyStyle(text, st));
         expect(typeof out).toBe('string');
         expect(ms, `seed ${SEED + 2} round ${n}`).toBeLessThan(LIMIT_MS);
+      }
+    }
+  });
+
+  it('hostile .editorconfig values never produce an invalid style or throw', () => {
+    const r = rng(SEED + 3);
+    const keys = ['indent_style', 'indent_size', 'tab_width', 'csharp_new_line_before_open_brace', 'csharp_new_line_before_else', 'csharp_new_line_before_catch',
+      'csharp_space_after_keywords_in_control_flow_statements', 'csharp_space_between_parentheses', 'csharp_prefer_braces', 'csharp_style_var_when_type_is_apparent',
+      'csharp_style_implicit_object_creation_when_type_is_apparent', 'csharp_style_namespace_declarations', 'csharp_style_expression_bodied_methods',
+      'dotnet_naming_rule.x.severity', 'dotnet_naming_style.y.capitalization', 'dotnet_naming_symbols.z.applicable_kinds', '__proto__', 'constructor', 'سلام'];
+    const vals = ['true', 'false', 'all', 'none', 'tab', 'space', '2', '4', '-5', '1e9', 'NaN', '', ' ', 'types,methods', 'control_flow_statements', 'file_scoped', 'block_scoped:warning',
+      'pascal_case', 'camel_case', '\u0000', '😀', 'x'.repeat(5000), 'true:suggestion', '{}', 'null'];
+    for (let n = 0; n < ROUNDS * 5; n++) {
+      const raw: Record<string, string> = {};
+      for (let k = 0; k < 1 + Math.floor(r() * 8); k++) raw[keys[Math.floor(r() * keys.length)]] = vals[Math.floor(r() * vals.length)];
+      const ec = fromEditorConfig(raw, r() < 0.3 ? { indent_style: vals[Math.floor(r() * vals.length)], indent_size: vals[Math.floor(r() * vals.length)] } : undefined);
+      const resolved = resolveStyle({ editorconfig: ec }, { defaults: true });
+      for (const [dim, v] of Object.entries(resolved.values)) {
+        expect((DIMS[dim as DimKey] as readonly string[]).includes(v as string), `${dim}=${String(v)} from ${JSON.stringify(raw)}`).toBe(true);
       }
     }
   });
