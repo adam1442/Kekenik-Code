@@ -93,7 +93,7 @@ export class MvvmSource implements SuggestionSource {
       seen.add(b.path);
       if (b.command) {
         const cmd = ctx.project!.commandPattern();
-        yield { text: `public ICommand ${b.path} { get; }`, sourceId: this.id, pattern: 'mvvm.bindingCommand', confidence: cmd ? 0.78 : 0.6 };
+        yield { text: `public ICommand ${b.path} { get; }`, sourceId: this.id, pattern: 'mvvm.bindingCommand', confidence: cmd ? 0.78 : 0.5 };
         return;
       }
       const type = guessType(b.path, b.element, b.prop);

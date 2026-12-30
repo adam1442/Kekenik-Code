@@ -75,7 +75,7 @@ export class BodySource implements SuggestionSource {
     const best = ctx.project.bodies()
       .filter((b) => !(b.type === typeName && b.name === m.name && b.params.length === m.params.length && b.params.every((p, i) => p.type === m.params[i].type)))
       .map((b) => ({ b, s: similarity(cur, b) }))
-      .filter((x) => x.s >= 0.62)
+      .filter((x) => x.s >= 0.6)
       .sort((a, c) => c.s - a.s)
       .slice(0, 2);
     const { members, info: curInfo } = ownerMembers(ctx);
