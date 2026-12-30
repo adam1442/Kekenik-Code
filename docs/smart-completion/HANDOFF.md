@@ -380,3 +380,78 @@ Re-checked, not rewritten: `npx tsc --noEmit` clean, `vitest` of `src/features/a
 * The check covers `x.Member` where the model's first word after the dot is the member; chains (`a.b.C`) are checked only for the first dot after the caret, as before.
 * Weak-PC latency, real `input_extra`, Windows RAM read-out, Explorer launch: see the lists above.
 
+
+---
+
+# Smart Completion — final review (agent 5 of 5: stability, safety, speed) — HANDOFF
+
+Same branch `agent/smart-completion`. Scope: assume the earlier work has bugs, find them, fix them, add no feature. User guide: `docs/smart-completion/README.md`; manual test table: `docs/WINDOWS_TEST_CHECKLIST.md` (last section).
+
+**Merge of `origin/main`:** `origin/main` had no commit that the branch lacked (`git rev-list HEAD..origin/main` = 0 at the start and again at the end), so the merge was a no-op. Re-run `git merge origin/main` if main moves before the PR is merged (shared one-liners: see the list in agent 1's part; regenerate `tests/golden/registries.main.json` if settings change).
+
+## Bugs found and fixed (each has a test unless marked)
+
+| # | Bug | Fix | Where |
+|---|---|---|---|
+| 1 | **Typing path:** `provideInlineCompletions` built the context (tokenise + parse the whole file, `index.setCs` of the open file) on *every keystroke*, before the debounce. Measured on a 4 900-line file: ~11 ms + ~28 ms per keystroke on a fast machine, so several times that on the target. | The adapter now waits in `orchestrator.settle()` (the debounce alone) and builds the context only for the request that survives. A huge open file (> 120 k chars) is re-indexed at most every 3 s. | `ghost/orchestrator.ts`, `ghost/monaco.ts`, `ghost/runtime.ts` |
+| 2 | Ghost-text cache (20 s) was not keyed by the model or its settings: switching model / `maxLines` / `multiline` served the old model's answer; an answer that finished after a switch was cached. | `SuggestionSource.cacheTag()` is part of the key; `ModelSource.cacheTag()` = model + the settings that change output; an answer whose tag changed while it was made is shown once, never cached. | `ghost/types.ts`, `ghost/orchestrator.ts`, `ai/ghostSource.ts` |
+| 3 | `flushSnapshot` cleared the dirty flags first and saved the files in sequence: a full disk / locked file on the first file **lost the learning of the other files and of the failed one**. | Each file is saved on its own; a failed one stays dirty (written after the next observation, no retry loop); the error is still thrown to the caller. | `engine.ts` |
+| 4 | A file written by a **newer schema** or one that could not be read (`io-error`, e.g. antivirus lock) was overwritten by a thinner copy at the next save, although the docs promised "never touched". | The engine skips saving files whose load state is `newer-schema` / `io-error` (learning stays in memory, `lastError` says so). Same for `behavior.json` in the ghost runtime. | `engine.ts`, `ghost/runtime.ts` |
+| 5 | Off → on quickly: the new engine could read the data while the old one was still writing it; a half-started engine (exception in `start`) kept listeners; two `disableSmart()` calls ran twice. | `enableSmart` waits for the running teardown; teardown is a single shared promise; the `catch` path removes ranking hooks, ghost, listeners and stops the engine. | `bridge.ts` |
+| 6 | Layer 2 off → on quickly: the new runtime could start while the old one was still sending `ai_stop`, which would kill the process the new runtime had just asked for. | Changes are applied strictly one after another (promise chain). | `ai/register.ts` |
+| 7 | `InfillHub.subscribe`: when `listen` failed, the request's subscriber stayed in the map forever, so the native listener was never released afterwards. | Removed on failure. | `ai/providers/local/tauriBackend.ts` |
+| 8 | The index builder read a file completely and only then rejected it for being too big (an 80 MB generated `.cs` = 80 MB spike). | Directory entries carry `size`; files > 1.1 MB are not read. | `index/builder.ts` |
+| 9 | (Rust) `ai_open_models_dir` created `models/` in the `%APPDATA%` fallback folder when the application folder was not writable — a write outside the program folder. | `dirs.gate()` first. | `ai/commands.rs` |
+| 10 | (Rust) Importing a model called `con.gguf` / `nul.gguf` produced a Windows device name (creating `con.gguf.part` opens the console; `resolve_model` then refuses it forever). | `sanitize_import_name` prefixes `model_`; tests extended. | `ai/provision.rs` |
+| 11 | (Rust, **precaution, unverified**) `llama-server` gets `-m <absolute path>`; llama.cpp reads `argv` through the ANSI code page on Windows, so a program folder with Persian letters may arrive damaged. | When the path is not ASCII it is passed relative to the engine folder (`..\..\..\models\x.gguf`, ASCII because both live under `data/`); the process already runs with `current_dir = engine folder`. `ascii_model_arg` + unit test. I have **not** confirmed that the pinned build is really affected, only that this form is safe either way. | `ai/server.rs` |
+
+New tests: `smartcomplete/__tests__/robustness.test.ts` (full disk, newer-schema, locked file, 50 start/stop cycles, project closed while queued, huge/unreadable files in the builder, `settle()`, cache tag), `ai/__tests__/robust.test.ts` (20 start/stop cycles of the AI runtime, failing `listen`), Rust unit tests in `server.rs` and `provision.rs` (CI only).
+
+## Contracts added / changed
+
+```ts
+GhostOrchestrator.settle(trigger: 'auto'|'explicit', signal): Promise<boolean>      // the debounce alone; false = cancelled/disposed
+GhostOrchestrator.suggest(ctx, signal, opts?: { settled?: boolean })                  // settled: the caller already waited
+SuggestionSource.cacheTag?(): string                                                  // part of the cache key
+BuilderDeps.readDir(...) entries may carry size?: number                              // files > 1.1 MB are skipped before reading
+```
+```rust
+pub fn ascii_model_arg(model: &Path, cwd: &Path) -> Option<String>   // server.rs; None = keep the absolute path
+```
+Behaviour: `ghost/monaco.ts` calls `settle` → `buildContext` → `suggest(…, { settled: true })`. `suggest` without `settled` behaves as before (tests and other callers).
+
+## Benchmark (repeatable)
+
+`KK_BENCH=1 npx vitest run src/features/smartcomplete/__tests__/bench.test.ts` (seeded synthetic project from `__tests__/synth.ts`; `KK_BENCH_FILES=n` changes the size). Without `KK_BENCH` it runs a small project with limits 6× looser, so it only catches catastrophic (quadratic) regressions in the normal test run. Numbers from the sandbox (a fast x64 Linux box — **not** the target; expect 4–6× on a 2-core Windows 10 machine):
+
+| Measurement | ms |
+|---|---|
+| tokenise + structure of a 4 900-line file | 11 |
+| `buildContext` incl. analysis (per request, was per keystroke) | 11 |
+| `ProjectIndex.setCs` of the open file (per request, was per keystroke) | 28 |
+| `analyzeCs` (style learning, one 4 900-line file; off the typing path) | 26–42 |
+| index 1 500 files (3.4 MB): total / per file / slowest | 940 / 0.63 / 22 |
+| `orchestrator.suggest`, 5 pattern sources, 12 caret positions: mean / worst | 8 / 20 |
+| `rankItems`, 1 000 items, 3 000 accepts | 1.1 |
+| `applyStyle`, 50-line snippet | 0.06 |
+
+Still the most expensive per request: the open file is tokenised three times (`analyzeText`, `CsIndex.setFile`, `extractExtras`). Sharing one token stream would save ~40 % but touches the index code of agent 2; not done (risk > benefit after the debounce fix).
+
+## Audited and found fine (no change)
+
+* Rust: `safe_relative` / `extract_zip` (absolute, drive, stream, `..`, reserved names, symlink entries, entry count, declared and real size limits), `resolve_model` / `delete_model` (no escape, `.gguf` only), download (Range resume, 416 restart, size mismatch, disk-full message, SHA-256 before rename, corrupt `.part` removed), API key (128-bit random, not logged, not sent to the webview), loopback bind + `--offline`, job object (`KILL_ON_JOB_CLOSE`) so the model dies with the app, `TEMP`/`LLAMA_CACHE` inside `data/cache`, portable gate on every download/import/start command.
+* Off = zero: engine (`resources()` all 0 after `stop`), ghost runtime, orchestrator, builder, AI runtime (`setListSink(null)`, extra sources `[]`, provider stop + dispose), panel (listeners and the 3 s poll only while the panel is open). The only things alive while the feature is off: two settings subscriptions and two one-shot startup timers (2.5 s / 3 s).
+* The Roslyn path: `smartRankHook` swallows every sink/rank error; adapters import only `hook.ts` (no imports). XAML files get no ghost text (provider is `csharp` only). Snippet / postfix / list active ⇒ ghost text is neither requested nor given `Tab`.
+
+## Not fixed / risks (be honest)
+
+* **Nothing was run on Windows, in the real app, or against a real Roslyn / llama-server.** All Rust changes are verified only by CI (and could not be compiled here). Items 9–11 above are small but untested locally.
+* The API key is on the model process's command line (`--api-key`): any program of the *same Windows user* can read it. Loopback + random port + per-run key stops everything else. `LLAMA_API_KEY` in the environment would avoid it, but I could not check that the pinned build honours it. The engine log is shown in error messages (`log_tail`); it is not known whether llama-server ever prints the key there.
+* Downloads follow up to 5 redirects without restricting the host or scheme; integrity rests on the built-in SHA-256 of the engine and every catalog model (a downgrade or hijack fails verification). Imported models are only header-checked.
+* `isGhostVisible()` is one global flag: with two editors side by side, ghost text in one makes the other's Tab-out defer. Cosmetic.
+* Switching model while a request runs: the old request ends with an `error` event instead of `cancelled`; five of them in a row bench the model source for 60 s. Unlikely in practice, not seen in a test of the real server.
+* `chain` in `ai/register.ts` waits for `stopAi()`; if `ai_stop` never returned the AI layer would not restart until reload (no timeout added).
+* Power Save: the builder re-checks every 5 s while paused (one timer; "off" still means zero).
+* Project index of > 4 000 files is truncated (BFS order); `IndexBuilder` has no per-file size limit for XAML other than the new 1.1 MB rule.
+* Deleting a model that the model process still holds: the app stops the process first, but a request that arrives in between restarts it and the delete then reports "is the model still in use?" (retry works).
+* Layer 2 on the 2 GB / old-CPU target: no measurement. Defaults (`debounceMs` 250, `timeoutMs` 6000) are still guesses.

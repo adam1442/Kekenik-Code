@@ -50,7 +50,7 @@ Using ghost text: `Tab` accepts, `Ctrl+→` accepts one word, `Alt+]` / `Alt+[` 
    the table shows the licence, size, an estimate and, after a test, the speed measured on your PC.
 3. Press **Use** on the model, turn on **Use a local AI model for inline completion**, then **Test connection**.
 
-The engine and models are checked with a SHA-256 value that is built into the program; a file that does not match is rejected and removed.
+The engine and models are checked with a SHA-256 value that is built into the program; a download that does not match is rejected and deleted. **Verify** on a model you copied yourself only reports a mismatch; it never deletes your file.
 The model server listens on `127.0.0.1` only, on a random port, with a random password that exists only in memory. It starts when the first suggestion is
 needed and stops by itself after *Stop the model after being idle* (10 minutes by default), when you switch the feature off, and when the program closes.
 
@@ -68,7 +68,7 @@ needed and stops by itself after *Stop the model after being idle* (10 minutes b
 | *Local AI is disabled because the application folder is not writable …* | The program is running in fallback mode. Move the whole folder to a place you can write to. |
 | *Not enough disk space* | The download needs room for the file plus a reserve. Free some space; the partial download is kept. |
 | *download failed after 3 attempts …* | Network or proxy problem. Check the connection and press **Resume**. The Windows proxy and `HTTPS_PROXY` are used if set. |
-| *… does not match the expected SHA-256* | The file is damaged or was changed. It was deleted; download again. |
+| *… does not match the expected SHA-256* | A download: it was damaged and has been deleted — download again. A file you copied yourself: it is a different or damaged file; it is kept, replace it. |
 | *Not enough free memory* | Close other programs, choose a smaller model or lower *Context size*. |
 | *the model server rejected the request (authentication)* | The model process was replaced. Press **Stop**; it starts again on the next suggestion. |
 | *The model engine cannot run on this system* | The engine needs 64-bit Windows 10 or newer. |

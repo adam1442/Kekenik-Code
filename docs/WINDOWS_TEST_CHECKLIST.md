@@ -650,7 +650,7 @@ Weak-PC target: Windows 10, 2 cores, 4 GB. Write the numbers in the Result colum
 | 5 | Same for a model, and unplug the network cable during the download. | A clear message after the retries; *Resume* works when the network is back. | |
 | 6 | Fill the drive (or use a small VHD) and start a model download. | *Not enough disk space* before the download; if the disk fills during it, a *disk full* message and the partial file stays. | |
 | 7 | Put a truncated `.gguf` into `data\models\`, press Refresh, **Use**, **Test connection**. | The page says the file is not a valid model; the program keeps working; completion from Roslyn is unaffected. | |
-| 8 | Delete a few bytes in the middle of a downloaded model, press **Verify**. | *does not match the expected SHA-256*; the file is removed. | |
+| 8 | Delete a few bytes in the middle of a downloaded model, press **Verify**. | *does not match the expected SHA-256*; the file is kept (it is yours) and is not usable as verified. | |
 | 9 | Move the whole program folder to `D:\برنامه من\Kekenik Code` (a path with spaces and Persian letters). Install the engine, import a model, start it, **Test connection**. | Everything works; files appear under that folder only. | |
 | 10 | Copy the program to a folder you cannot write to (for example `C:\Program Files\…`). | The page says why; no install/import/open-folder button works; nothing is created under `%APPDATA%\…\models`. | |
 | 11 | Select a model, start typing so that it generates, and switch to another model while it is generating. | No error dialog; the old process ends; suggestions resume with the new model (never text of the old one). | |
