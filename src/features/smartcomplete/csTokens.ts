@@ -1,0 +1,178 @@
+/**
+ * Real C# tokenizer for the Smart Completion style engine (Agent 1).
+ *
+ * Unlike `postfix/csLex` (which blanks strings) this yields *tokens*, so brace / paren analysis can never be fooled by
+ * literals: comments, regular / verbatim / raw / interpolated strings (nested quotes in interpolation holes included),
+ * char literals and preprocessor lines are each ONE token (or part of a gap) and are never looked into.
+ * Comments live in the "gap" between two tokens (`gapOf`).
+ *
+ * Input must use `\n` line ends (callers normalise CRLF first, see `normalizeEol`).
+ */
+export type TokKind = 'id' | 'num' | 'str' | 'chr' | 'punct' | 'pp';
+export interface Tok {
+  kind: TokKind;
+  text: string;
+  start: number;
+  end: number;
+  /** 0-based line of the first / last character. */
+  line: number;
+  endLine: number;
+  /** Offset where the gap (whitespace + comments) before this token starts. */
+  gapStart: number;
+}
+export interface Tokenized { tokens: Tok[]; ok: boolean; text: string }
+
+export const gapOf = (z: Tokenized, i: number): string => z.text.slice(z.tokens[i].gapStart, z.tokens[i].start);
+/** Gap holds only blanks (no comment). */
+export const plainGap = (g: string): boolean => /^[ \t\r\f\v\n\u00a0\ufeff]*$/.test(g);
+export const hasComment = (g: string): boolean => g.includes('//') || g.includes('/*');
+
+export function normalizeEol(s: string): { text: string; crlf: boolean } {
+  const crlf = s.includes('\r\n');
+  return { text: crlf ? s.replace(/\r\n/g, '\n') : s, crlf };
+}
+
+const MULTI = ['<<=', '??=', '...', '=>', '==', '!=', '<=', '>=', '&&', '||', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '??', '?.', '::', '->', '<<', '..'];
+const isIdStart = (c: string): boolean => c === '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c > '\x7f' && /\p{L}/u.test(c));
+const isIdPart = (c: string): boolean => isIdStart(c) || (c >= '0' && c <= '9') || (c > '\x7f' && /\p{N}/u.test(c));
+
+function skipChar(t: string, i: number): number {
+  let j = i + 1;
+  while (j < t.length) {
+    const c = t[j];
+    if (c === '\\') { j += 2; continue; }
+    if (c === "'") return j + 1;
+    if (c === '\n') return -1;
+    j++;
+  }
+  return -1;
+}
+
+/** `i` is inside an interpolation hole (after its `{`). Returns the offset after the matching `}` or -1. */
+function skipHole(t: string, i: number): number {
+  let depth = 1;
+  let j = i;
+  while (j < t.length) {
+    const c = t[j];
+    if (c === '"' || ((c === '$' || c === '@') && prefixThenQuote(t, j))) {
+      const e = scanString(t, j);
+      if (e < 0) return -1;
+      j = e;
+      continue;
+    }
+    if (c === "'") { const e = skipChar(t, j); if (e < 0) return -1; j = e; continue; }
+    if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return j + 1;
+    j++;
+  }
+  return -1;
+}
+
+function prefixThenQuote(t: string, i: number): boolean {
+  let j = i;
+  while (t[j] === '$' || t[j] === '@') j++;
+  return j > i && t[j] === '"';
+}
+
+/** `i` at the first character of a string literal (prefix included). Returns the end offset or -1 when unterminated. */
+export function scanString(t: string, i: number): number {
+  let j = i;
+  let dollars = 0;
+  let verbatim = false;
+  while (t[j] === '$' || t[j] === '@') { if (t[j] === '$') dollars++; else verbatim = true; j++; }
+  if (t[j] !== '"') return -1;
+  let q = 0;
+  while (t[j + q] === '"') q++;
+  if (q >= 3) {
+    // raw string: ends at the first run of >= q quotes
+    let k = j + q;
+    while (k < t.length) {
+      if (t[k] === '"') {
+        let r = 0;
+        while (t[k + r] === '"') r++;
+        if (r >= q) return k + r;
+        k += r;
+      } else k++;
+    }
+    return -1;
+  }
+  j++;
+  while (j < t.length) {
+    const c = t[j];
+    if (!verbatim && c === '\\') { j += 2; continue; }
+    if (c === '"') {
+      if (verbatim && t[j + 1] === '"') { j += 2; continue; }
+      return j + 1;
+    }
+    if (!verbatim && c === '\n') return -1;
+    if (dollars && c === '{') {
+      if (t[j + 1] === '{') { j += 2; continue; }
+      const e = skipHole(t, j + 1);
+      if (e < 0) return -1;
+      j = e;
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+
+export function tokenize(t: string): Tokenized {
+  const n = t.length;
+  const tokens: Tok[] = [];
+  let i = 0;
+  let line = 0;
+  let gapStart = 0;
+  let ok = true;
+  let lineHasToken = false;
+  const countNl = (from: number, to: number): number => { let k = 0; for (let p = from; p < to; p++) if (t.charCodeAt(p) === 10) k++; return k; };
+  while (i < n) {
+    const c = t[i];
+    if (c === '\n') { line++; i++; lineHasToken = false; continue; }
+    if (c <= ' ' || c === '\u00a0' || c === '\ufeff') { i++; continue; }
+    if (c === '/' && t[i + 1] === '/') { while (i < n && t[i] !== '\n') i++; continue; }
+    if (c === '/' && t[i + 1] === '*') {
+      const e = t.indexOf('*/', i + 2);
+      if (e < 0) { ok = false; break; }
+      line += countNl(i, e + 2);
+      i = e + 2;
+      continue;
+    }
+    const start = i;
+    const startLine = line;
+    let kind: TokKind;
+    let end: number;
+    if (c === '#' && !lineHasToken) {
+      kind = 'pp';
+      end = i;
+      while (end < n && t[end] !== '\n') end++;
+      if (t[end - 1] === '\r') end--;
+    } else if (c === '"' || ((c === '$' || c === '@') && prefixThenQuote(t, i))) {
+      kind = 'str';
+      end = scanString(t, i);
+      if (end < 0) { ok = false; break; }
+    } else if (c === "'") {
+      kind = 'chr';
+      end = skipChar(t, i);
+      if (end < 0) { ok = false; break; }
+    } else if (isIdStart(c) || (c === '@' && isIdStart(t[i + 1] ?? ''))) {
+      kind = 'id';
+      end = i + 1;
+      while (end < n && isIdPart(t[end])) end++;
+    } else if (c >= '0' && c <= '9') {
+      kind = 'num';
+      end = i + 1;
+      while (end < n && (isIdPart(t[end]) || (t[end] === '.' && t[end + 1] >= '0' && t[end + 1] <= '9'))) end++;
+    } else {
+      kind = 'punct';
+      end = i + 1;
+      for (const m of MULTI) if (t.startsWith(m, i)) { end = i + m.length; break; }
+    }
+    line += countNl(start, end);
+    tokens.push({ kind, text: t.slice(start, end), start, end, line: startLine, endLine: line, gapStart });
+    gapStart = end;
+    lineHasToken = true;
+    i = end;
+  }
+  return { tokens, ok, text: t };
+}
