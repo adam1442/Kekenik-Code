@@ -42,7 +42,8 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
     const onEdited = (): void => { host.orchestrator.editedAfterAccept(s); stopTracking(); };
     const sub = model.onDidChangeContent((e) => { if (tracker.onChange(e.changes, now())) stopTracking(); });
     trackSub = sub;
-    if (!tracker) return;
+    // The window (10 s) is closed by a timer in every case: without it the content listener of the model stayed until the next edit.
+    trackTimer = setTimeout(() => { if (trackSub === sub) stopTracking(); }, 10_500);
     const sample = s.text;
     const ed = monaco.editor.getEditors().find((x) => x.getModel() === model);
     const pos = ed?.getPosition();
@@ -52,7 +53,6 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
       if (start >= 0 && model.getValueInRange({ startLineNumber: model.getPositionAt(start).lineNumber, startColumn: model.getPositionAt(start).column, endLineNumber: pos.lineNumber, endColumn: pos.column }).replace(/\r\n/g, '\n') === sample) { tracker.beginApplied(start, end, sample, now(), onEdited); return; }
     }
     tracker.beginPending(sample, now(), onEdited);
-    trackTimer = setTimeout(() => { if (trackSub === sub) stopTracking(); }, 10_500);
   };
 
   const provider: M.languages.InlineCompletionsProvider = {
