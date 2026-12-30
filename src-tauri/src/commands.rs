@@ -108,6 +108,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::ai::commands::ai_test,
         crate::ai::commands::ai_infill,
         crate::ai::commands::ai_infill_cancel,
+        crate::ai::commands::ai_verify_model,
+        crate::ai::commands::ai_delete_model,
+        crate::ai::commands::ai_open_models_dir,
+        crate::ai::commands::ai_process_info,
         // self-update (agent 30)
         crate::update::update_download,
         crate::update::update_cancel,

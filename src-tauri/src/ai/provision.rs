@@ -59,6 +59,14 @@ pub struct EngineStatus {
     pub dir: Option<String>,
     pub missing: Vec<String>,
     pub size_bytes: u64,
+    /// A `llama-server.exe` that the user placed directly in `data/tools/llama/` is used instead of the pinned engine.
+    pub manual: bool,
+}
+
+/// A hand-placed engine: `data/tools/llama/llama-server.exe` (the pinned engine lives in a `<tag>/` sub-folder, so there is no clash).
+pub fn manual_exe(d: &AiDirs, c: &Catalog) -> Option<PathBuf> {
+    let p = d.engine_root.join(&c.engine.server_exe);
+    p.is_file().then_some(p)
 }
 
 pub fn engine_dir(d: &AiDirs, tag: &str) -> PathBuf {
@@ -74,6 +82,9 @@ pub fn engine_missing_files(dir: &Path, c: &Catalog) -> Vec<String> {
 }
 
 pub fn engine_status(d: &AiDirs, c: &Catalog) -> EngineStatus {
+    if manual_exe(d, c).is_some() {
+        return EngineStatus { installed: true, tag: "manual".into(), dir: Some(crate::paths::to_frontend(&d.engine_root)), missing: vec![], size_bytes: c.engine.asset.size, manual: true };
+    }
     let dir = engine_dir(d, &c.engine.tag);
     let missing = if dir.is_dir() { engine_missing_files(&dir, c) } else { c.engine.required_files.clone() };
     EngineStatus {
@@ -82,10 +93,14 @@ pub fn engine_status(d: &AiDirs, c: &Catalog) -> EngineStatus {
         dir: missing.is_empty().then(|| crate::paths::to_frontend(&dir)),
         missing,
         size_bytes: c.engine.asset.size,
+        manual: false,
     }
 }
 
 pub fn engine_exe(d: &AiDirs, c: &Catalog) -> Result<PathBuf, String> {
+    if let Some(p) = manual_exe(d, c) {
+        return Ok(p);
+    }
     let dir = engine_dir(d, &c.engine.tag);
     let missing = if dir.is_dir() { engine_missing_files(&dir, c) } else { vec!["(not installed)".into()] };
     if !missing.is_empty() {
@@ -245,6 +260,49 @@ pub fn download_model(d: &AiDirs, e: &ModelEntry, cancel: &AtomicBool, report: &
     write_sidecar(d, &e.file, &Sidecar { size: e.size, sha256: e.sha256.clone() })?;
     report(Progress::new(&target, "ready", "The model is ready").with_bytes(e.size, e.size));
     Ok(final_path)
+}
+
+/// Hashes a catalog-named file that the user copied into `data/models/` by hand and, when it matches, marks it verified.
+/// A mismatch is reported but the file is never deleted (it is the user's).
+pub fn verify_existing(d: &AiDirs, e: &ModelEntry, cancel: &AtomicBool, report: &mut dyn FnMut(Progress)) -> Result<(), String> {
+    d.gate()?;
+    let target = format!("verify:{}", e.id);
+    let path = model_path(d, e);
+    let meta = fs::metadata(&path).map_err(|_| format!("{} is not in the models folder", e.file))?;
+    if meta.len() != e.size {
+        return Err(format!("{} has {} bytes but the catalog expects {}: it is a different file.", e.file, meta.len(), e.size));
+    }
+    report(Progress::new(&target, "verifying", "Verifying (SHA-256)...").with_bytes(0, e.size));
+    let mut last = Instant::now();
+    verify_sha256(&path, &e.sha256, cancel, &mut |done, total| {
+        if last.elapsed() >= Duration::from_millis(300) {
+            last = Instant::now();
+            report(Progress::new(&target, "verifying", "Verifying (SHA-256)...").with_bytes(done, total));
+        }
+    })?;
+    gguf::check_header(&path)?;
+    write_sidecar(d, &e.file, &Sidecar { size: e.size, sha256: e.sha256.clone() })?;
+    report(Progress::new(&target, "ready", "Verified").with_bytes(e.size, e.size));
+    Ok(())
+}
+
+/// Deletes a model file (and its `.part` / verification record). Only `*.gguf` inside `data/models/`.
+pub fn delete_model(d: &AiDirs, file: &str) -> Result<(), String> {
+    if !file.to_ascii_lowercase().ends_with(".gguf") {
+        return Err(format!("{file:?} is not a .gguf file"));
+    }
+    let rel = super::zipsafe::safe_relative(file).map_err(|e| format!("invalid model reference: {e}"))?;
+    let target = d.models.join(rel);
+    let part = PathBuf::from(format!("{}.part", target.display()));
+    let mut removed = false;
+    for p in [&target, &part] {
+        if p.is_file() {
+            fs::remove_file(p).map_err(|e| format!("cannot delete {}: {e} (is the model still in use? Stop it first)", p.display()))?;
+            removed = true;
+        }
+    }
+    let _ = fs::remove_file(sidecar_path(d, file));
+    if removed { Ok(()) } else { Err(format!("{file} is not in the models folder")) }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -486,6 +544,34 @@ mod tests {
         let before = fs::read_dir(d.imported()).unwrap().count();
         assert_eq!(import_model(&d, &src, &AtomicBool::new(true), &mut |_| {}).unwrap_err(), CANCELLED);
         assert_eq!(fs::read_dir(d.imported()).unwrap().count(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_removes_file_part_and_record_and_refuses_other_names() {
+        let (d, root) = setup("delete");
+        fs::create_dir_all(&d.models).unwrap();
+        fake_gguf(&d.models.join("a.gguf"), 1024);
+        fs::write(d.models.join("a.gguf.part"), b"x").unwrap();
+        write_sidecar(&d, "a.gguf", &Sidecar { size: 1, sha256: "00".into() }).unwrap();
+        delete_model(&d, "a.gguf").unwrap();
+        assert!(!d.models.join("a.gguf").exists() && !d.models.join("a.gguf.part").exists() && read_sidecar(&d, "a.gguf").is_none());
+        assert!(delete_model(&d, "a.gguf").is_err());
+        assert!(delete_model(&d, "../secret.gguf").is_err());
+        assert!(delete_model(&d, "notes.txt").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_hand_placed_server_is_preferred_over_the_pinned_engine() {
+        let (d, root) = setup("manual");
+        let c = manifest::catalog().unwrap();
+        assert!(!engine_status(&d, c).manual);
+        fs::create_dir_all(&d.engine_root).unwrap();
+        fs::write(d.engine_root.join(&c.engine.server_exe), b"x").unwrap();
+        let st = engine_status(&d, c);
+        assert!(st.installed && st.manual);
+        assert_eq!(engine_exe(&d, c).unwrap(), d.engine_root.join(&c.engine.server_exe));
         let _ = fs::remove_dir_all(&root);
     }
 

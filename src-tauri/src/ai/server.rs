@@ -65,6 +65,8 @@ pub struct ServerStatus {
     pub error: Option<String>,
     pub error_kind: Option<String>,
     pub log_path: Option<String>,
+    /// Process id of the running model server (only while `state == "ready"`); used for the memory read-out.
+    pub pid: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +91,9 @@ impl Shared {
         let snapshot = {
             let mut s = lock(&self.status);
             f(&mut s);
+            if s.state != "ready" {
+                s.pid = None;
+            }
             s.clone()
         };
         (self.emit)(&snapshot);
@@ -405,6 +410,7 @@ fn supervise(sh: Arc<Shared>, cfg: ServerConfig, launch: Launch, stop: Arc<Atomi
         }
         *lock(&sh.conn) = Some(Conn { port, key: key.clone() });
         let up_since = Instant::now();
+        let pid = child.id();
         let log = crate::paths::to_frontend(&launch.log_path);
         sh.set(|s| {
             s.state = "ready".into();
@@ -412,6 +418,7 @@ fn supervise(sh: Arc<Shared>, cfg: ServerConfig, launch: Launch, stop: Arc<Atomi
             s.error = None;
             s.error_kind = None;
             s.log_path = Some(log);
+            s.pid = Some(pid);
         });
         // Watch it.
         let crashed: Option<Failure> = loop {

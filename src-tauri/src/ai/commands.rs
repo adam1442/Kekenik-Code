@@ -216,6 +216,10 @@ pub struct StartRequest {
     /// 0 = never stop because of inactivity
     #[serde(default = "default_idle")]
     pub idle_minutes: u32,
+    /// Only for a model that is not in the catalog: id of a catalog model whose FIM tokens it uses (sent through `/completion`).
+    /// `None` = the GGUF carries its own FIM tokens (`/infill`).
+    #[serde(default)]
+    pub fim_from: Option<String>,
 }
 
 fn default_context() -> u32 {
@@ -377,16 +381,23 @@ fn run_infill(st: &AiState, req: &InfillRequest, cancel: &AtomicBool, on_event: 
     let startup_ms = t0.elapsed().as_millis() as u64;
     st.server.touch();
     let t1 = Instant::now();
-    let mode = entry.as_ref().map(|e| e.fim.mode).unwrap_or(FimMode::Infill);
-    let tmpl_stop: Vec<String> = entry.as_ref().map(|e| e.fim.template.stop.clone()).unwrap_or_default();
+    // A custom (not catalog) model may borrow the FIM tokens of a catalog family chosen by the user.
+    let custom: Option<ModelEntry> = if entry.is_none() { req.server.fim_from.as_deref().and_then(|fid| manifest::model(manifest::catalog().ok()?, fid)) } else { None };
+    let tmpl_src: Option<&ModelEntry> = entry.as_ref().or(custom.as_ref());
+    let mode = match (&entry, &custom) {
+        (Some(e), _) => e.fim.mode,
+        (None, Some(_)) => FimMode::Completion,
+        _ => FimMode::Infill,
+    };
+    let tmpl_stop: Vec<String> = tmpl_src.map(|e| e.fim.template.stop.clone()).unwrap_or_default();
     let id = req.request_id.as_str();
-    let (mut path, body) = match (mode, &entry) {
+    let (mut path, body) = match (mode, tmpl_src) {
         (FimMode::Completion, Some(e)) => ("/completion", build_completion_body(&req.params, &e.fim.template)),
         _ => ("/infill", build_infill_body(&req.params, &tmpl_stop)),
     };
     let mut r = call(&conn, path, &body, cancel, id, on_event)?;
     if path == "/infill" && r.status != 200 && infill_unsupported(r.status, &r.raw) {
-        let Some(e) = &entry else {
+        let Some(e) = tmpl_src else {
             return Err("This model does not support fill-in-the-middle (the server rejected /infill) and it is not in the catalog, so there is no known prompt template for it. Use one of the catalog models or a GGUF that includes FIM tokens.".into());
         };
         path = "/completion";
@@ -452,6 +463,68 @@ pub async fn ai_infill_cancel(state: St<'_>, request_id: String) -> Result<(), S
         f.store(true, Ordering::Release);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn ai_verify_model(app: AppHandle, state: St<'_>, model_id: String) -> Result<(), String> {
+    let c = manifest::catalog()?;
+    let entry = manifest::model(c, &model_id).ok_or_else(|| format!("EINVAL: unknown model {model_id:?}"))?;
+    state.inner().dirs.gate()?;
+    start_job(app, state.inner().clone(), format!("verify:{model_id}"), move |d, cancel, report| provision::verify_existing(d, &entry, cancel, report))
+}
+
+/// Deletes a model file; the model server is stopped first when it is the one in use.
+#[tauri::command]
+pub async fn ai_delete_model(state: St<'_>, file: String) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let cur = st.server.status();
+        if cur.state != "stopped" && cur.model_file.as_deref() == Some(file.as_str()) {
+            st.server.stop();
+        }
+        provision::delete_model(&st.dirs, &file)
+    })
+    .await
+}
+
+/// Opens `data/models/` in the file manager (created when missing) so that a model can be copied there by hand.
+#[tauri::command]
+pub async fn ai_open_models_dir(state: St<'_>) -> Result<(), String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        std::fs::create_dir_all(&st.dirs.models).map_err(|e| format!("cannot create {}: {e}", st.dirs.models.display()))?;
+        open_folder(&st.dirs.models)
+    })
+    .await
+}
+
+#[cfg(windows)]
+fn open_folder(p: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe").arg(p).creation_flags(0x0800_0000).spawn().map(|_| ()).map_err(|e| format!("cannot open {}: {e}", p.display()))
+}
+
+#[cfg(not(windows))]
+fn open_folder(_p: &std::path::Path) -> Result<(), String> {
+    Err("Opening the folder is only supported on Windows.".into())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessInfo {
+    pub pid: Option<u32>,
+    pub rss_bytes: Option<u64>,
+}
+
+/// Memory (working set) of the running model process; `pid: null` when no model process is running.
+#[tauri::command]
+pub async fn ai_process_info(state: St<'_>) -> Result<ProcessInfo, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let pid = st.server.status().pid;
+        Ok(ProcessInfo { pid, rss_bytes: pid.and_then(sys::process_rss_bytes) })
+    })
+    .await
 }
 
 #[derive(Serialize)]

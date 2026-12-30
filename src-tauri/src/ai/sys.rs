@@ -84,6 +84,33 @@ pub fn random_bytes(buf: &mut [u8]) -> Result<(), String> {
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf)).map_err(|e| format!("cannot read /dev/urandom: {e}"))
 }
 
+/// Working-set size (resident memory) of a process; `None` when it cannot be read.
+#[cfg(windows)]
+pub fn process_rss_bytes(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut c: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        let cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        c.cb = cb;
+        let ok = K32GetProcessMemoryInfo(h, &mut c, cb);
+        CloseHandle(h);
+        (ok != 0).then_some(c.WorkingSetSize as u64)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn process_rss_bytes(pid: u32) -> Option<u64> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let kb: u64 = s.lines().find(|l| l.starts_with("VmRSS:"))?.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
 /// 128-bit random hex string (the per-run `--api-key`).
 pub fn random_key() -> Result<String, String> {
     let mut b = [0u8; 16];
