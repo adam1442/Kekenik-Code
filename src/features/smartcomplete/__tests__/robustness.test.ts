@@ -40,6 +40,31 @@ describe('robustness: storage failures', () => {
     await h.engine.stop();
   });
 
+  it('saves never overlap: an older snapshot finishing late cannot win on disk, and reset waits for a save in flight', async () => {
+    const h = make();
+    await h.engine.start();
+    h.engine.process({ path: 'D:/پروژه‌ها/My App/A.cs', lang: 'cs', text: FILE, kind: 'saved' });
+    const realWrite = h.fs.writeBytes;
+    let active = 0;
+    let maxActive = 0;
+    h.fs.writeBytes = async (p, d, o) => {
+      active++; maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 100));
+      await realWrite(p, d, o);
+      active--;
+    };
+    const a = h.engine.flushSnapshot();
+    h.engine.accepted({ prevToken: '.', position: 'member' }, { label: 'ToString', kind: 2 });
+    const b = h.engine.flushSnapshot();
+    const c = h.engine.reset('all');
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all([a, b, c]);
+    expect(maxActive).toBe(1);
+    // the reset came last: no file may be resurrected by the earlier saves
+    expect([...h.fs.files.keys()].filter((k) => k.endsWith('.json'))).toEqual([]);
+    await h.engine.stop();
+  });
+
   it('never overwrites a file written by a newer version, and does not throw', async () => {
     const fs = memFs();
     const newer = new TextEncoder().encode(JSON.stringify({ schema: SCHEMA_VERSION + 1, kind: 'style-global', savedAt: 1, sum: 'x', data: { future: true } }));

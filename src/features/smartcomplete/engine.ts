@@ -211,6 +211,7 @@ export class SmartEngine {
 
   async reset(scope: 'all' | 'global' | 'project' | 'accept' = 'all'): Promise<void> {
     const { storage } = this.deps;
+    await this.saving; // a save in flight would bring the file back after it was removed
     if (scope === 'all' || scope === 'global') { this.global = emptyProfile(); this.dirty.global = false; await storage.remove(GLOBAL_FILE); }
     if (scope === 'all' || scope === 'project') {
       if (this.project) { this.project.data = { profile: emptyProfile(), seen: {} }; this.dirty.project = false; await storage.remove(`projects/${this.project.key}.json`); }
@@ -252,8 +253,17 @@ export class SmartEngine {
     this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.flushSnapshot().catch((e) => { this.lastError = String(e); }); }, SAVE_DELAY_MS);
   }
 
-  /** Writes everything that changed. Safe to call at any time. */
-  async flushSnapshot(): Promise<void> {
+  /** The save in flight (or the last one). Saves never overlap: an older snapshot finishing after a newer one would win on disk. */
+  private saving: Promise<unknown> = Promise.resolve();
+
+  /** Writes everything that changed. Safe to call at any time; calls run one after another. */
+  flushSnapshot(): Promise<void> {
+    const run = this.saving.then(() => this.flushNow());
+    this.saving = run.catch(() => undefined);
+    return run;
+  }
+
+  private async flushNow(): Promise<void> {
     const { storage } = this.deps;
     const d = { ...this.dirty };
     this.dirty = { global: false, project: false, accept: false };

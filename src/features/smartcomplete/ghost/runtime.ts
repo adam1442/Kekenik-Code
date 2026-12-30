@@ -198,7 +198,13 @@ export class GhostRuntime {
   }
 
   /** Persists behaviour statistics (debounced by the caller via `scheduleSave`). */
-  async flush(): Promise<void> {
+  flush(): Promise<void> {
+    const run = this.saving.then(() => this.flushNow());
+    this.saving = run.catch(() => undefined); // saves never overlap (an older snapshot finishing last would win on disk)
+    return run;
+  }
+  private saving: Promise<unknown> = Promise.resolve();
+  private async flushNow(): Promise<void> {
     if (!this.behavior.dirty || this.readOnly) return;
     this.behavior.dirty = false;
     try { await this.deps.storage.save(BEHAVIOR_FILE, 'behavior', this.behavior.snapshot()); } catch (e) { this.behavior.dirty = true; throw e; }
@@ -208,6 +214,7 @@ export class GhostRuntime {
     this.saveTimer = setTimeout(() => { this.saveTimer = null; void this.flush().catch(() => undefined); }, 15_000);
   }
   async resetBehavior(): Promise<void> {
+    await this.saving; // a save in flight would bring the file back after it was removed
     this.behavior.reset();
     this.behavior.dirty = false;
     await this.deps.storage.remove(BEHAVIOR_FILE);
