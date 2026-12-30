@@ -48,14 +48,16 @@ function skipChar(t: string, i: number): number {
   return -1;
 }
 
+const MAX_HOLE_NEST = 32;
+
 /** `i` is inside an interpolation hole (after its `{`). Returns the offset after the matching `}` or -1. */
-function skipHole(t: string, i: number): number {
+function skipHole(t: string, i: number, nest: number): number {
   let depth = 1;
   let j = i;
   while (j < t.length) {
     const c = t[j];
     if (c === '"' || ((c === '$' || c === '@') && prefixThenQuote(t, j))) {
-      const e = scanString(t, j);
+      const e = scanString(t, j, nest + 1);
       if (e < 0) return -1;
       j = e;
       continue;
@@ -75,7 +77,10 @@ function prefixThenQuote(t: string, i: number): boolean {
 }
 
 /** `i` at the first character of a string literal (prefix included). Returns the end offset or -1 when unterminated. */
-export function scanString(t: string, i: number): number {
+export function scanString(t: string, i: number, nest = 0): number {
+  // Interpolation holes nest strings that nest holes ...: the recursion depth is bounded (thousands of nested `$"{` overflowed the stack).
+  // Real code never nests more than a handful of levels; deeper means "not parseable", the same answer as an unterminated string.
+  if (nest > MAX_HOLE_NEST) return -1;
   let j = i;
   let dollars = 0;
   let verbatim = false;
@@ -107,7 +112,7 @@ export function scanString(t: string, i: number): number {
     if (!verbatim && c === '\n') return -1;
     if (dollars && c === '{') {
       if (t[j + 1] === '{') { j += 2; continue; }
-      const e = skipHole(t, j + 1);
+      const e = skipHole(t, j + 1, nest);
       if (e < 0) return -1;
       j = e;
       continue;
