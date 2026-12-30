@@ -108,6 +108,7 @@ function classify(tokens: Tok[], match: number[], open: number, parent: Brace | 
   if (last.kind === 'punct' && ['=', ',', '(', '[', '?'].includes(last.text)) return { kind: 'init', ownerLine: prev.line };
   if (last.kind === 'id' && (EXPR_BEFORE_NEW.has(last.text) || last.text === 'with')) return { kind: 'init', ownerLine: prev.line };
   if (isP(last, ':') || isP(last, '=>')) return { kind: 'block', ownerLine: prev.line };
+  if (last.kind === 'id' && last.text === 'switch') return { kind: 'init', ownerLine: prev.line };
   for (let k = 0; k < header.length; k++) {
     const h = header[k];
     if (h.kind !== 'id') continue;

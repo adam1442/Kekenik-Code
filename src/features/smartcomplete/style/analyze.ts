@@ -1,6 +1,6 @@
 import { gapOf, hasComment, normalizeEol, plainGap, tokenize, type Tok } from '../csTokens';
 import { casingOf, SUGGESTED_WEIGHT, type DimKey, type Obs } from './model';
-import { CONTROL_KW, BODY_KW, KEYWORDS, isCallParen, isJumpStart, parseStructure, singleSimpleStatement, startsDeclaration, stmtEndFrom, type BraceKind } from './structure';
+import { CONTROL_KW, BODY_KW, KEYWORDS, isCallParen, isJumpStart, parseStructure, singleSimpleStatement, startsDeclaration, stmtEndFrom, type BraceKind, type Struct } from './structure';
 
 export interface AnalyzeOptions {
   /** Receives the trimmed text of the line an observation comes from; true = the line was suggested by the app (reduced weight). */
@@ -77,6 +77,39 @@ export function paramName(p: Tok[]): Tok | null {
   if (eq >= 0) end = eq;
   for (let j = end - 1; j >= 0; j--) if (p[j].kind === 'id') return p[j];
   return null;
+}
+
+export interface StmtStart { i: number; scope: BraceKind | 'top' }
+/** Token indexes where a statement / member starts (bracket-depth aware, lambda bodies included) and the scope kind of every token. */
+export function statementStarts(tokens: Tok[], s: Struct): { starts: StmtStart[]; scopeOf: (BraceKind | 'top')[] } {
+  const n = tokens.length;
+  const scopeOf: (BraceKind | 'top')[] = new Array(n);
+  const stack: { kind: BraceKind; depth: number }[] = [];
+  let depth = 0;
+  let atStart = true;
+  const bodyStarts = new Set<number>();
+  for (const c of s.controls) if (!c.block && !c.compound) bodyStarts.add(c.bodyStart);
+  const starts: StmtStart[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = tokens[i];
+    const scope = stack.length ? stack[stack.length - 1].kind : 'top';
+    scopeOf[i] = scope;
+    if (bodyStarts.has(i)) atStart = true;
+    if (atStart && depth === 0) { starts.push({ i, scope }); atStart = false; }
+    if (t.kind !== 'punct') continue;
+    if (t.text === '(' || t.text === '[') depth++;
+    else if (t.text === ')' || t.text === ']') depth--;
+    else if (t.text === '{') {
+      stack.push({ kind: s.braceAt.get(i)?.kind ?? 'block', depth });
+      depth = 0;
+      atStart = true;
+    } else if (t.text === '}') {
+      const top = stack.pop();
+      depth = top?.depth ?? 0;
+      atStart = depth === 0;
+    } else if (t.text === ';' && depth === 0) atStart = true;
+  }
+  return { starts, scopeOf };
 }
 
 export function analyzeCs(source: string, opt: AnalyzeOptions = {}): Obs {
@@ -197,32 +230,7 @@ function analyzeInner(source: string, opt: AnalyzeOptions): Obs {
   }
 
   // ── statements, members, locals ──
-  const scopeOf: (BraceKind | 'top')[] = new Array(n);
-  const stack: { kind: BraceKind; depth: number }[] = [];
-  let depth = 0;
-  let atStart = true;
-  const bodyStarts = new Set<number>();
-  for (const c of s.controls) if (!c.block && !c.compound) bodyStarts.add(c.bodyStart);
-  const starts: { i: number; scope: BraceKind | 'top' }[] = [];
-  for (let i = 0; i < n; i++) {
-    const t = tokens[i];
-    const scope = stack.length ? stack[stack.length - 1].kind : 'top';
-    scopeOf[i] = scope;
-    if (bodyStarts.has(i)) atStart = true;
-    if (atStart && depth === 0) { starts.push({ i, scope }); atStart = false; }
-    if (t.kind !== 'punct') continue;
-    if (t.text === '(' || t.text === '[') depth++;
-    else if (t.text === ')' || t.text === ']') depth--;
-    else if (t.text === '{') {
-      stack.push({ kind: s.braceAt.get(i)?.kind ?? 'block', depth });
-      depth = 0;
-      atStart = true;
-    } else if (t.text === '}') {
-      const top = stack.pop();
-      depth = top?.depth ?? 0;
-      atStart = depth === 0;
-    } else if (t.text === ';' && depth === 0) atStart = true;
-  }
+  const { starts, scopeOf } = statementStarts(tokens, s);
 
   const fieldNames = new Set<string>();
   const declared = new Set<string>(); // params + locals (shadowing guard for `this.` analysis)
