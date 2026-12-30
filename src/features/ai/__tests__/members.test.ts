@@ -50,11 +50,13 @@ describe('wired through the completion hook while a model is in use', () => {
     const rt = startAi(new FakeBackend());
     const model = { id: 'm', getVersionId: () => 1, getLineContent: () => LINE };
     smartRankHook(model, { lineNumber: 5, column: LINE.length + 1 }, [{ label: 'Add' }, { label: { label: 'Count' } }]);
-    const ctx = ctxAt(body(''));
+    const ctx = { ...ctxAt(body('')), docId: 'm' };
     expect(rt.modelSource.finish('Ad(item);', ctx, '', 6, true)).toBe('');
+    // the same line of ANOTHER document is not judged by this list (SC-21)
+    expect(rt.modelSource.finish('Ad(item);', { ...ctx, docId: 'other' }, '', 6, true)).toBe('Ad(item);');
     expect(rt.modelSource.finish('Add(item);', ctx, '', 6, true)).toBe('Add(item);');
     // the user already typed `Ad`: the model continues with `d(item);`, the member checked is `Add` / `Adx`
-    const typed = ctxAt(SRC);
+    const typed = { ...ctxAt(SRC), docId: 'm' };
     expect(rt.modelSource.finish('d(item);', typed, '', 6, true)).toBe('d(item);');
     expect(rt.modelSource.finish('x(item);', typed, '', 6, true)).toBe('');
     await stopAi();

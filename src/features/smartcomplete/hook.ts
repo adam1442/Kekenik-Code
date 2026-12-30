@@ -3,7 +3,7 @@
  * depend on it statically; the real implementation is installed by `bridge.ts` only while the feature is switched on.
  */
 interface Pos { lineNumber: number; column: number }
-interface ModelLike { id: string; getVersionId(): number; getLineContent(line: number): string }
+interface ModelLike { id: string; getVersionId(): number; getLineContent(line: number): string; /** Monaco's `ITextModel.getValue(eol)`; `1` = LF. */ getValue?(eol?: number): string }
 export interface SuggestionLike { label: string | { label: string }; kind?: number; detail?: string; sortText?: string; preselect?: boolean }
 
 type RankImpl = (model: ModelLike, position: Pos, suggestions: SuggestionLike[]) => void;
@@ -17,7 +17,8 @@ let candSink: ((labels: string[]) => void) | null = null;
 export const setCandidateSink = (f: ((labels: string[]) => void) | null): void => { candSink = f; };
 
 /** The AI layer (installed only while a local model is in use) learns which members Roslyn offered after `x.` — see `ai/sources/members.ts`. */
-export interface ListedAt { line: number; lineText: string; column: number; labels: string[] }
+/** `docId` (the Monaco model id: a reopened file gets a new one) and `text` (lazy, LF) bind the list to the document it was made for. */
+export interface ListedAt { line: number; lineText: string; column: number; labels: string[]; docId?: string; text?: () => string }
 let listSink: ((l: ListedAt) => void) | null = null;
 export const setListSink = (f: ((l: ListedAt) => void) | null): void => { listSink = f; };
 
@@ -30,7 +31,7 @@ export function smartAcceptedHook(completion: object): void {
 }
 
 export function smartRankHook<T extends SuggestionLike>(model: ModelLike, position: Pos, suggestions: T[]): T[] {
-  if (listSink) { try { listSink({ line: position.lineNumber, lineText: model.getLineContent(position.lineNumber), column: position.column, labels: suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label)) }); } catch { /* ignore */ } }
+  if (listSink) { try { listSink({ line: position.lineNumber, lineText: model.getLineContent(position.lineNumber), column: position.column, labels: suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label)), docId: model.id, text: model.getValue ? () => model.getValue!(1) : undefined }); } catch { /* ignore */ } }
   if (candSink) { try { candSink(suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label))); } catch { /* ignore */ } }
   if (rankImpl) { try { rankImpl(model, position, suggestions); } catch { /* ignore */ } }
   return suggestions;

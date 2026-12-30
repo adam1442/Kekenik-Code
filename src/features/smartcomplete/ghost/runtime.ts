@@ -194,6 +194,7 @@ export class GhostRuntime {
     const offset = model.getValueInRange({ startLineNumber: 1, startColumn: 1, endLineNumber: pos.lineNumber, endColumn: pos.column }, LF).length;
     const path = this.pathOf(model);
     const ctx = buildContext({ path, text, offset, trigger, styleIndent: this.styleFor(path, text)?.indent });
+    ctx.docId = model.id;
     if (!ctx.inCode) return null;
     // the model id is part of the stamp: a path that was closed and reopened gets a fresh model whose version restarts at 1
     const stamp = `${model.id}:v${model.getVersionId()}`;

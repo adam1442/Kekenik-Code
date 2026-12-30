@@ -60,6 +60,8 @@ export interface CompletionContext {
   /** Identifiers declared before the caret in the current member (parameters included). */
   locals: Set<string>;
   trigger: 'auto' | 'explicit';
+  /** Identity of the editor model (Monaco `model.id`) this context was built from; knowledge bound to a document (Roslyn member lists) compares it. */
+  docId?: string;
   /** Filled by the orchestrator / runtime (not by `buildContext`). */
   style?: StyleValues;
   project?: import('../index/projectIndex').ProjectIndex | null;
