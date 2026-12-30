@@ -253,8 +253,22 @@ export class SmartEngine {
     const { storage } = this.deps;
     const d = { ...this.dirty };
     this.dirty = { global: false, project: false, accept: false };
-    if (d.global && this.global) await storage.save(GLOBAL_FILE, 'style-global', this.global);
-    if (d.project && this.project) await storage.save(`projects/${this.project.key}.json`, 'style-project', this.project.data);
-    if (d.accept && this.accept) await storage.save(ACCEPT_FILE, 'accept', this.accept);
+    // Each file on its own: a full disk or a locked file must neither lose the other files nor the data of the failed one (it stays dirty
+    // and is written again after the next observation; nothing retries in a loop).
+    const jobs: { flag: keyof typeof d; file: string; kind: string; data: unknown }[] = [];
+    if (d.global && this.global) jobs.push({ flag: 'global', file: GLOBAL_FILE, kind: 'style-global', data: this.global });
+    if (d.project && this.project) jobs.push({ flag: 'project', file: `projects/${this.project.key}.json`, kind: 'style-project', data: this.project.data });
+    if (d.accept && this.accept) jobs.push({ flag: 'accept', file: ACCEPT_FILE, kind: 'accept', data: this.accept });
+    let failure: unknown = null;
+    for (const j of jobs) {
+      // A file written by a newer version, or one that could not be read at all, is never overwritten with a thinner copy of ours.
+      const st = this.loadStates[j.file];
+      if (st === 'newer-schema' || st === 'io-error') {
+        this.lastError = `${j.file} was ${st === 'newer-schema' ? 'written by a newer version of the application' : 'not readable'}; learning for it is kept in memory only.`;
+        continue;
+      }
+      try { await storage.save(j.file, j.kind, j.data); } catch (e) { this.dirty[j.flag] = true; failure = e; }
+    }
+    if (failure) throw failure;
   }
 }

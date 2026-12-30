@@ -492,6 +492,7 @@ pub async fn ai_delete_model(state: St<'_>, file: String) -> Result<(), String> 
 pub async fn ai_open_models_dir(state: St<'_>) -> Result<(), String> {
     let st = state.inner().clone();
     blocking(move || {
+        st.dirs.gate()?; // fallback (%APPDATA%) mode: nothing is created outside the program folder
         std::fs::create_dir_all(&st.dirs.models).map_err(|e| format!("cannot create {}: {e}", st.dirs.models.display()))?;
         open_folder(&st.dirs.models)
     })

@@ -266,6 +266,45 @@ pub fn build_args(cfg: &ServerConfig, port: u16, key: &str) -> Vec<String> {
     ]
 }
 
+/// `llama-server` receives its command line through the ANSI code page on Windows, so a model path with Persian letters (or any other
+/// non-ASCII character) in the application folder could arrive damaged. The process runs inside the engine folder, which lives in the
+/// same `data/` tree as `data/models/`, so such a path is handed over relative to it (`..\\..\\models\\x.gguf`), which is plain ASCII.
+/// `None` = the path is already ASCII, or no ASCII-only relative form exists (the absolute path is used as before).
+pub fn ascii_model_arg(model: &Path, cwd: &Path) -> Option<String> {
+    if model.to_string_lossy().is_ascii() {
+        return None;
+    }
+    let mc: Vec<_> = model.components().collect();
+    let cc: Vec<_> = cwd.components().collect();
+    let common = mc.iter().zip(cc.iter()).take_while(|(a, b)| a == b).count();
+    if common == 0 || common >= mc.len() {
+        return None;
+    }
+    let mut rel = PathBuf::new();
+    for _ in common..cc.len() {
+        rel.push("..");
+    }
+    for c in &mc[common..] {
+        rel.push(c.as_os_str());
+    }
+    let s = rel.to_string_lossy().into_owned();
+    if s.is_ascii() {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+fn spawn_args(cfg: &ServerConfig, launch: &Launch, port: u16, key: &str) -> Vec<String> {
+    let mut args = build_args(cfg, port, key);
+    if let Some(rel) = ascii_model_arg(&cfg.model_path, &launch.engine_dir) {
+        if args.len() > 1 && args[0] == "-m" {
+            args[1] = rel;
+        }
+    }
+    args
+}
+
 fn spawn(cfg: &ServerConfig, launch: &Launch, port: u16, key: &str) -> Result<Child, String> {
     if let Some(dir) = launch.log_path.parent() {
         let _ = fs::create_dir_all(dir);
@@ -275,7 +314,7 @@ fn spawn(cfg: &ServerConfig, launch: &Launch, port: u16, key: &str) -> Result<Ch
     let log2 = log.try_clone().map_err(|e| format!("cannot share the log file: {e}"))?;
     let mut cmd = Command::new(&launch.exe);
     cmd.current_dir(&launch.engine_dir)
-        .args(build_args(cfg, port, key))
+        .args(spawn_args(cfg, launch, port, key))
         .env("LLAMA_CACHE", &launch.cache_dir)
         .env("TEMP", &launch.cache_dir)
         .env("TMP", &launch.cache_dir)
@@ -617,5 +656,18 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(localhttp::fetch(conn.port, "GET", "/health", None, None, &no, Duration::from_secs(1)).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn non_ascii_model_paths_are_passed_relative_to_the_engine_folder() {
+        let engine = PathBuf::from("/data/\u{628}\u{631}\u{646}\u{627}\u{645}\u{647} x/tools/llama/b1");
+        let model = PathBuf::from("/data/\u{628}\u{631}\u{646}\u{627}\u{645}\u{647} x/models/imported/a b.gguf");
+        let rel = ascii_model_arg(&model, &engine).unwrap();
+        assert!(rel.is_ascii());
+        assert_eq!(PathBuf::from(&rel), PathBuf::from("../../../models/imported/a b.gguf"));
+        // an ASCII path is left alone; so is a model whose own name is not ASCII; and unrelated roots
+        assert_eq!(ascii_model_arg(&PathBuf::from("/data/models/a.gguf"), &PathBuf::from("/data/tools/llama/b1")), None);
+        assert_eq!(ascii_model_arg(&PathBuf::from("/data/models/\u{645}.gguf"), &PathBuf::from("/data/tools/llama/b1")), None);
+        assert_eq!(ascii_model_arg(&PathBuf::from("\u{645}/a.gguf"), &PathBuf::from("/other")), None);
     }
 }

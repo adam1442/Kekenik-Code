@@ -56,6 +56,8 @@ export class GhostRuntime {
   private styleCache = new Map<string, { at: number; values: StyleValues | null }>();
   private lastIndexed = new Map<string, string>();
   private stopped = false;
+  /** behavior.json was written by a newer version / could not be read: keep the statistics in memory, never overwrite the file. */
+  private readOnly = false;
   notice: string | null = null;
   private mode: 'project' | 'file';
   private readonly resetHook = (): Promise<void> => this.resetBehavior();
@@ -85,6 +87,7 @@ export class GhostRuntime {
     await import('./monacoContribution');
     const loaded = await deps.storage.load(BEHAVIOR_FILE, 'behavior', sanitizeBehavior);
     const rt = new GhostRuntime(deps, new BehaviorStats(loaded.data ?? undefined));
+    rt.readOnly = loaded.state === 'newer-schema' || loaded.state === 'io-error';
     rt.attach();
     // Editors created before the contribution was loaded have no inline-completions controller: tell the user instead of failing silently.
     if (deps.monaco.editor.getEditors().some((ed) => !ed.getContribution(INLINE_CONTROLLER_ID))) {
@@ -190,9 +193,9 @@ export class GhostRuntime {
 
   /** Persists behaviour statistics (debounced by the caller via `scheduleSave`). */
   async flush(): Promise<void> {
-    if (!this.behavior.dirty) return;
+    if (!this.behavior.dirty || this.readOnly) return;
     this.behavior.dirty = false;
-    await this.deps.storage.save(BEHAVIOR_FILE, 'behavior', this.behavior.snapshot());
+    try { await this.deps.storage.save(BEHAVIOR_FILE, 'behavior', this.behavior.snapshot()); } catch (e) { this.behavior.dirty = true; throw e; }
   }
   scheduleSave(): void {
     if (this.saveTimer || this.stopped) return;

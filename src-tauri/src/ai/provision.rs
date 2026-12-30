@@ -356,6 +356,10 @@ pub fn sanitize_import_name(name: &str) -> String {
     if s.len() <= 5 {
         s = format!("model{s}");
     }
+    // `con.gguf`, `nul.gguf` ... are Windows device names: creating them would open the device instead of a file, and `resolve_model` refuses them.
+    if super::zipsafe::safe_relative(&s).is_err() {
+        s = format!("model_{s}");
+    }
     s
 }
 
@@ -581,6 +585,9 @@ mod tests {
         assert_eq!(sanitize_import_name("..\\evil"), "_evil.gguf");
         assert_eq!(sanitize_import_name(".gguf"), "gguf.gguf");
         assert!(sanitize_import_name(&"x".repeat(300)).len() <= 105);
+        assert_eq!(sanitize_import_name("CON.gguf"), "model_CON.gguf");
+        assert_eq!(sanitize_import_name("nul"), "model_nul.gguf");
+        assert!(super::super::zipsafe::safe_relative(&sanitize_import_name("\u{645}\u{62f}\u{644} \u{641}\u{627}\u{631}\u{633}\u{6cc}.gguf")).is_ok());
     }
 
     /// Real network: resumable download from GitHub (HTTP Range), SHA-256, extraction, marker. Runs only with `KK_AI_LIVE_NET=1` (CI).
