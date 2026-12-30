@@ -10,6 +10,7 @@ import { COMPLEX_EDIT_COMMAND, parseComplexEdit } from '@/features/editor/intell
 import { intel } from '@/features/editor/intelligence/settings';
 import { isMemberAccessPrefix } from '@/features/editor/intelligence/memberAccess';
 import { trackCompletionClosers } from '@/features/editor/intelligence/attach';
+import { smartRankHook } from '@/features/smartcomplete/hook';
 
 interface ItemDefaults {
   commitCharacters?: string[];
@@ -200,7 +201,7 @@ export const completionAdapter: Adapter = ({ monaco, client, languages, settings
         }
         suggestions.push(item);
       }
-      return { suggestions, incomplete: list.isIncomplete };
+      return { suggestions: smartRankHook(model, position, suggestions), incomplete: list.isIncomplete };
     },
     async resolveCompletionItem(item) {
       if (states.has(item)) {

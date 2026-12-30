@@ -16,6 +16,7 @@ import '@/features/statusbar/register';
 import '@/features/editor/register';
 import '@/features/lsp/register';
 import '@/features/inlay/register';
+import '@/features/smartcomplete/register';
 import '@/features/codelens/register';
 import '@/features/xaml/register';
 import '@/features/recovery/register';
