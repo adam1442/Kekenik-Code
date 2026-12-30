@@ -9,6 +9,8 @@ export interface ModelSourceDeps {
   router: TaskRouter;
   settings(): LocalSettings;
   powerSave(): boolean;
+  /** Layer 1's portable gate (`useSmartStatus.engineAllowed`): false = the program folder is not writable, nothing may be downloaded or run. Default: allowed. */
+  engineAllowed?(): boolean;
   /** Related code from other files (a ContextBuilder result mapped to `{filename, text}`); optional. */
   extra?(ctx: CompletionContext, signal: AbortSignal): Promise<ContextItem[]>;
 }
@@ -27,7 +29,7 @@ export class ModelSource implements SuggestionSource {
 
   isEnabled(): boolean {
     const s = this.deps.settings();
-    return s.enabled && s.model !== '' && !this.deps.powerSave() && this.deps.router.tryResolve('inlineCompletion') !== null;
+    return s.enabled && s.model !== '' && !this.deps.powerSave() && (this.deps.engineAllowed?.() ?? true) && this.deps.router.tryResolve('inlineCompletion') !== null;
   }
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncIterable<Suggestion> {

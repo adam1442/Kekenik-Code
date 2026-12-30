@@ -108,6 +108,11 @@ describe('ModelSource (ghost text)', () => {
     const off = make(be, settings({ enabled: false }));
     expect(off.isEnabled()).toBe(false);
     expect(make(be, settings({ model: '' })).isEnabled()).toBe(false);
+    const reg2 = new ProviderRegistry();
+    reg2.register(new LocalProvider(be, () => settings()));
+    const gated = (allowed: boolean) => new ModelSource({ router: new TaskRouter(reg2), settings: () => settings(), powerSave: () => false, engineAllowed: () => allowed });
+    expect(gated(true).isEnabled()).toBe(true);
+    expect(gated(false).isEnabled()).toBe(false); // not portable: nothing may run
     const reg = new ProviderRegistry();
     reg.register(new LocalProvider(be, () => settings()));
     expect(new ModelSource({ router: new TaskRouter(reg), settings: () => settings(), powerSave: () => true }).isEnabled()).toBe(false);
