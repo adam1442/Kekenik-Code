@@ -15,11 +15,13 @@ import { RepeatSource } from '../sources/repeat';
 import { BehaviorStats, sanitizeBehavior } from './behavior';
 import { buildContext, releaseAnalysis } from './context';
 import { createGate, RoslynCandidates } from './gate';
+import { useSmartStatus } from '../statusStore';
 import { registerGhostProvider } from './monaco';
 import { GhostOrchestrator } from './orchestrator';
 import type { CompletionContext, SuggestionSource } from './types';
 
 const BEHAVIOR_FILE = 'behavior.json';
+const INLINE_CONTROLLER_ID = 'editor.contrib.inlineCompletionsController';
 const MAX_CHARS = 256_000;
 export const MB = 1024 * 1024;
 
@@ -54,6 +56,7 @@ export class GhostRuntime {
   private styleCache = new Map<string, { at: number; values: StyleValues | null }>();
   private lastIndexed = new Map<string, string>();
   private stopped = false;
+  notice: string | null = null;
   private mode: 'project' | 'file';
   private readonly resetHook = (): Promise<void> => this.resetBehavior();
 
@@ -78,9 +81,16 @@ export class GhostRuntime {
   }
 
   static async start(deps: RuntimeDeps): Promise<GhostRuntime> {
+    // Idempotent: normally already loaded by the Monaco loader (before the first editor existed).
+    await import('./monacoContribution');
     const loaded = await deps.storage.load(BEHAVIOR_FILE, 'behavior', sanitizeBehavior);
     const rt = new GhostRuntime(deps, new BehaviorStats(loaded.data ?? undefined));
     rt.attach();
+    // Editors created before the contribution was loaded have no inline-completions controller: tell the user instead of failing silently.
+    if (deps.monaco.editor.getEditors().some((ed) => !ed.getContribution(INLINE_CONTROLLER_ID))) {
+      rt.notice = 'Ghost text appears in editors opened from now on. Reopen the open editor tabs to enable it there.';
+      if (useSmartStatus.getState().message === null) useSmartStatus.setState({ message: rt.notice });
+    }
     return rt;
   }
 
@@ -191,6 +201,7 @@ export class GhostRuntime {
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.notice && useSmartStatus.getState().message === this.notice) useSmartStatus.setState({ message: null });
     this.provider?.dispose();
     this.provider = null;
     this.deps.onCandidates(null);

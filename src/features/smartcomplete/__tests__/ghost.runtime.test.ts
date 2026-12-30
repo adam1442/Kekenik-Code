@@ -8,6 +8,7 @@ import { SmartStorage } from '../storage';
 import { ALLMAN } from './ghostHarness';
 import { memFs } from './memfs';
 
+vi.mock('../ghost/monacoContribution', () => ({ loaded: true }));
 vi.mock('@/features/editor/service/documents', () => ({ getDoc: () => undefined, listDocs: () => [] }));
 
 const read = (f: string): string => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
@@ -183,6 +184,17 @@ describe('GhostRuntime + Monaco adapter', () => {
     await rt.stop();
     expect(hooks.size).toBe(0);
   });
+  it('tells the user when editors that were open before the contribution loaded cannot show ghost text', async () => {
+    const m = fakeMonaco();
+    m.editors.push({ getContribution: () => null, getModel: () => null });
+    const { GhostRuntime } = await import('../ghost/runtime');
+    const { useSmartStatus } = await import('../statusStore');
+    const { sources } = noSubs();
+    const rt = await GhostRuntime.start({ monaco: m.monaco, engine: { resolve: () => null, resetHooks: new Set() } as never, storage: new SmartStorage(memFs(), 'C:/d'), sources, settings: () => settings, powerSave: () => false, fs: { readDir: async () => [], readBytes: async () => new Uint8Array() }, noteInsertion: () => undefined, onCandidates: () => undefined });
+    expect(useSmartStatus.getState().message).toContain('Reopen');
+    await rt.stop();
+    expect(useSmartStatus.getState().message).toBeNull();
+  });
   it('Roslyn candidates reach the symbol gate; stop() frees index, cache, candidates and removes every hook', async () => {
     const { rt, m, live, sink } = await start({ projectIndex: true });
     expect(live()).toBe(2); // doc-saved + workspace subscriptions of the index
@@ -324,6 +336,16 @@ describe('lazy loading and wiring', () => {
   });
   it('the completion hook stays free of imports', () => {
     expect(read('hook.ts').split('\n').filter((l) => /^import\b/.test(l))).toEqual([]);
+  });
+  it('Monaco\'s inline-completions contribution (absent from the slim core, D15) is loaded by the Monaco loader before the first editor — only while the feature is on', () => {
+    const loader = readFileSync(new URL('../../editor/monaco/loader.ts', import.meta.url), 'utf8');
+    const core = readFileSync(new URL('../../editor/monaco/core.ts', import.meta.url), 'utf8');
+    expect(core).not.toContain('inlineCompletions');
+    expect(loader).toMatch(/smart\.enabled.*smart\.ghostText[\s\S]*import\('@\/features\/smartcomplete\/ghost\/monacoContribution'\)/);
+    expect(loader.indexOf("import('./core')")).toBeLessThan(loader.indexOf('monacoContribution'));
+    expect(loader.indexOf('monacoContribution')).toBeLessThan(loader.indexOf('instance = monaco'));
+    expect(read('ghost/monacoContribution.ts')).toContain('inlineCompletions.contribution.js');
+    expect(read('ghost/runtime.ts')).toContain("import('./monacoContribution')");
   });
   it('one InlineCompletionsProvider only', () => {
     const files = ['ghost/monaco.ts', 'ghost/runtime.ts', 'bridge.ts'];

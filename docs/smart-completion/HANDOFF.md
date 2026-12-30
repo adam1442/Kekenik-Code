@@ -103,7 +103,7 @@ Agent 2 of 5 · same branch `agent/smart-completion` · no model, no process, fu
 | **C. Pattern sources** | `sources/guard.ts` (guard clauses), `body.ts` (body by name/signature similarity + renaming), `repeat.ts` (ctor assignments, mappings, `switch` over enum, `Dispose`), `mvvm.ts` (INPC property, ICommand decl + ctor init, DependencyProperty wrapper/registration, property from a dangling Binding), `ngram.ts` | done, tested per category |
 | **D. Behaviour learning** — shown / accepted / partial / rejected / edited-right-after-accept per source and per pattern key → confidence multiplier 0.35…1.5 (needs ≥ 5 impressions); counters only, persisted in `data/smartcomplete/behavior.json` (schema envelope, checksum, `.bak`) | `ghost/behavior.ts`, `ghost/editTracker.ts` | done, tested |
 | Settings: `smart.ghostText` (now live), `smart.ghostDelayMs` (180), `smart.patterns` (now live), `smart.behaviorLearning`, `smart.projectIndex` (now live), `smart.indexMemoryMb`; action `smart.resetBehavior` | `settings.ts`, `register.ts`, golden snapshot regenerated | done |
-| Wiring | `bridge.ts` (`applyGhost`, `teardownGhost`, dynamic `import('./ghost/runtime')`), `hook.ts` (+`setCandidateSink`), `engine.ts` (+`storage` getter) | compiles, tested through the runtime with fake Monaco |
+| Wiring | `editor/monaco/loader.ts` (contribution), `bridge.ts` (`applyGhost`, `teardownGhost`, dynamic `import('./ghost/runtime')`), `hook.ts` (+`setCandidateSink`), `engine.ts` (+`storage` getter) | compiles, tested through the runtime with fake Monaco |
 
 ## Contracts / API signatures
 
@@ -122,6 +122,9 @@ GhostRuntime.start(deps) → { index, orchestrator, behavior, candidates, config
 tabAction(KeyState) / ghostSuppressed(..) / isPostfixPending(line)  (ghost/state.ts)
 ```
 **Layer 2 (model) plugs in as another `SuggestionSource`** through `RuntimeDeps.extraSources()`; give it `id: 'model'`, a pattern key per prompt kind, and let the orchestrator do debounce, cancellation, style, de-duplication, scoring and learning. Weight for unknown source ids is 0.9 (`WEIGHTS` in `orchestrator.ts`). `engineAllowed` (from layer 1) must still gate downloading/running anything.
+
+## Critical wiring fact (found late — read this)
+The app's slim Monaco core (`editor/monaco/core.ts`, DECISIONS D15) **excludes inline completions**. Without the contribution ghost text can never appear, whatever the provider does. Fix in this branch: `editor/monaco/loader.ts` (+5 lines) imports `smartcomplete/ghost/monacoContribution` right after `./core` and before any editor exists, only while `smart.enabled && smart.ghostText` (defaults on; read from the settings store). If the feature is switched on later, `GhostRuntime.start()` loads the contribution and sets `useSmartStatus.message` ("reopen editor tabs") when editors exist that were created without it. **Unverified in a real build**: that the contribution's transitive imports all resolve inside the slim core (CI `desktop-preview` / build is the first check), its size in the single-file output, and the ghost text rendering itself.
 
 ## Rules the sources follow
 * Low confidence is never shown: final score = `confidence × sourceWeight × behaviour multiplier` ≥ 0.55. Examples: guard clauses fall to 0.4 when ≥ 3 public methods in the project take reference parameters and none has a guard; n-gram needs ≥ 3 observations and a ≥ 72 % share *per token*, ≤ 4 tokens, confidence also scaled by `min(1, support/6)`; a binding of unknown type gets no property.
