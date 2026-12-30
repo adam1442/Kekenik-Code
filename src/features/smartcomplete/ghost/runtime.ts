@@ -1,7 +1,8 @@
 import type * as M from 'monaco-editor';
 import { getDoc, listDocs } from '@/features/editor/service/documents';
 import type { SmartEngine, EngineSources, Unsub } from '../engine';
-import { IndexBuilder } from '../index/builder';
+import { decodeBytes } from '@/features/editor/io/encoding';
+import { IndexBuilder, MAX_FILE_BYTES } from '../index/builder';
 import { ProjectIndex } from '../index/projectIndex';
 import type { SmartSettings } from '../settings';
 import type { SmartStorage } from '../storage';
@@ -134,13 +135,15 @@ export class GhostRuntime {
       this.builder = new IndexBuilder(this.index, {
         root: () => sources.currentRoot(),
         readDir: (p) => fs.readDir(p),
-        readText: async (p) => new TextDecoder().decode(await fs.readBytes(p)),
+        // the same decoding as when the file is opened in the editor (BOM, UTF-16 with / without BOM, UTF-8, legacy Windows-1256 fallback);
+        // the byte limit applies before decoding, the character limit (builder) after it
+        readText: async (p) => { const bytes = await fs.readBytes(p); return bytes.length > MAX_FILE_BYTES ? '' : decodeBytes(bytes).text; },
         powerSave: () => this.deps.powerSave(),
       });
       this.builder.start();
       this.subs.push(
         sources.onDocSaved((e) => {
-          if (this.mode !== 'project') return;
+          if (this.mode !== 'project' || this.deps.powerSave()) return; // Power Save: no background analysis
           try {
             if (/\.cs$/i.test(e.path)) this.index.setCs(e.path, e.getText());
             else if (/\.xaml$/i.test(e.path)) this.index.setXaml(e.path, e.getText()); // view ↔ view-model links follow edits

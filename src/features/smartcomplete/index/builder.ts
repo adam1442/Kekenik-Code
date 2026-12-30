@@ -21,9 +21,11 @@ export interface BuilderDeps {
 const SKIP_DIRS = ignoredDirSet('packages', 'testresults', '.svn', 'artifacts');
 export const MAX_FILES = 4000;
 export const MAX_FILE_CHARS = 256_000;
-const MAX_FILE_BYTES = 1_100_000; // 256 k characters are at most ~1 MB of UTF-8
+export const MAX_FILE_BYTES = 1_100_000; // 256 k characters are at most ~1 MB of UTF-8
 const TICK_MS = 12;
 const TICK_BUDGET_MS = 8;
+const PAUSE_POLL_MS = 5000;
+const MAX_PENDING_DIRS = 20_000;
 
 export class IndexBuilder {
   private queue: string[] = [];
@@ -33,7 +35,22 @@ export class IndexBuilder {
   done = false;
   constructor(private readonly index: ProjectIndex, private readonly deps: BuilderDeps) {}
 
-  resources(): { timers: number; queued: number } { return { timers: this.timer ? 1 : 0, queued: this.queue.length }; }
+  /** Timers of the directory walk (yields and Power Save waits): tracked so `stop()` can cancel them. */
+  private sleepers = new Set<{ handle: unknown; wake(): void }>();
+
+  resources(): { timers: number; queued: number } { return { timers: (this.timer ? 1 : 0) + this.sleepers.size, queued: this.queue.length }; }
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const entry = { handle: null as unknown, wake: resolve };
+      entry.handle = this.set(() => { this.sleepers.delete(entry); resolve(); }, ms);
+      this.sleepers.add(entry);
+    });
+  }
+  /** Power Save is a pause (not a shutdown): nothing is read or analysed until it ends or the builder is stopped. Returns false when stopped meanwhile. */
+  private async active(gen: number): Promise<boolean> {
+    while (gen === this.gen && this.deps.powerSave()) await this.sleep(PAUSE_POLL_MS);
+    return gen === this.gen && this.running;
+  }
   private set(cb: () => void, ms: number): unknown { return (this.deps.setTimer ?? setTimeout)(cb, ms); }
   private clear(h: unknown): void { (this.deps.clearTimer ?? ((x) => clearTimeout(x as never)))(h); }
 
@@ -50,6 +67,8 @@ export class IndexBuilder {
     this.gen++;
     if (this.timer) this.clear(this.timer);
     this.timer = null;
+    for (const e of [...this.sleepers]) { this.clear(e.handle); e.wake(); } // the walk wakes up, sees the new generation and ends
+    this.sleepers.clear();
     this.queue.length = 0;
   }
 
@@ -58,18 +77,23 @@ export class IndexBuilder {
     if (!root) return;
     const dirs = [root];
     let found = 0;
-    while (dirs.length && gen === this.gen && found < MAX_FILES) {
+    while (dirs.length && found < MAX_FILES) {
+      if (!(await this.active(gen))) return;
       const dir = dirs.shift() as string;
       let entries;
       try { entries = await this.deps.readDir(dir); } catch { continue; }
+      if (gen !== this.gen || !this.running) return; // an answer that arrives after stop() must not refill the queue
       for (const e of entries) {
+        if (found >= MAX_FILES) break; // the limit holds inside one huge directory too
         // a huge file is never read (it would only be rejected after being loaded into memory)
-        if (e.kind === 'dir') { if (!SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith('.')) dirs.push(e.path); }
+        if (e.kind === 'dir') { if (dirs.length < MAX_PENDING_DIRS && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith('.')) dirs.push(e.path); }
         else if (e.kind === 'file' && /\.(cs|xaml)$/i.test(e.name) && !isGeneratedPath(e.path) && !(e.size !== undefined && e.size > MAX_FILE_BYTES)) { this.queue.push(e.path); found++; }
       }
       // yield between directories so a huge tree does not hog the event loop
-      await new Promise<void>((r) => this.set(r, 0));
+      await this.sleep(0);
+      if (gen !== this.gen) return;
     }
+    if (gen !== this.gen) return;
     // XAML last: view-model links need the C# declarations, and C# is what completion needs first
     this.queue.sort((a, b) => Number(/\.xaml$/i.test(a)) - Number(/\.xaml$/i.test(b)));
   }
@@ -81,7 +105,7 @@ export class IndexBuilder {
 
   private async tick(): Promise<void> {
     if (!this.running) return;
-    if (this.deps.powerSave()) return this.schedule(5000);
+    if (this.deps.powerSave()) return this.schedule(PAUSE_POLL_MS);
     const gen = this.gen;
     const t0 = Date.now();
     while (this.queue.length && Date.now() - t0 < TICK_BUDGET_MS && gen === this.gen) {
@@ -89,6 +113,8 @@ export class IndexBuilder {
       try {
         const text = await this.deps.readText(path);
         if (gen !== this.gen) return;
+        // Power Save may have been switched on while the file was being read: no analysis now, the file stays queued for later
+        if (this.deps.powerSave()) { this.queue.unshift(path); return this.schedule(PAUSE_POLL_MS); }
         if (text.length > MAX_FILE_CHARS || isGeneratedPath(path, text)) continue;
         if (/\.xaml$/i.test(path)) this.index.setXaml(path, text);
         else if (!this.index.setCs(path, text) && this.index.state === 'capped') { this.queue.length = 0; break; }
