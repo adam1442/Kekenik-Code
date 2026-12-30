@@ -89,7 +89,7 @@
       "defaultContext": 4096,
       "fim": {
         "mode": "infill",
-        "verified": "same tokenizer/vocabulary as the Q4_K_M file that was verified; the Q6_K file itself is checked by the CI smoke test only if selected",
+        "verified": "downloaded, SHA-256 re-checked, infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
         "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
       },
       "note": "Higher precision than Q4_K_M, larger and slower."

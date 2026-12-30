@@ -176,3 +176,98 @@ Reviewed everything from part 2 against the task; the code was complete, so the 
 * Everything listed under "Not done / not tested" above that is about a **real** Monaco/Roslyn/Windows session (ghost rendering, Tab with the real keybinding weights, acceptance events, timing on the 2-core target) — unchanged and **unverified**.
 * Mapping with renames/conversions, `protected virtual Dispose(bool)`/finalizer pattern, `x:Bind`/`RelativeSource` bindings, `.xaml` ghost text, ghost-statistics export, behaviour of the index with several roots/solutions at once.
 * The lazy-vs-ctor shape of command initialisation is not detected (suggestions always initialise in the constructor).
+
+---
+
+# Smart Completion — Layer 2 (AI core + Rust back end) — HANDOFF
+
+Agent 3 of 5 · branch `agent/smart-completion` · code in `src/features/ai/` and `src-tauri/src/ai/` (+ a handful of one-line hooks, listed below).
+How to extend it: **`docs/smart-completion/EXTENDING.md`**.
+
+## What exists now
+
+| Area | Files | Status |
+|---|---|---|
+| **Contracts**: `AiProvider`, `ContextSource`, `AiTool`, `AiWorkspaceEdit`, `AiCapability`, `AiTask` | `ai/types.ts` | done |
+| `ProviderRegistry` / `ContextSourceRegistry` / `ToolRegistry`, `TaskRouter` (capability-based, explicit routes validated), `ContextBuilder` (token budget, priorities, trimming, per-source timeout), `edits.ts` (apply / invert / describe workspace edits) | `ai/registry.ts`, `router.ts`, `context.ts`, `edits.ts` | done, unit-tested; `FakeProvider` proves a new provider needs no core change |
+| FIM post-processing (`trimToSuffix`, `cleanCompletion`, `windowAround`) | `ai/fim.ts` | done, tested |
+| **Local provider** (`LocalProvider`, `TauriLocalBackend` over an injectable `Ipc`, settings `ai.local.*`, settings panel) | `ai/providers/local/*` | done; request/cancel plumbing tested with a fake IPC; **panel never clicked in a real app** |
+| **Ghost-text source** `ModelSource` (`id: 'model'`, `slow`, own `budgetMs`) and lazy runtime (`startAi` / `stopAi`) | `ai/ghostSource.ts`, `ai/runtime.ts`, `ai/hook.ts`, `ai/register.ts` | done, tested with fakes |
+| **Rust**: pinned catalog, resumable verified downloads, safe zip extraction, GGUF header check, disk / RAM checks, loopback HTTP client with instant cancel, server supervisor, Tauri commands | `src-tauri/src/ai/*` | 112 Rust tests green in CI (Windows) |
+| **CI**: `ai engine smoke (windows)` job (`scripts/ai-engine-smoke.ps1`): download pinned engine + 0.5B model, SHA-256, run `--version`, start on 127.0.0.1 with API key, 401 without key, `/infill`; plus Rust live tests in the `rust` job (real download + HTTP-Range resume + install, real `llama-server.exe` through `ServerManager`) | `.github/workflows/ci-check.yml`, `scripts/ai-engine-smoke.ps1` | see "CI" below |
+
+### Wiring into shared files (all minimal)
+* `src-tauri/src/lib.rs` (+`mod ai;`, +3 lines in the exit hook → `AiState::shutdown_blocking`), `src-tauri/src/commands.rs` (+1 `manage`, +12 handler names). No new crates: `Cargo.lock` is unchanged.
+* `smartcomplete/ghost/orchestrator.ts` (+8 lines) and `ghost/types.ts` (+4): a `SuggestionSource` may be `slow` (asked **only when the cheap pattern sources found nothing**) and may carry its own `budgetMs` (the default 150 ms budget is far too short for a model). An empty answer after a model run is not cached (cold start must not stick).
+* `smartcomplete/bridge.ts` (+2): `extraSources: aiExtraSources` (from `ai/hook.ts`, which has no runtime code). `smartcomplete/register.ts` (+1 import), `SmartCompletionPage.tsx` (+2: `<LocalModelPanel />`), `tests/golden/registries.main.json` regenerated (8 new settings).
+
+## Contracts / API signatures
+
+```ts
+// ai/types.ts (abridged)
+type AiCapability = 'fim' | 'chat' | 'tools';  type AiTask = 'inlineCompletion' | 'fixError' | 'chat' | 'editFile';
+interface AiProvider { id; label; capabilities: ReadonlySet<AiCapability>; health(signal): Promise<ProviderHealth>;
+  fim?(req: FimRequest, signal): AsyncIterable<AiChunk>; chat?(req: ChatRequest, signal): AsyncIterable<AiChunk>; dispose(): Promise<void> }
+interface ContextSource { id; collect(req: ContextRequest, signal): Promise<ContextItem[]> }
+interface AiTool { name; description; inputSchema; requiresApproval: boolean; run(input, signal): Promise<ToolResult> }   // ToolResult.edit?: AiWorkspaceEdit
+new TaskRouter(registry).setRoute(task, id|null) / resolve(task) / tryResolve(task) / fim(task, req, signal) / chat(...)   // TASK_REQUIREMENTS: inlineCompletion→fim, fixError→chat, chat→chat, editFile→chat+tools
+new ContextBuilder(sources, { sourceTimeoutMs }).build({ task, path?, text?, offset?, budgetTokens }, signal): Promise<{ items, usedTokens, dropped, errors }>
+startAi(backend?) → AiRuntime { providers, contextSources, tools, router, context, local, backend, modelSource };  stopAi()   // lazy chunk, only while smart.enabled && smart.ghostText && ai.local.enabled
+```
+Settings (page *Editor ▸ Smart Completion*, group *Local model (offline)*): `ai.local.enabled` (**default off**), `model`, `threads` (0 = auto), `context` (4096), `idleMinutes` (10), `maxTokens` (48), `maxLines` (6), `timeoutMs` (6000).
+
+**Tauri commands** (`src-tauri/src/ai/commands.rs`; all HTTP stays in Rust, the CSP is untouched):
+
+| command | args → result |
+|---|---|
+| `ai_status` | → `{ allowed, reason, platformSupported, dataDir, engine{installed,tag,dir,missing,sizeBytes}, models[{id,state,bytes,path}], server{state,modelFile,restarts,message,error,errorKind,logPath}, downloads[], freeDiskBytes, freeRamBytes }` |
+| `ai_catalog` | → the validated catalog JSON |
+| `ai_list_models` | → `[{file,path,size,catalogId,verified,imported}]` (data/models + data/models/imported) |
+| `ai_download_engine` / `ai_download_model {modelId}` / `ai_import_model {path}` | return at once; progress as `ai://download` `{target:'engine'\|'model:<id>'\|'import', state, receivedBytes, totalBytes, message, error}` |
+| `ai_cancel_download {target}` | sets the cancel flag (polled per 64 KB / per archive entry) |
+| `ai_start {request:{modelFile,threads,context,idleMinutes}}` / `ai_stop` | start (waits until healthy) / stop (kills the process, cancels requests in flight) |
+| `ai_test {request}` | starts if needed, completes a tiny C# snippet → `{ok,text,message,startupMs,generateMs,endpoint}` |
+| `ai_infill {request:{requestId, modelFile, threads, context, idleMinutes, params:{prefix,suffix,maxTokens,temperature,stop,extra[]}}}` | returns at once; `ai://infill` events `{requestId, kind:'delta'\|'done'\|'error'\|'cancelled', text, message, tokensPredicted, …, endpoint}`; starts the server on demand |
+| `ai_infill_cancel {requestId}` | drops the connection to llama-server (it stops generating) |
+
+`ai://server` events carry the `server` status above (`stopped | starting | ready | restarting | failed`).
+
+## Catalog (data: `src-tauri/src/ai/catalog.json`) — everything below was read from the official source **and re-checked by downloading**
+
+Engine: `ggml-org/llama.cpp` tag **b13806**, asset `llama-b13806-bin-win-cpu-x64.zip`, 27 823 113 bytes, SHA-256 `baa4d5c8…e086fd` (equals the digest GitHub publishes), MIT. 52 files, `llama-server.exe` + `*-impl.dll` + per-CPU `ggml-cpu-*.dll` (the loader picks the best backend at run time, `ggml-cpu-x64.dll` is the baseline).
+
+| model | file | bytes | SHA-256 | revision | license | `/infill` |
+|---|---|---|---|---|---|---|
+| Qwen2.5-Coder 0.5B Q8_0 | `qwen2.5-coder-0.5b-q8_0.gguf` | 531 068 128 | `d0f8cd6c…10ac56` (**equals the user's value**) | ggml-org/…@`5788aee9` | Apache-2.0 | works (also on Windows CI) |
+| Qwen2.5-Coder 1.5B Q4_K_M | `Qwen2.5-Coder-1.5B-Q4_K_M.gguf` | 986 048 512 | `3ccaae0f…18f6f8` | tensorblock/…@`f513fa23` | Apache-2.0 | works |
+| Qwen2.5-Coder 1.5B Q6_K | `…-Q6_K.gguf` | 1 272 739 840 | `1d18a10b…edac0cb` | same | Apache-2.0 | works |
+| DeepSeek-Coder 1.3B base Q4_K_M | `deepseek-coder-1.3b-base.Q4_K_M.gguf` | 873 582 624 | `2ad96fe4…e3a9c` | TheBloke/…@`ec89dd32` | DeepSeek License | works, **no end-of-middle token** (output runs into the suffix → `trimToSuffix`) |
+| Refact 1.6B FIM Q4_K_M | `Refact-1_6B-fim-Q4_K_M.gguf` | 968 338 272 | `c9c72df5…c5dc2` | tensorblock/…@`86595b48` | BigScience OpenRAIL-M | works |
+
+**Finding the task text did not know:** the tensorblock repositories (Qwen 1.5B and Refact) only keep Q2_K / Q3_K_M at their head since commit "Keep Q2_K/Q3_K_M gguf only" (2026-01-27); Q4_K_M / Q6_K exist only in older commits. They are therefore pinned to the last commit that still has them (`f513fa23…`, `86595b48…`); the sizes (0.92 GiB / 1.19 GiB / 0.9 GiB) match the task table. If Hugging Face ever garbage-collects old revisions the download fails with HTTP 404 and a clear message; the fix is to host the file elsewhere and change `url` + `revision` (data only).
+All five files were downloaded, SHA-256 compared with the Hugging Face LFS value, and `/infill` was called with the Linux build of the **same** llama.cpp tag (identical `/infill` code path) — all five answered `a + b;` for `return |;`. `/completion` with each model's own FIM tokens (also in the catalog, used as the automatic fallback when the server rejects `/infill`) was verified for 0.5B, DeepSeek and Refact. SSE framing (`data: {json}\n\n`, last event `stop: true`) was captured and is what `localhttp.rs` parses.
+
+## Decisions (with reasons)
+1. **All model traffic is Rust → 127.0.0.1; the CSP stays closed.** The webview only sees commands and events. The loopback client (`localhttp.rs`) is hand-written on `TcpStream` with a 100 ms read timeout instead of ureq, because typing must cancel a streaming request *immediately* (dropping the socket makes llama-server stop) and ureq cannot be interrupted while it waits for the next chunk. It is tested against a fake server (chunk splits at every byte, stalled stream cancel < 2 s, timeouts) and against the real llama-server.
+2. **Cheap sources first, model only as a fallback** (`slow` tier in the orchestrator). Reason: weak target PCs; a model call costs seconds and CPU, pattern suggestions cost milliseconds. It also means the model is never started while the patterns are enough.
+3. **Start on demand, stop on idle.** `ensure()` starts the server for the first request, `idleMinutes` stops it, `stop()` / feature off / app exit kill it (`AiState::shutdown_blocking` in the exit hook, Job Object as backstop). After a crash: back-off 1 s / 2 s / 4 s, at most 3 restarts, permanent failures (missing DLL, CPU without SSE4.2, bad GGUF, out of memory) are **not** retried and are explained (`failure.rs`); a failed configuration is not retried for 20 s so typing cannot hammer a broken engine; the orchestrator additionally benches a failing source for 60 s.
+4. **Security of the server:** `--host 127.0.0.1`, random free port, random 128-bit key from the OS RNG (`RtlGenRandom` / `/dev/urandom`) per run, `--offline` (no auto download), `LLAMA_CACHE`/`TEMP`/`TMP` in `data/cache/llama`, output to `data/logs/llama-server.log` (overwritten each start), no console window, Job Object. The key is only on the command line of the child (visible to other processes of the same user, like any `--api-key`); the port is loopback only.
+5. **Portable gate:** `AiDirs::gate()` refuses engine install / model download / start when `AppPaths.portable == false`, with the reason shown in the panel; every path derives from `AppPaths` (`dirs.rs`, tested to stay under `data/`).
+6. **Downloads:** `.part` + HTTP Range resume (3 attempts with back-off), exact size check (server size must equal the catalog's), SHA-256 on the `.part` (a corrupt file is deleted, a cancelled verification keeps it), GGUF header check, atomic rename, `models/.verified/<file>.json` sidecar (size + sha) so a valid file is never hashed or downloaded again; disk-space check with a 256 MB reserve (Windows `GetDiskFreeSpaceExW`); system proxy = `HTTPS_PROXY`/`ALL_PROXY` env (ureq) or, on Windows, the per-user Internet Settings proxy (`reg query`, parsed by tested functions). New dependencies: none.
+7. **Zip slip:** `zipsafe.rs` rejects (does not skip) absolute paths, `..`, `\`-variants, drive letters / NTFS streams, reserved device names, trailing dot/space, symlinks, too many entries and unpack sizes above 600 MB; extraction goes to `.tmp-<tag>` and is renamed only when all required files exist.
+8. **Imported models are copied** into `data/models/imported/` (the program folder stays self-contained; SHA-256 is computed while copying). They have no catalog template, so they must include FIM tokens (`/infill`); otherwise the user gets an explicit message instead of a wrong prompt.
+9. **Ghost text confidence** of a model answer is 0.62–0.8 (× source weight 0.9 × learned multiplier for pattern `model.fim`), so the existing behaviour learning lowers or raises how often it is shown; only offered at end of line (or before closing brackets).
+10. **Settings:** layer 2 is **off by default** (`ai.local.enabled=false`), layer-1 `engineAllowed` semantics are kept: not portable ⇒ nothing downloads or runs.
+
+## Differences between the task text and the repo
+* Two tensorblock quantizations are only available from older commits (see above).
+* `data/models` is not in `paths.rs`'s `SUBDIRS`; it is created on demand by `AiDirs::ensure_dirs` (no change to `paths.rs`).
+* The CI already ran `cargo test` in the `rust` job, so no extra step was needed for the unit tests; the live tests and the smoke job were added.
+
+## Not done / not tested — be honest
+* **Never run in the real desktop app:** the settings panel, the ghost-text round trip webview → Tauri → llama-server → Monaco, the first-run flow (install engine → download model → select → type). Everything in between is tested (Rust unit + live tests on Windows CI, TS with fakes), the UI glue is not.
+* Not exercised: a real proxy; antivirus quarantining `llama-server.exe` (the message suggests reinstalling); CPUs without SSE4.2 / AVX (classified by exit code only); `Job Object` membership of the model process (`assign_pid` failure is logged, not fatal; the app also kills it on exit); Windows 10 on 2 GB RAM / old CPUs — **no latency numbers were measured on a weak machine**. 0.5B Q8_0 took ~2 s from process start to the first `/infill` answer in the (fast) Linux sandbox; expect several seconds on the target PC, which is why `timeoutMs` defaults to 6 s and the first keystroke after a cold start usually produces nothing.
+* Not implemented on purpose (contracts only): chat, fix error, edit file, external APIs, MCP. `AiWorkspaceEdit` has pure helpers but no editor integration. `ContextBuilder` is complete and tested but **no `ContextSource` is registered yet** (no cross-file context is sent; `ModelSource` supports it through `deps.extra` and `/infill`'s `input_extra`, which is built by Rust but was not exercised against the engine).
+* The HF revisions of the two tensorblock repos could be removed upstream (see above). The CDN redirect + Range resume was tested against the real Hugging Face (100 MB cut, resume, SHA ok).
+* llama.cpp `b13806` is a very recent build (December 2026); it was chosen because its Windows CPU asset and the Linux twin both verified, not because of a long soak.
+* `tools-calling` models / `chat` capability: `LocalProvider` declares only `fim`.

@@ -6,6 +6,8 @@
 #      and that /infill completes a C# snippet
 # Any failure fails the job. The server process is always killed at the end.
 param(
+  # Download + verify only, then export KK_LLAMA_SERVER / KK_LLAMA_MODEL to later steps (used by the Rust live tests).
+  [switch]$PrepareOnly,
   [string]$ModelId = 'qwen2.5-coder-0.5b-q8_0',
   [int]$Port = 18099
 )
@@ -49,6 +51,13 @@ if ($LASTEXITCODE -ne 0) { throw "llama-server --version exited with $LASTEXITCO
 # --- model
 $gguf = Join-Path $work $model.file
 Get-Verified $model.url $gguf ([long]$model.size) $model.sha256
+
+if ($PrepareOnly) {
+  "KK_LLAMA_SERVER=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+  "KK_LLAMA_MODEL=$gguf" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+  Write-Host 'engine and model prepared'
+  exit 0
+}
 
 # --- server, the way the application starts it
 $cache = Join-Path $work 'cache'

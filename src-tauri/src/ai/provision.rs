@@ -496,4 +496,38 @@ mod tests {
         assert_eq!(sanitize_import_name(".gguf"), "gguf.gguf");
         assert!(sanitize_import_name(&"x".repeat(300)).len() <= 105);
     }
+
+    /// Real network: resumable download from GitHub (HTTP Range), SHA-256, extraction, marker. Runs only with `KK_AI_LIVE_NET=1` (CI).
+    #[test]
+    fn live_engine_install_and_resume() {
+        if std::env::var("KK_AI_LIVE_NET").ok().as_deref() != Some("1") {
+            return;
+        }
+        let (d, root) = setup("live-net");
+        let c = manifest::catalog().unwrap();
+        let a = &c.engine.asset;
+        let no = AtomicBool::new(false);
+        let part = d.downloads.join(format!("{}.part", a.file));
+        download(&a.url, &part, a.size, &no, &mut |_, _| {}).unwrap();
+        // cut the file and download again: the second call must resume with a Range request
+        let f = fs::OpenOptions::new().write(true).open(&part).unwrap();
+        f.set_len(10 * 1024 * 1024).unwrap();
+        drop(f);
+        let mut first_report = None;
+        download(&a.url, &part, a.size, &no, &mut |r, _| {
+            first_report.get_or_insert(r);
+        })
+        .unwrap();
+        assert_eq!(first_report, Some(10 * 1024 * 1024), "the download did not resume from the partial file");
+        assert_eq!(fs::metadata(&part).unwrap().len(), a.size);
+        // install from the complete .part: SHA-256, unpack, required files, marker, atomic rename
+        install_engine(&d, c, &no, &mut |_| {}).unwrap();
+        assert!(engine_status(&d, c).installed, "{:?}", engine_status(&d, c));
+        assert!(!part.exists());
+        assert!(!fs::read_dir(&d.engine_root).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".tmp-")));
+        let mut states = Vec::new();
+        install_engine(&d, c, &no, &mut |p| states.push(p.state)).unwrap();
+        assert_eq!(states, vec!["ready".to_string()]);
+        let _ = fs::remove_dir_all(&root);
+    }
 }
