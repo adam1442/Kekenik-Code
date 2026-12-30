@@ -285,6 +285,8 @@ Everything the first agent wrote was re-checked instead of rewritten:
   * Tests: `__tests__/related.test.ts` (nearest-first names, outlines have no bodies/private members, other-file/ambiguous/unknown rules, token budget through `ContextBuilder`, `ModelSource` sends `input_extra` and shrinks the window, off switch / no index / failing source never block the answer), `__tests__/lazy.test.ts` (AI layer stays lazy: `register.ts` static imports, `hook.ts` has no imports).
 * Theme: hard-coded colour fallbacks (`var(--warn, #cca700)`, `var(--error, #f14c4c)`) removed from `ModelPanel.tsx` and the layer-1 page; only theme variables remain.
 
+CI of round 2 (commit `ab4e13a`): ci-check run 52728529638 — **all 8 jobs green** (same list as above).
+
 ### Not done / not tested after round 2 (still true)
 * **Never run in the desktop app**: settings panel, first-run flow, webview → Tauri → llama-server → Monaco round trip. `input_extra` is built by Rust and unit-tested, but **no real `/infill` call with `input_extra` has been made** (the smoke job sends none). If a llama.cpp build rejected it, the request would fail → the orchestrator benches the source; check once on a real machine and, if needed, switch `ai.local.relatedCode` off by default.
 * No latency numbers from a weak Windows 10 machine; the extra ≤ 384 prompt tokens cost prompt-eval time on every cold prefix (`--cache-reuse 256` helps only when the prefix is unchanged).
