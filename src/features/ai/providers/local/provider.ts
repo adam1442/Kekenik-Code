@@ -4,7 +4,7 @@ import type { LocalSettings } from './settings';
 
 export const LOCAL_PROVIDER_ID = 'local-llama';
 
-export const startOptions = (s: LocalSettings): StartOptions => ({ modelFile: s.model, threads: s.threads, context: s.context, idleMinutes: s.idleMinutes });
+export const startOptions = (s: LocalSettings): StartOptions => ({ modelFile: s.model, threads: s.threads, context: s.context, idleMinutes: s.idleMinutes, fimFrom: s.customFim[s.model] ?? null });
 
 /**
  * The offline provider: a pinned llama.cpp server driven by the Rust side (`src-tauri/src/ai`). FIM only. The model server is started

@@ -81,6 +81,16 @@ export interface ContextRequest {
   budgetTokens: number;
   /** Opaque handle to what the host already knows about the workspace (ghost text passes layer 1's project index). Sources narrow it themselves and return nothing when it is not what they expect. */
   workspace?: unknown;
+  /** Where the caret is (enclosing type / member), when the host knows. Lets sources add what the code window cuts off. */
+  caret?: CaretInfo;
+}
+
+/** Plain description of the declarations around the caret (no index types, so the AI layer stays independent of layer 1). */
+export interface CaretInfo {
+  /** Offset in `text` where the code window sent to the model starts; declarations before it are not visible to the model. */
+  windowStart: number;
+  type?: { name: string; kind: string; bases: string[]; /** `public sealed class Foo : Base` */ header: string; /** offset of the declaration's first character */ headerAt: number };
+  member?: { name: string; returnType: string; params: { type: string; name: string }[]; mods: string[]; header: string; headerAt: number };
 }
 
 export interface ContextItem {

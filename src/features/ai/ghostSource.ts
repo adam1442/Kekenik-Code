@@ -2,6 +2,7 @@ import type { CompletionContext, Suggestion, SuggestionSource } from '@/features
 import { tokensToChars } from './context';
 import { cleanCompletion, windowAround } from './fim';
 import type { TaskRouter } from './router';
+import { balance, completeAt, unknownMember } from './postprocess';
 import { isAbort, type ContextItem } from './types';
 import type { LocalSettings } from './providers/local/settings';
 
@@ -12,8 +13,22 @@ export interface ModelSourceDeps {
   /** Layer 1's portable gate (`useSmartStatus.engineAllowed`): false = the program folder is not writable, nothing may be downloaded or run. Default: allowed. */
   engineAllowed?(): boolean;
   /** Related code from other files (a ContextBuilder result mapped to `{filename, text}`); optional. `budgetTokens` is carved out of the model's context. */
-  extra?(ctx: CompletionContext, signal: AbortSignal, budgetTokens: number): Promise<ContextItem[]>;
+  extra?(ctx: CompletionContext, signal: AbortSignal, budgetTokens: number, windowStart: number): Promise<ContextItem[]>;
+  /** Member names Roslyn listed for the `x.` just before the caret (when the host has them); lets a made-up member be rejected. */
+  roslynMembersAtCaret?(ctx: CompletionContext): ReadonlySet<string> | null;
+  /** Test hook: how the debounce waits. */
+  sleep?(ms: number, signal: AbortSignal): Promise<boolean>;
 }
+
+/** Resolves true after `ms`, false when aborted first. */
+export const abortableSleep = (ms: number, signal: AbortSignal): Promise<boolean> => new Promise((resolve) => {
+  if (signal.aborted) { resolve(false); return; }
+  const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(true); }, ms);
+  const onAbort = (): void => { clearTimeout(t); resolve(false); };
+  signal.addEventListener('abort', onAbort, { once: true });
+});
+
+const isXaml = (path: string): boolean => /\.xaml$/i.test(path);
 
 /**
  * Layer 2 as a ghost-text `SuggestionSource`. The orchestrator owns debounce, cancellation, style, de-duplication, scoring and
@@ -25,17 +40,22 @@ export class ModelSource implements SuggestionSource {
   readonly slow = true;
   constructor(private readonly deps: ModelSourceDeps) {}
 
-  get budgetMs(): number { return this.deps.settings().timeoutMs; }
+  get budgetMs(): number { const s = this.deps.settings(); return s.timeoutMs + s.debounceMs; }
 
   isEnabled(): boolean {
     const s = this.deps.settings();
-    return s.enabled && s.model !== '' && !this.deps.powerSave() && (this.deps.engineAllowed?.() ?? true) && this.deps.router.tryResolve('inlineCompletion') !== null;
+    return s.enabled && s.model !== '' && !(this.deps.powerSave() && s.powerSave !== 'allow') && (this.deps.engineAllowed?.() ?? true) && this.deps.router.tryResolve('inlineCompletion') !== null;
   }
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncIterable<Suggestion> {
     const s = this.deps.settings();
+    const xaml = isXaml(ctx.path);
+    if (xaml ? !s.langXaml : !s.langCs) return;
     // Only where a continuation makes sense: nothing (or only closing brackets) after the caret on this line.
     if (!/^[\s)\]};,]*$/.test(ctx.lineAfter)) return;
+    const maxLines = s.multiline ? s.maxLines : 1;
+    // Fast typing never reaches the model: wait, and give up silently when the user typed on.
+    if (s.debounceMs > 0 && !(await (this.deps.sleep ?? abortableSleep)(s.debounceMs, signal))) return;
     const extraTokens = this.deps.extra && s.relatedCode ? Math.min(384, Math.floor(s.context / 8)) : 0;
     const chars = tokensToChars(Math.max(256, s.context - s.maxTokens - 96 - extraTokens));
     const { prefix, suffix } = windowAround(ctx.text, ctx.offset, chars);
@@ -45,12 +65,14 @@ export class ModelSource implements SuggestionSource {
     signal.addEventListener('abort', link, { once: true });
     let raw = '';
     try {
-      const related = extraTokens > 0 ? await this.deps.extra!(ctx, child.signal, extraTokens) : [];
+      const related = extraTokens > 0 ? await this.deps.extra!(ctx, child.signal, extraTokens, ctx.offset - prefix.length) : [];
+      if (signal.aborted) return;
       const extra = related.length > 0 ? related.map((i) => ({ filename: i.label, text: i.text })) : undefined;
-      for await (const c of this.deps.router.fim('inlineCompletion', { prefix, suffix, maxTokens: s.maxTokens, temperature: 0, language: 'csharp', path: ctx.path, extra }, child.signal)) {
+      for await (const c of this.deps.router.fim('inlineCompletion', { prefix, suffix, maxTokens: s.maxTokens, temperature: 0, language: xaml ? 'xaml' : 'csharp', path: ctx.path, extra }, child.signal)) {
         if (c.type !== 'text') continue;
         raw += c.text;
-        if (raw.split('\n').length > s.maxLines + 1) { child.abort(); break; } // enough lines: stop generating
+        // Stop generating as soon as the answer is a complete statement / block, or enough lines exist (the model is not asked for more).
+        if (raw.split('\n').length > maxLines + 1 || (!s.multiline && raw.includes('\n')) || completeAt(raw) >= 0) { child.abort(); break; }
       }
     } catch (e) {
       if (signal.aborted || isAbort(e)) return;
@@ -60,8 +82,20 @@ export class ModelSource implements SuggestionSource {
       child.abort();
     }
     if (signal.aborted) return;
-    const text = cleanCompletion(raw, { suffix, maxLines: s.maxLines });
+    const text = this.finish(raw, ctx, suffix, maxLines, s.multiline);
     if (!text) return;
     yield { text: ctx.partial + text, sourceId: this.id, pattern: 'model.fim', confidence: Math.min(0.8, 0.62 + Math.min(text.length, 40) / 200) };
+  }
+
+  /** Raw model output → the text to show, or '' (see `postprocess.ts`). */
+  finish(raw: string, ctx: CompletionContext, suffix: string, maxLines: number, multiline: boolean): string {
+    const cut = completeAt(raw.replace(/\r\n?/g, '\n'));
+    let text = cleanCompletion(cut >= 0 ? raw.replace(/\r\n?/g, '\n').slice(0, cut) : raw, { suffix, maxLines });
+    if (!text) return '';
+    if (multiline) text = balance(text, ctx.indent);
+    else { text = text.split('\n')[0].trimEnd(); if (balance(text, ctx.indent) !== text) return ''; }
+    if (!text.trim()) return '';
+    const bad = unknownMember({ text: ctx.partial + text, enclosingType: ctx.type?.name, index: ctx.project, roslynMembersAtCaret: this.deps.roslynMembersAtCaret?.(ctx) ?? null, afterDot: /[\p{L}\p{N}_)\]]\.$/u.test(ctx.lineBefore.slice(0, ctx.lineBefore.length - ctx.partial.length)) });
+    return bad ? '' : text;
   }
 }

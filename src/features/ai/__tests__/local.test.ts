@@ -6,7 +6,7 @@ import type { CompletionContext, Suggestion, SuggestionSource } from '@/features
 import { ModelSource } from '../ghostSource';
 import { aiExtraSources, setAiExtraSources } from '../hook';
 import { LocalProvider } from '../providers/local/provider';
-import { resolveLocal, LOCAL_DEFS, type LocalSettings } from '../providers/local/settings';
+import { resolveLocal, LOCAL_DEFS, type LocalSettings, LOCAL_DEFAULTS } from '../providers/local/settings';
 import { TauriLocalBackend, type Ipc } from '../providers/local/tauriBackend';
 import { ProviderRegistry } from '../registry';
 import { TaskRouter } from '../router';
@@ -14,7 +14,7 @@ import { startAi, stopAi, getAi } from '../runtime';
 import type { InfillEvent } from '../providers/local/backend';
 import { FakeBackend } from './fakes';
 
-const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ enabled: true, model: 'a.gguf', threads: 0, context: 4096, idleMinutes: 10, maxTokens: 48, maxLines: 6, timeoutMs: 2000, relatedCode: true, ...o });
+const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, ...o });
 const ctxAt = (text: string): CompletionContext => buildContext({ path: 'A.cs', text: text.replace('|', ''), offset: text.indexOf('|') });
 const CODE = 'public class A\n{\n    public int Add(int a, int b)\n    {\n        return |\n    }\n}\n';
 

@@ -5,6 +5,13 @@ import type { ContextBundle, ContextItem, ContextRequest } from './types';
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 3.5);
 export const tokensToChars = (tokens: number): number => Math.floor(tokens * 3.5);
 
+/** Trims at a line boundary: a context item is never cut in the middle of a line (a half statement misleads the model). */
+export function cutAtLine(text: string, from: 'start' | 'end'): string {
+  if (from === 'end') { const nl = text.lastIndexOf('\n'); return nl > 0 ? text.slice(0, nl) : text; }
+  const nl = text.indexOf('\n');
+  return nl >= 0 && nl < text.length - 1 ? text.slice(nl + 1) : text;
+}
+
 export interface ContextBuilderOptions {
   /** A source that does not answer in time is ignored. */
   sourceTimeoutMs?: number;
@@ -55,7 +62,8 @@ export class ContextBuilder {
       if (cost <= left) { items.push(it); used += cost; continue; }
       if (it.trim && left >= 48) {
         const chars = tokensToChars(left);
-        const text = it.trim === 'start' ? it.text.slice(it.text.length - chars) : it.text.slice(0, chars);
+        const text = cutAtLine(it.trim === 'start' ? it.text.slice(it.text.length - chars) : it.text.slice(0, chars), it.trim);
+        if (!text.trim()) { dropped.push(it.id); continue; }
         items.push({ ...it, text });
         used += estimateTokens(text);
         continue;

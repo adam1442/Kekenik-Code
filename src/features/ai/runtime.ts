@@ -3,6 +3,8 @@ import { useSettings } from '@/state/settings.store';
 import { ContextBuilder } from './context';
 import { ModelSource } from './ghostSource';
 import { ProjectTypesSource } from './sources/projectTypes';
+import { SimilarMethodSource, ViewModelSource } from './sources/related';
+import { caretOf, SignatureSource } from './sources/signature';
 import { setAiExtraSources } from './hook';
 import type { LocalBackend } from './providers/local/backend';
 import { LocalProvider } from './providers/local/provider';
@@ -21,6 +23,8 @@ export interface AiRuntime {
   local: LocalProvider;
   backend: LocalBackend;
   modelSource: ModelSource;
+  /** Removes the power-save subscription. */
+  detach(): void;
 }
 
 let current: AiRuntime | null = null;
@@ -36,15 +40,28 @@ export function startAi(backend: LocalBackend = new TauriLocalBackend()): AiRunt
   const local = new LocalProvider(backend, getLocalSettings);
   providers.register(local);
   const context = new ContextBuilder(contextSources);
+  // Order of importance (priority): signature 0.95, used types 0.8, view-model 0.7, a similar method 0.6. The code around the caret
+  // itself is the prompt and always comes first.
+  contextSources.register(new SignatureSource());
   contextSources.register(new ProjectTypesSource());
+  contextSources.register(new ViewModelSource());
+  contextSources.register(new SimilarMethodSource());
   const modelSource = new ModelSource({
     router,
     settings: getLocalSettings,
-    extra: async (ctx, signal, budgetTokens) => (await context.build({ task: 'inlineCompletion', path: ctx.path, text: ctx.text, offset: ctx.offset, workspace: ctx.project, budgetTokens }, signal)).items,
+    extra: async (ctx, signal, budgetTokens, windowStart) => (await context.build({ task: 'inlineCompletion', path: ctx.path, text: ctx.text, offset: ctx.offset, workspace: ctx.project, budgetTokens, caret: caretOf({ text: ctx.text, type: ctx.type, member: ctx.member }, windowStart) }, signal)).items,
     powerSave: () => useSettings.getState().values['system.powerSave'] === true,
     engineAllowed: () => useSmartStatus.getState().engineAllowed,
   });
-  current = { providers, contextSources, tools, router, context, local, backend, modelSource };
+  // Power Save Mode with the policy “stop”: the model process goes away at once (it starts again on the first request afterwards).
+  let wasSaving = useSettings.getState().values['system.powerSave'] === true;
+  const unsub = useSettings.subscribe((st) => {
+    const now = st.values['system.powerSave'] === true;
+    if (now === wasSaving) return;
+    wasSaving = now;
+    if (now && getLocalSettings().powerSave === 'stop') void backend.stop().catch(() => undefined);
+  });
+  current = { providers, contextSources, tools, router, context, local, backend, modelSource, detach: unsub };
   setAiExtraSources([modelSource]);
   return current;
 }
@@ -54,5 +71,5 @@ export async function stopAi(): Promise<void> {
   const rt = current;
   current = null;
   setAiExtraSources([]);
-  if (rt) await rt.providers.disposeAll();
+  if (rt) { rt.detach(); await rt.providers.disposeAll(); }
 }

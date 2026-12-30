@@ -6147,6 +6147,38 @@
       "step": 512
     },
     {
+      "key": "ai.local.customFim",
+      "type": "string",
+      "default": "{}",
+      "title": "Prompt format of custom models",
+      "description": "Internal: which FIM token set each custom model uses (chosen in the model table).",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 113
+    },
+    {
+      "key": "ai.local.debounceMs",
+      "type": "number",
+      "default": 250,
+      "title": "Wait before asking the model",
+      "description": "Extra pause after you stop typing before the model is asked. Longer = fewer wasted requests on a slow PC.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 111,
+      "min": 0,
+      "max": 3000,
+      "step": 50,
+      "unit": "ms"
+    },
+    {
       "key": "ai.local.enabled",
       "type": "boolean",
       "default": false,
@@ -6177,6 +6209,34 @@
       "max": 240,
       "step": 1,
       "unit": "min"
+    },
+    {
+      "key": "ai.local.langCs",
+      "type": "boolean",
+      "default": true,
+      "title": "Suggest in C# files",
+      "description": "Model suggestions in .cs files.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 108
+    },
+    {
+      "key": "ai.local.langXaml",
+      "type": "boolean",
+      "default": true,
+      "title": "Suggest in XAML files",
+      "description": "Model suggestions in .xaml files.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 109
     },
     {
       "key": "ai.local.maxLines",
@@ -6214,6 +6274,20 @@
       "unit": "tokens"
     },
     {
+      "key": "ai.local.measured",
+      "type": "string",
+      "default": "{}",
+      "title": "Measured speed",
+      "description": "Internal: the last connection test per model on this PC.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 114
+    },
+    {
       "key": "ai.local.model",
       "type": "string",
       "default": "",
@@ -6226,6 +6300,44 @@
       "scope": "app",
       "group": "Local model (offline)",
       "order": 101
+    },
+    {
+      "key": "ai.local.multiline",
+      "type": "boolean",
+      "default": true,
+      "title": "Allow multi-line suggestions",
+      "description": "Off = the model only completes the current line (faster, less intrusive).",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 110
+    },
+    {
+      "key": "ai.local.powerSave",
+      "type": "enum",
+      "default": "pause",
+      "title": "In Power Save Mode",
+      "description": "Pause: no new model requests (the model still unloads after the idle time). Stop: also stop the model process at once. Keep working: ignore Power Save Mode.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 112,
+      "enum": [
+        "pause",
+        "stop",
+        "allow"
+      ],
+      "enumLabels": {
+        "pause": "Pause suggestions",
+        "stop": "Pause and stop the model",
+        "allow": "Keep working"
+      }
     },
     {
       "key": "ai.local.relatedCode",
@@ -6270,7 +6382,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 108,
+      "order": 115,
       "min": 500,
       "max": 30000,
       "step": 500,

@@ -5,7 +5,7 @@ import { ProjectIndex } from '@/features/smartcomplete/index/projectIndex';
 import { ContextBuilder } from '../context';
 import { ModelSource } from '../ghostSource';
 import { LocalProvider } from '../providers/local/provider';
-import type { LocalSettings } from '../providers/local/settings';
+import { LOCAL_DEFAULTS, type LocalSettings } from '../providers/local/settings';
 import { ContextSourceRegistry, ProviderRegistry } from '../registry';
 import { TaskRouter } from '../router';
 import { nearbyTypeNames, outlineOf, ProjectTypesSource } from '../sources/projectTypes';
@@ -22,7 +22,7 @@ public class Customer : Person
 `;
 const CODE = 'namespace Shop;\npublic class Checkout\n{\n    void Run(Customer c)\n    {\n        c.|\n    }\n}\n';
 const ctxAt = (text: string, index: ProjectIndex | null): CompletionContext => ({ ...buildContext({ path: 'C:/p/Checkout.cs', text: text.replace('|', ''), offset: text.indexOf('|') }), project: index });
-const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ enabled: true, model: 'a.gguf', threads: 0, context: 4096, idleMinutes: 10, maxTokens: 48, maxLines: 6, timeoutMs: 2000, relatedCode: true, ...o });
+const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, ...o });
 const indexWith = (...files: [string, string][]): ProjectIndex => { const i = new ProjectIndex({ maxBytes: 8_000_000 }); for (const [p, t] of files) i.setCs(p, t); i.markReady(); return i; };
 const sig = new AbortController().signal;
 

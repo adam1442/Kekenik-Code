@@ -1,4 +1,4 @@
-import type { AiLocalStatus, AiProgress, AiServerStatus, Catalog, InfillEvent, InfillParams, LocalBackend, LocalModelFile, StartOptions, TestResult } from './backend';
+import type { AiLocalStatus, AiProgress, AiServerStatus, Catalog, InfillEvent, InfillParams, LocalBackend, LocalModelFile, ProcessInfo, StartOptions, TestResult } from './backend';
 
 /** The two Tauri primitives we use. Injected so that the request/cancel logic can be tested without Tauri. */
 export interface Ipc {
@@ -73,6 +73,10 @@ export class TauriLocalBackend implements LocalBackend {
   importModel(path: string): Promise<void> { return this.ipc.invoke('ai_import_model', { path }); }
   start(o: StartOptions): Promise<AiServerStatus> { return this.ipc.invoke('ai_start', { request: o }); }
   stop(): Promise<void> { return this.ipc.invoke('ai_stop'); }
+  verifyModel(modelId: string): Promise<void> { return this.ipc.invoke('ai_verify_model', { modelId }); }
+  deleteModel(file: string): Promise<void> { return this.ipc.invoke('ai_delete_model', { file }); }
+  openModelsDir(): Promise<void> { return this.ipc.invoke('ai_open_models_dir'); }
+  processInfo(): Promise<ProcessInfo> { return this.ipc.invoke('ai_process_info'); }
   test(o: StartOptions): Promise<TestResult> { return this.ipc.invoke('ai_test', { request: o }); }
 
   async *infill(o: StartOptions, params: InfillParams, signal: AbortSignal): AsyncIterable<InfillEvent> {
