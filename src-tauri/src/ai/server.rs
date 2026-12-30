@@ -1,7 +1,7 @@
 //! Lifecycle of the local `llama-server` process.
 //!
 //! * Started only when something needs it (`ensure`), never at application start.
-//! * Binds `127.0.0.1` only, on a free random port, with a random `--api-key` per run; `--offline` so the
+//! * Binds `127.0.0.1` only, on a free random port, with a random API key per run (environment variable `LLAMA_API_KEY`, never the command line); `--offline` so the
 //!   server can never download anything by itself; `LLAMA_CACHE` / `TEMP` point into `data/cache`.
 //! * No console window (CREATE_NO_WINDOW), member of the kill-on-close Job Object (`job.rs`).
 //! * One supervisor thread per run: waits for `/health`, watches the process, restarts it after a crash with
@@ -244,7 +244,9 @@ pub fn log_tail(path: &Path) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-pub fn build_args(cfg: &ServerConfig, port: u16, key: &str) -> Vec<String> {
+/// The API key is NOT part of the command line (any program of the same Windows user can read another process's arguments);
+/// `spawn` hands it over as `LLAMA_API_KEY` (the pinned build reads that variable: `common/arg.cpp`, `--api-key` `.set_env`).
+pub fn build_args(cfg: &ServerConfig, port: u16) -> Vec<String> {
     vec![
         "-m".into(),
         cfg.model_path.to_string_lossy().into_owned(),
@@ -252,8 +254,6 @@ pub fn build_args(cfg: &ServerConfig, port: u16, key: &str) -> Vec<String> {
         "127.0.0.1".into(),
         "--port".into(),
         port.to_string(),
-        "--api-key".into(),
-        key.to_string(),
         "-c".into(),
         cfg.context.clamp(512, 32768).to_string(),
         "-t".into(),
@@ -295,8 +295,8 @@ pub fn ascii_model_arg(model: &Path, cwd: &Path) -> Option<String> {
     }
 }
 
-fn spawn_args(cfg: &ServerConfig, launch: &Launch, port: u16, key: &str) -> Vec<String> {
-    let mut args = build_args(cfg, port, key);
+fn spawn_args(cfg: &ServerConfig, launch: &Launch, port: u16) -> Vec<String> {
+    let mut args = build_args(cfg, port);
     if let Some(rel) = ascii_model_arg(&cfg.model_path, &launch.engine_dir) {
         if args.len() > 1 && args[0] == "-m" {
             args[1] = rel;
@@ -314,7 +314,8 @@ fn spawn(cfg: &ServerConfig, launch: &Launch, port: u16, key: &str) -> Result<Ch
     let log2 = log.try_clone().map_err(|e| format!("cannot share the log file: {e}"))?;
     let mut cmd = Command::new(&launch.exe);
     cmd.current_dir(&launch.engine_dir)
-        .args(spawn_args(cfg, launch, port, key))
+        .args(spawn_args(cfg, launch, port))
+        .env("LLAMA_API_KEY", key)
         .env("LLAMA_CACHE", &launch.cache_dir)
         .env("TEMP", &launch.cache_dir)
         .env("TMP", &launch.cache_dir)
@@ -522,18 +523,18 @@ mod tests {
 
     #[test]
     fn arguments_are_local_offline_and_bounded() {
-        let a = build_args(&cfg(), 5555, "KEY");
+        let a = build_args(&cfg(), 5555);
         let joined = a.join(" ");
         assert!(joined.contains("--host 127.0.0.1"));
         assert!(joined.contains("--port 5555"));
-        assert!(joined.contains("--api-key KEY"));
+        assert!(!joined.contains("--api-key"), "the key must not be on the command line");
         assert!(joined.contains("--offline"));
         assert!(!joined.contains("-hf"));
         assert!(!joined.contains("--model-url"));
         let mut c = cfg();
         c.threads = 9999;
         c.context = 1;
-        let a = build_args(&c, 1, "k");
+        let a = build_args(&c, 1);
         let i = a.iter().position(|x| x == "-t").unwrap();
         assert_eq!(a[i + 1], "64");
         let i = a.iter().position(|x| x == "-c").unwrap();
