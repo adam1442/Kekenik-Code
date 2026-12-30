@@ -1,7 +1,7 @@
 import type { CsMember } from '@/features/xaml/project/csindex/types';
 import { analyzeText } from '../ghost/context';
 import type { CompletionContext, Suggestion, SuggestionSource } from '../ghost/types';
-import { bare, DISPOSABLE_BCL, escapeRe, joinLines, ownerMembers } from './util';
+import { bare, disposeKind, escapeRe, isReferenceType, joinLines, ownerMembers } from './util';
 
 const stripField = (n: string): string => n.replace(/^(?:_+|m_|s_)/, '').toLowerCase();
 
@@ -36,7 +36,7 @@ export class RepeatSource implements SuggestionSource {
       const target = stores.find((x) => stripField(x.name) === p.name.toLowerCase() && !!x.name);
       if (!target) continue;
       const prefix = target.name === p.name || usesThis ? 'this.' : '';
-      const rhs = coalesce && /^[A-Z]/.test(p.type) && !p.type.endsWith('?') ? `${p.name} ?? throw new ArgumentNullException(nameof(${p.name}))` : p.name;
+      const rhs = coalesce && isReferenceType(p.type, ctx.project) ? `${p.name} ?? throw new ArgumentNullException(nameof(${p.name}))` : p.name;
       lines.push({ text: `${prefix}${target.name} = ${rhs};`, param: p.name });
     }
     if (!lines.length) return;
@@ -158,12 +158,8 @@ export class RepeatSource implements SuggestionSource {
     const t = ctx.type;
     if (!t || !ctx.project) return;
     const { info, members } = ownerMembers(ctx);
-    const isDisposable = (type: string): boolean => {
-      const b = bare(type);
-      if (DISPOSABLE_BCL.has(b)) return true;
-      const ti = ctx.project!.typeNamed(b)[0];
-      return !!ti && ti.bases.some((x) => /^(?:System\.)?I(?:Async)?Disposable$/.test(x));
-    };
+    // only a synchronous Dispose() may be called from Dispose(); an async-only resource needs DisposeAsync and stays silent
+    const isDisposable = (type: string): boolean => { const k = disposeKind(type, ctx.project); return k === 'sync' || k === 'both'; };
     const fields = members.filter((m) => m.kind === 'field' && !m.isStatic && m.source === 'declared' && isDisposable(m.type) && !!info && info.parts.includes(m.owner));
     const subs = [...t.body.matchAll(/^\s*([\w.]+)\s*\+=\s*(\w+)\s*;/gm)].filter((x) => !/\bDispose\b/.test(x[0]));
     const release = (bodyText: string): string[] => {

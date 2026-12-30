@@ -42,3 +42,51 @@ export const lowerFirst = (s: string): string => (s ? s[0].toLowerCase() + s.sli
 
 /** BCL types whose instances must be disposed. */
 export const DISPOSABLE_BCL = new Set('Stream FileStream MemoryStream StreamReader StreamWriter BinaryReader BinaryWriter TextReader TextWriter StringReader StringWriter HttpClient HttpResponseMessage CancellationTokenSource Timer SemaphoreSlim ManualResetEvent ManualResetEventSlim AutoResetEvent Mutex Process SqlConnection SqlCommand DbConnection DbContext Socket TcpClient UdpClient WebClient FileSystemWatcher Bitmap Graphics Image Pen Brush Font RegistryKey'.split(' '));
+
+/** BCL reference types that are certain without the project index (everything else must be proven by the index). */
+const BCL_REFERENCE = new Set('string String object Object dynamic Uri Version Exception Type Delegate Action Func Task Lazy List Dictionary HashSet Queue Stack SortedDictionary SortedSet LinkedList IEnumerable IEnumerator ICollection IList IDictionary ISet IReadOnlyList IReadOnlyCollection IReadOnlyDictionary ObservableCollection ReadOnlyCollection StringBuilder Stream MemoryStream FileStream StreamReader StreamWriter HttpClient CancellationTokenSource Regex'.split(' '));
+const PRIMITIVES = /^(?:int|long|short|byte|sbyte|uint|ulong|ushort|float|double|decimal|bool|char|nint|nuint|void)$/;
+
+/**
+ * `ref` only when the type is *proven* to be a non-nullable-by-default reference type: an array, a BCL reference type, or a
+ * project type whose every declaration is a class/record/interface/delegate. Value types, nullable types, generic
+ * parameters, tuples and anything the index does not know are never `ref` (so a `?? throw` is never guessed).
+ */
+export function isReferenceType(type: string, project: ProjectLike | null | undefined): boolean {
+  const t = type.trim();
+  if (!t || t.endsWith('?') || t.endsWith('*') || t.startsWith('(') || /^(?:System\.)?Nullable</.test(t)) return false;
+  if (t.endsWith(']')) return true;
+  const b = bare(t);
+  if (!b || PRIMITIVES.test(b) || /^T[A-Z]?\w?$/.test(b) || isKnownValueType(t)) return false;
+  const known = project?.typeNamed(b) ?? [];
+  if (known.length) return known.every((k) => k.kind === 'class' || k.kind === 'record' || k.kind === 'interface' || k.kind === 'delegate');
+  return BCL_REFERENCE.has(b);
+}
+
+/** The slice of the project index these helpers need. */
+export interface ProjectLike { typeNamed(name: string): TypeInfo[] }
+
+export type DisposeKind = 'sync' | 'async' | 'both' | 'none';
+const SYNC_DISPOSABLE = /^(?:System\.)?IDisposable$/;
+const ASYNC_DISPOSABLE = /^(?:System\.)?IAsyncDisposable$/;
+
+/**
+ * Which disposal contract a type has, taking inherited classes and interfaces into account. A type that is not known
+ * and is not a well-known BCL disposable is `none`; BCL disposables are `sync` (every one listed has `Dispose()`).
+ */
+export function disposeKind(type: string, project: ProjectLike | null | undefined): DisposeKind {
+  let sync = false;
+  let asyncD = false;
+  const seen = new Set<string>();
+  const walk = (name: string, depth: number): void => {
+    const b = bare(name);
+    if (!b || seen.has(b) || depth > 12) return;
+    seen.add(b);
+    if (SYNC_DISPOSABLE.test(name.replace(/<.*$/, '').trim()) || b === 'IDisposable') { sync = true; return; }
+    if (ASYNC_DISPOSABLE.test(name.replace(/<.*$/, '').trim()) || b === 'IAsyncDisposable') { asyncD = true; return; }
+    if (DISPOSABLE_BCL.has(b)) { sync = true; return; }
+    for (const ti of project?.typeNamed(b) ?? []) for (const base of ti.bases) walk(base, depth + 1);
+  };
+  walk(type, 0);
+  return sync && asyncD ? 'both' : sync ? 'sync' : asyncD ? 'async' : 'none';
+}

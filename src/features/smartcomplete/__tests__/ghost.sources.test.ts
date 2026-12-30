@@ -90,7 +90,10 @@ describe('repeated patterns', () => {
     const src = (body: string) => `public class Foo\n{\n    private readonly IRepo _repo;\n    private readonly ILogger _logger;\n    private readonly int _max;\n    public Foo(IRepo repo, ILogger logger, int max)\n    {\n${body}\n    }\n}\n`;
     const r = await texts(src('        _repo = repo;\n        |'));
     expect(r).toEqual(['_logger = logger;\n        _max = max;']); // the one-line alternative is a prefix: redundant
-    expect(await first(src('        _repo = repo ?? throw new ArgumentNullException(nameof(repo));\n        |'))).toContain('_logger = logger ?? throw new ArgumentNullException(nameof(logger));');
+    // the habit is followed for a type the project index proves to be a reference type (SC-15: never guessed from the name)
+    const known = { 'Types.cs': 'public interface IRepo { } public interface ILogger { }' };
+    expect(await first(src('        _repo = repo ?? throw new ArgumentNullException(nameof(repo));\n        |'), known)).toContain('_logger = logger ?? throw new ArgumentNullException(nameof(logger));');
+    expect(await first(src('        _repo = repo ?? throw new ArgumentNullException(nameof(repo));\n        |'))).toContain('_logger = logger;');
     expect(await first(src('        |'))).toContain('_repo = repo;');
     expect(await texts(src('        _repo = repo;\n        _logger = logger;\n        _max = max;\n        |'))).toEqual([]);
     const withThis = `public class Foo\n{\n    private IRepo repo;\n    public Foo(IRepo repo)\n    {\n        |\n    }\n}\n`;
