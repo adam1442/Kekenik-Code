@@ -29,7 +29,7 @@ export interface LocalSettings {
 
 export const LOCAL_DEFAULTS: LocalSettings = {
   enabled: false, model: '', threads: 0, context: 4096, idleMinutes: 10, maxTokens: 48, maxLines: 6, timeoutMs: 6000, relatedCode: true,
-  langCs: true, langXaml: true, multiline: true, debounceMs: 250, powerSave: 'pause', customFim: {},
+  langCs: true, langXaml: false, multiline: true, debounceMs: 250, powerSave: 'pause', customFim: {},
 };
 
 const PAGE = ['Editor', 'Smart Completion'];
@@ -49,7 +49,8 @@ export const LOCAL_DEFS: SettingDefinition[] = [
   mk('maxLines', 'number', 6, 'Maximum suggestion lines', 'Longer model output is cut after this many lines.', { min: 1, max: 30, step: 1, visibleWhen: (g) => visible(g) && g('ai.local.enabled') === true }),
   mk('relatedCode', 'boolean', true, 'Send related declarations', 'Adds short outlines (declarations only, no bodies) of project types mentioned near the caret, so the model can call them correctly. They stay on this PC. Uses a part of the context size; switch off for the fastest answers on a weak PC.', { visibleWhen: (g) => visible(g) && g('ai.local.enabled') === true }),
   mk('langCs', 'boolean', true, 'Suggest in C# files', 'Model suggestions in .cs files.', { visibleWhen: (g) => visible(g) && g('ai.local.enabled') === true }),
-  mk('langXaml', 'boolean', true, 'Suggest in XAML files', 'Model suggestions in .xaml files.', { visibleWhen: (g) => visible(g) && g('ai.local.enabled') === true }),
+  // Not offered: the editor registers the inline provider for C# only, so this switch could not do anything (see XAML_INLINE_SUPPORTED).
+  mk('langXaml', 'boolean', false, 'Suggest in XAML files', 'Not available in this version: model suggestions are made in C# files only.', { visibleWhen: () => false }),
   mk('multiline', 'boolean', true, 'Allow multi-line suggestions', 'Off = the model only completes the current line (faster, less intrusive).', { visibleWhen: (g) => visible(g) && g('ai.local.enabled') === true }),
   mk('debounceMs', 'number', 250, 'Wait before asking the model', 'Extra pause after you stop typing before the model is asked. Longer = fewer wasted requests on a slow PC.', { min: 0, max: 3000, step: 50, unit: 'ms', visibleWhen: (g) => visible(g) && g('ai.local.enabled') === true }),
   mk('powerSave', 'enum', 'pause', 'In Power Save Mode', 'Pause: no new model requests (the model still unloads after the idle time). Stop: also stop the model process at once. Keep working: ignore Power Save Mode.', { enum: ['pause', 'stop', 'allow'], enumLabels: { pause: 'Pause suggestions', stop: 'Pause and stop the model', allow: 'Keep working' }, visibleWhen: (g) => visible(g) && g('ai.local.enabled') === true }),
@@ -68,13 +69,16 @@ export function parseMap(v: unknown): Record<string, string> {
   } catch { return {}; }
 }
 
+/** Model suggestions inside .xaml files need their own provider, parser and post-processing; until that exists the setting is hidden and always resolves to off. */
+export const XAML_INLINE_SUPPORTED = false;
+
 const DEF = new Map(LOCAL_DEFS.map((d) => [d.key, d]));
 export function resolveLocal(values: Record<string, unknown>): LocalSettings {
   const get = <T,>(k: keyof LocalSettings): T => coerce(DEF.get(`ai.local.${k}`) as SettingDefinition, values[`ai.local.${k}`]) as T;
   return {
     enabled: get<boolean>('enabled'), model: String(get<string>('model') ?? '').trim(), threads: get<number>('threads'), context: get<number>('context'),
     idleMinutes: get<number>('idleMinutes'), maxTokens: get<number>('maxTokens'), maxLines: get<number>('maxLines'), timeoutMs: get<number>('timeoutMs'), relatedCode: get<boolean>('relatedCode'),
-    langCs: get<boolean>('langCs'), langXaml: get<boolean>('langXaml'), multiline: get<boolean>('multiline'), debounceMs: get<number>('debounceMs'),
+    langCs: get<boolean>('langCs'), langXaml: XAML_INLINE_SUPPORTED && get<boolean>('langXaml'), multiline: get<boolean>('multiline'), debounceMs: get<number>('debounceMs'),
     powerSave: ((v) => (v === 'stop' || v === 'allow' ? v : 'pause'))(get<string>('powerSave')), customFim: parseMap(values['ai.local.customFim']),
   };
 }

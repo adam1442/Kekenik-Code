@@ -88,6 +88,8 @@ export interface Suggestion {
 export interface SuggestionSource {
   id: string;
   isEnabled(): boolean;
+  /** Does this source answer for *this* request (language of the file, …)? Asked before the cache is read: a source that does not apply is neither asked nor part of the key, so a warm cache never outlives the setting that switched it off. */
+  appliesTo?(ctx: CompletionContext): boolean;
   /** Model-backed / expensive: asked only when the cheap sources found nothing (layer 2). */
   slow?: boolean;
   /** Anything besides the code that changes this source's answers (e.g. the selected model). It is part of the orchestrator's cache key, so a changed tag never serves a stale answer. */

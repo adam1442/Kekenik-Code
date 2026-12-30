@@ -70,7 +70,8 @@ export class GhostOrchestrator {
   /** Never throws. Resolves to `[]` when cancelled, outside code, or nothing is confident enough. `settled`: the caller already waited in `settle()`. */
   async suggest(ctx: CompletionContext, signal: AbortSignal, opts: { settled?: boolean } = {}): Promise<Suggestion[]> {
     if (this.disposed || signal.aborted || !ctx.inCode) return [];
-    const sources = this.deps.sources().filter((s) => { try { return s.isEnabled() && !this.isBenched(s.id); } catch { return false; } });
+    const wanted = (s: SuggestionSource): boolean => { try { return s.isEnabled() && (s.appliesTo?.(ctx) ?? true); } catch { return false; } };
+    const sources = this.deps.sources().filter((s) => wanted(s) && !this.isBenched(s.id));
     if (!sources.length) return [];
     if (!opts.settled && !(await this.sleep(ctx.trigger === 'explicit' ? 0 : this.deps.delayMs(), signal))) return [];
     if (signal.aborted || this.disposed) return [];
@@ -102,6 +103,9 @@ export class GhostOrchestrator {
       this.live.delete(gather);
     }
     if (signal.aborted || this.disposed) return [];
+    // A setting that took a source out (a language switched off, the feature disabled) while it was answering: its late answer is dropped.
+    const still = new Set(sources.filter(wanted).map((s) => s.id));
+    if (still.size !== sources.length) raw = raw.filter((r) => still.has(r.sourceId));
     const items = this.finish(raw, ctx, style);
     if (tagOf() !== tag) return items.map((x) => ({ ...x })); // the model was switched while this answer was being made: show it, never cache it
     if (ranSlow && !items.length) return items; // a model that timed out (cold start) must not poison the cache

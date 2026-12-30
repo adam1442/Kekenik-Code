@@ -41,7 +41,14 @@ export class ModelSource implements SuggestionSource {
   constructor(private readonly deps: ModelSourceDeps) {}
 
   /** The selected model and every setting that changes what is generated: switching either never serves a cached answer of the old one. */
-  cacheTag(): string { const s = this.deps.settings(); return `${s.model}|${s.maxTokens}|${s.maxLines}|${s.multiline ? 1 : 0}|${s.context}|${s.relatedCode ? 1 : 0}`; }
+  cacheTag(): string {
+    const s = this.deps.settings();
+    // model, limits, languages and the FIM token set chosen for THIS model: each changes whether or what the model answers
+    return `${s.model}|${s.maxTokens}|${s.maxLines}|${s.multiline ? 1 : 0}|${s.context}|${s.relatedCode ? 1 : 0}|${s.langCs ? 1 : 0}${s.langXaml ? 1 : 0}|${s.customFim[s.model] ?? ''}`;
+  }
+
+  /** The per-language switches, evaluated before any cached answer is served. */
+  appliesTo(ctx: CompletionContext): boolean { const s = this.deps.settings(); return isXaml(ctx.path) ? s.langXaml : s.langCs; }
 
   get budgetMs(): number { const s = this.deps.settings(); return s.timeoutMs + s.debounceMs; }
 
@@ -54,7 +61,7 @@ export class ModelSource implements SuggestionSource {
     const s = this.deps.settings();
     const tag = this.cacheTag();
     const xaml = isXaml(ctx.path);
-    if (xaml ? !s.langXaml : !s.langCs) return;
+    if (!this.appliesTo(ctx)) return;
     // Only where a continuation makes sense: nothing (or only closing brackets) after the caret on this line.
     if (!/^[\s)\]};,]*$/.test(ctx.lineAfter)) return;
     const maxLines = s.multiline ? s.maxLines : 1;
