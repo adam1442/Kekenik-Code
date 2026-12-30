@@ -2,6 +2,7 @@ import { platformReady } from '@/app/services';
 import { registerSettings } from '@/features/settings/registry';
 import { useSettings } from '@/state/settings.store';
 import { LOCAL_DEFS } from './providers/local/settings';
+import { boundedWait } from './timeout';
 
 /**
  * Smart Completion, layer 2 (local model). Always loaded: the setting definitions and ONE settings subscription.
@@ -25,7 +26,7 @@ function sync(on: boolean): void {
     const rt = await import('./runtime');
     if (my !== gen) return; // superseded by a later change
     if (on) rt.startAi();
-    else await rt.stopAi();
+    else await boundedWait(rt.stopAi(), 15_000); // a native `ai_stop` that never returns must not block every later start
   }).catch(() => undefined);
 }
 

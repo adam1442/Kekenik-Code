@@ -147,6 +147,17 @@ describe('cancellation', () => {
     expect(await orch.suggest(ctxAt(METHOD), new AbortController().signal)).toEqual([]);
     expect(errors).toEqual(['model']);
   });
+  it('a failure caused by switching the model while the request runs is not counted against the source', async () => {
+    const s = settings();
+    const be = new FakeBackend();
+    be.events = [{ requestId: 'r', kind: 'error', message: 'the model server was stopped' }];
+    const orig = be.infill.bind(be);
+    be.infill = (o, p, sig) => { s.model = 'b.gguf'; return orig(o, p, sig); }; // the user picks another model while the request is in flight
+    const errors: string[] = [];
+    const orch = orchestrator({ sources: () => [make(be, s)], onError: (id) => errors.push(id) });
+    expect(await orch.suggest(ctxAt(METHOD), new AbortController().signal)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 });
 
 describe('three user styles', () => {

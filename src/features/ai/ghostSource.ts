@@ -52,6 +52,7 @@ export class ModelSource implements SuggestionSource {
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncIterable<Suggestion> {
     const s = this.deps.settings();
+    const tag = this.cacheTag();
     const xaml = isXaml(ctx.path);
     if (xaml ? !s.langXaml : !s.langCs) return;
     // Only where a continuation makes sense: nothing (or only closing brackets) after the caret on this line.
@@ -78,7 +79,9 @@ export class ModelSource implements SuggestionSource {
         if (raw.split('\n').length > maxLines + 1 || (!s.multiline && raw.includes('\n')) || completeAt(raw) >= 0) { child.abort(); break; }
       }
     } catch (e) {
-      if (signal.aborted || isAbort(e)) return;
+      // The model (or a setting that changes the output) was switched while this request ran: the old process is stopped on purpose,
+      // so its failure says nothing about the new model and must not count towards benching the source.
+      if (signal.aborted || isAbort(e) || this.cacheTag() !== tag) return;
       throw e; // counted by the orchestrator (benched after repeated failures); never reaches the editor
     } finally {
       signal.removeEventListener('abort', link);
