@@ -148,7 +148,7 @@ export class GhostOrchestrator {
     for (const r of raw) {
       if (!r.text.trim() || !(r.confidence > 0)) continue;
       let text = r.text;
-      if (style) { try { text = applyStyle(text, style, { baseIndent: ctx.indent }); } catch { /* keep as generated */ } }
+      if (style) { try { text = applyStyle(text, style, { baseIndent: ctx.indent, nullEqualityProven: r.generatedNullGuard === true }); } catch { /* keep as generated */ } }
       if (ctx.partial && !text.startsWith(ctx.partial)) continue;
       if (ctx.partial === text) continue;
       if (ctx.after.startsWith(text.slice(ctx.partial.length)) && text.length > ctx.partial.length) continue; // already there

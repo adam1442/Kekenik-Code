@@ -88,10 +88,13 @@ describe('applyStyle: other dimensions', () => {
     expect(applyStyle('if(a) { Foo(1,2); x=1; }', { 'paren.control': 'both', 'paren.call': 'both', 'kw.space': 'space', 'comma.space': 'space', 'op.space': 'spaced' })).toBe('if ( a ) { Foo( 1, 2 ); x = 1; }');
     expect(applyStyle('if ( a ) { Foo( 1, 2 ); x = 1; }', { 'paren.control': 'none', 'paren.call': 'none', 'kw.space': 'none', 'comma.space': 'none', 'op.space': 'tight' })).toBe('if(a) { Foo(1,2); x=1; }');
   });
-  it('is null / == null', () => {
-    expect(applyStyle('if (a.b == null || c != null) return;', { 'null.check': 'is' })).toBe('if (a.b is null || c is not null) return;');
-    expect(applyStyle('if (a.b is null || c is not null) return;', { 'null.check': 'eq' })).toBe('if (a.b == null || c != null) return;');
-    expect(applyStyle('if (x + y == null) return;', { 'null.check': 'is' })).toBe('if (x + y == null) return;');
+  it('is null / == null only with proof that no operand has a user-defined ==', () => {
+    const proven = { nullEqualityProven: true };
+    expect(applyStyle('if (a.b == null || c != null) return;', { 'null.check': 'is' }, proven)).toBe('if (a.b is null || c is not null) return;');
+    expect(applyStyle('if (a.b is null || c is not null) return;', { 'null.check': 'eq' }, proven)).toBe('if (a.b == null || c != null) return;');
+    expect(applyStyle('if (x + y == null) return;', { 'null.check': 'is' }, proven)).toBe('if (x + y == null) return;');
+    // without proof (the generic text path) nothing changes in either direction: see styleSemantics.test.ts
+    expect(applyStyle('if (a.b == null || c != null) return;', { 'null.check': 'is' })).toBe('if (a.b == null || c != null) return;');
   });
   it('var / new()', () => {
     const ex = 'void M()\n{\n    List<int> x = new List<int>();\n}';
@@ -118,7 +121,9 @@ describe('applyStyle: other dimensions', () => {
     expect(applyStyle(src, { 'blank.members': 'one' })).toBe('class A\n{\n    void F()\n    {\n        x();\n    }\n\n    void G()\n    {\n        y();\n    }\n}');
   });
   it('this. on underscore fields', () => {
-    expect(applyStyle('void M() { this._x = 1; this.Name = 2; }', { 'this.use': 'no' })).toBe('void M() { _x = 1; this.Name = 2; }');
+    expect(applyStyle('void M() { this._x = 1; this.Name = 2; }', { 'this.use': 'no' }, { memberNameUnshadowed: () => true })).toBe('void M() { _x = 1; this.Name = 2; }');
+    // without proof that nothing shadows the field, `this.` stays
+    expect(applyStyle('void M() { this._x = 1; this.Name = 2; }', { 'this.use': 'no' })).toBe('void M() { this._x = 1; this.Name = 2; }');
   });
 });
 

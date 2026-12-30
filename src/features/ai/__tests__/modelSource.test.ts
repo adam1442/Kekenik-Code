@@ -170,11 +170,11 @@ describe('three user styles', () => {
     const r = await orchestrator({ sources: () => [make(be, settings())], style: () => style, minScore: 0.4 }).suggest(ctx, new AbortController().signal);
     return r[0]?.text ?? '';
   };
-  it('the model text is restyled to the file\'s habits (brace placement, null check, one-line guards)', async () => {
+  it('the model text is restyled to the file\'s habits (brace placement, one-line guards) but its null comparison is kept as written (== may be overloaded, SC-10)', async () => {
     const allman = await textFor(ALLMAN, 's4');
     const kr = await textFor(KR, 's2');
     const compact = await textFor(COMPACT, 'tab');
-    expect(allman.split('\n')[0]).toBe('if (o is null)');
+    expect(allman.split('\n')[0]).toBe('if (o == null)'); // not rewritten to `is null`: without type information that could change the meaning
     expect(allman).toContain('\n        {\n');
     expect(kr.split('\n')[0]).toBe('if (o == null) {');
     expect(compact).toBe('if (o == null) throw new ArgumentNullException(nameof(o));');

@@ -49,7 +49,7 @@ export class GuardSource implements SuggestionSource {
       return { lines: out, pattern };
     };
     const all = lines(todo.slice(0, 4));
-    yield { text: joinLines(all.lines, ctx.indent), sourceId: this.id, pattern: all.pattern, confidence };
-    if (todo.length > 1) { const one = lines(todo.slice(0, 1)); yield { text: joinLines(one.lines, ctx.indent), sourceId: this.id, pattern: one.pattern, confidence: confidence - 0.03 }; }
+    yield { text: joinLines(all.lines, ctx.indent), sourceId: this.id, pattern: all.pattern, confidence, generatedNullGuard: true };
+    if (todo.length > 1) { const one = lines(todo.slice(0, 1)); yield { text: joinLines(one.lines, ctx.indent), sourceId: this.id, pattern: one.pattern, confidence: confidence - 0.03, generatedNullGuard: true }; }
   }
 }

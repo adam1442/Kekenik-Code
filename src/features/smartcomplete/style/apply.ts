@@ -1,4 +1,4 @@
-import { gapOf, hasComment, normalizeEol, plainGap, tokenize, type Tok, type Tokenized } from '../csTokens';
+import { gapOf, hasComment, interpolationHoles, isInterpolated, normalizeEol, plainGap, tokenize, type Tok, type Tokenized } from '../csTokens';
 import { convertName, casingOf, type DimKey, type StyleValues } from './model';
 import { paramName, skipType, splitParams, statementStarts } from './analyze';
 import { BODY_KW, CONTROL_KW, KEYWORDS, isCallParen, isJumpStart, parseStructure, rangeHasTrivia, singleSimpleStatement, type Struct } from './structure';
@@ -7,6 +7,16 @@ import { BODY_KW, CONTROL_KW, KEYWORDS, isCallParen, isJumpStart, parseStructure
 export interface StyleContext {
   /** Indentation of the line the snippet is inserted into (indent of the snippet's first line). Default ''. */
   baseIndent?: string;
+  /**
+   * Semantic proof for `null.check`: the caller knows (e.g. from Roslyn) that none of the compared expressions has a user-defined
+   * `==` / `!=`. Without it the `is null` <-> `== null` rewrite is NOT applied: `x is null` never calls an overloaded `==`, `x == null` may.
+   */
+  nullEqualityProven?: boolean;
+  /**
+   * Semantic proof for `this.use = no`: returns true when a simple name `name` in the snippet's position is certain to bind to the
+   * member (not to a parameter, local, lambda parameter or local function). Without it `this.` is kept.
+   */
+  memberNameUnshadowed?: (name: string) => boolean;
 }
 type Style = StyleValues | { values: StyleValues };
 
@@ -259,7 +269,8 @@ const safeLeft = (tokens: Tok[], start: number): boolean => {
 
 const nullRule: Rule = (v, view) => {
   const want = v['null.check'];
-  if (!want) return [];
+  // A token-shape rewrite cannot know the operand's type: `==` may be overloaded, `is null` never calls it. Needs proof from the caller.
+  if (!want || !view.ctx.nullEqualityProven) return [];
   const { z, s } = view;
   const { tokens } = z;
   const edits: Edit[] = [];
@@ -333,11 +344,21 @@ const newVarRule: Rule = (v, view) => {
 
 const thisRule: Rule = (v, view) => {
   if (v['this.use'] !== 'no') return [];
+  // Dropping `this.` can change which variable is written (`this._value = _value` with a parameter `_value`): only with proof of no shadowing.
+  const unshadowed = view.ctx.memberNameUnshadowed;
+  if (!unshadowed) return [];
   const { z } = view;
   const { tokens } = z;
+  const hole = holeIds(z);
+  if (!hole.ok) return [];
+  // any other simple-name use of the same identifier in the snippet (parameter, local, lambda / local-function parameter, hole reference) may be the shadowing one
+  const simple = new Set<string>(hole.ids.map((h) => h.text));
+  for (let i = 0; i < tokens.length; i++) if (tokens[i].kind === 'id' && !isP(tokens[i - 1], '.')) simple.add(tokens[i].text);
   const edits: Edit[] = [];
   for (let i = 0; i < tokens.length - 2; i++) {
     if (tokens[i].kind === 'id' && tokens[i].text === 'this' && isP(tokens[i + 1], '.') && tokens[i + 2].kind === 'id' && !isP(tokens[i - 1], '.') && ['_camel', 'm_camel', 's_camel'].includes(casingOf(tokens[i + 2].text)) && !rangeHasTrivia(z, i + 1, i + 2) && oneLineGap(z, i + 1) && gapOf(z, i + 1) === '') {
+      const name = tokens[i + 2].text;
+      if (simple.has(name) || !unshadowed(name)) continue;
       edits.push({ s: tokens[i].start, e: tokens[i + 2].start, r: '' });
     }
   }
@@ -422,6 +443,41 @@ const blankRule: Rule = (v, view) => {
   return edits;
 };
 
+/** An identifier inside an interpolation hole (`$"{count}"`), with offsets in the snippet text. */
+interface HoleId { text: string; start: number; end: number; memberAccess: boolean; uncertain: boolean }
+const UNCERTAIN_IN_HOLE = new Set(['out', 'var', 'is', 'from', 'let', 'into', 'switch', 'new', 'delegate']);
+/**
+ * Identifiers inside the holes of every interpolated string of `z` (nested interpolation included): they are C# code, not text.
+ * `ok` is false when a hole cannot be parsed with certainty. `uncertain` marks ids of holes that may declare names (lambda, `out var`, patterns).
+ */
+function holeIds(z: Tokenized): { ids: HoleId[]; ok: boolean } {
+  const ids: HoleId[] = [];
+  let ok = true;
+  const walk = (tokens: Tok[], base: number, depth: number): void => {
+    for (const t of tokens) {
+      if (t.kind !== 'str' || !isInterpolated(t.text)) continue;
+      const holes = depth > 32 ? null : interpolationHoles(t.text);
+      if (!holes) { ok = false; continue; }
+      for (const h of holes) {
+        const sub = t.text.slice(h.s, h.e);
+        const st = tokenize(sub);
+        if (!st.ok) { ok = false; continue; }
+        const uncertain = st.tokens.some((x) => (x.kind === 'punct' && x.text === '=>') || (x.kind === 'id' && UNCERTAIN_IN_HOLE.has(x.text)));
+        const origin = base + t.start + h.s;
+        st.tokens.forEach((x, k) => {
+          if (x.kind !== 'id') return;
+          const p = st.tokens[k - 1];
+          const memberAccess = !!p && isP(p, '.') && st.tokens[k - 2]?.text !== 'this';
+          ids.push({ text: x.text, start: origin + x.start, end: origin + x.end, memberAccess, uncertain });
+        });
+        walk(st.tokens, origin, depth + 1);
+      }
+    }
+  };
+  walk(z.tokens, 0, 0);
+  return { ids, ok };
+}
+
 /** Renames symbols *declared inside the snippet* (fields, constants, async methods, interfaces) to the user's convention. */
 const namingRule: Rule = (v, view) => {
   if (!v['name.field'] && !v['name.static'] && !v['name.const'] && !v['name.async'] && !v['name.interface']) return [];
@@ -431,6 +487,10 @@ const namingRule: Rule = (v, view) => {
   const params = new Set<string>();
   const all = new Set<string>();
   for (const t of tokens) if (t.kind === 'id') all.add(t.text);
+  // Interpolation holes are code: references inside them are renamed with the declaration. A hole that cannot be parsed with certainty,
+  // or one that may declare names (lambda, `out var`, pattern), makes the rename of the names it mentions unsafe -> they are left alone.
+  const hole = holeIds(z);
+  for (const h of hole.ids) all.add(h.text);
   const { starts } = statementStarts(tokens, s);
   for (const { i: st, scope } of starts) {
     if (scope === 'top' || scope === 'namespace') {
@@ -490,9 +550,12 @@ const namingRule: Rule = (v, view) => {
     const after = e.text === 'var' ? st + 1 : skipType(tokens, s.match, st);
     if (after > 0 && tokens[after]?.kind === 'id' && isP(tokens[after + 1], '=')) locals.add(tokens[after].text);
   }
+  for (const h of hole.ids) if (h.uncertain) locals.add(h.text);
   const edits: Edit[] = [];
   for (const [from, to] of map) {
     if (all.has(to) || locals.has(from)) continue;
+    if (!hole.ok && tokens.some((t) => t.kind === 'str' && isInterpolated(t.text))) continue; // an interpolated string we cannot read: it may use the name
+    for (const h of hole.ids) if (h.text === from && !h.memberAccess) edits.push({ s: h.start, e: h.end, r: to });
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       if (t.kind !== 'id' || t.text !== from) continue;
@@ -524,8 +587,10 @@ const sig = (z: Tokenized): string => z.tokens.map((t) => t.text).join('\u0001')
 
 /**
  * Restyles `snippet` to the user's habits. Pure and idempotent; never changes what the code means:
- *  - only whitespace is touched, except for brace add/remove around a single simple statement, `is null` <-> `== null`,
- *    `var` / `new()` forms, expression-bodied <-> block members, `this.` on `_x` fields and renames of symbols *declared in the snippet*;
+ *  - only whitespace is touched, except for brace add/remove around a single simple statement, `var` / `new()` forms,
+ *    expression-bodied <-> block members and renames of symbols *declared in the snippet* (references inside interpolation holes included);
+ *  - rewrites whose meaning depends on information a text snippet does not have are off unless the caller proves them safe:
+ *    `is null` <-> `== null` (`StyleContext.nullEqualityProven`) and dropping `this.` (`StyleContext.memberNameUnshadowed`);
  *  - anything that cannot be tokenized or has unbalanced brackets is returned unchanged;
  *  - dimensions missing from `style` (not enough evidence) are left exactly as written.
  */

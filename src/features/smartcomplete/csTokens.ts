@@ -122,6 +122,83 @@ export function scanString(t: string, i: number, nest = 0): number {
   return -1;
 }
 
+/** Is this `str` token an interpolated string (`$"..."`, `$@"..."`, `@$"..."`, raw `$"""..."""`, `$$"""..."""`)? */
+export const isInterpolated = (tokenText: string): boolean => /^[@$]*\$[@$]*"/.test(tokenText);
+
+/**
+ * Offsets (inside the token text) of the C# expressions of every interpolation hole of an interpolated string token. A hole's range covers
+ * the expression and an alignment (`{x,10}` - also an expression), not the `:format` part. Returns `null` when the token cannot be parsed
+ * with certainty (callers then treat the string as "may reference anything"). Not an interpolated string -> `[]`.
+ */
+export function interpolationHoles(t: string, nest = 0): { s: number; e: number }[] | null {
+  if (!isInterpolated(t)) return [];
+  if (nest > MAX_HOLE_NEST) return null;
+  let j = 0;
+  let dollars = 0;
+  let verbatim = false;
+  while (t[j] === '$' || t[j] === '@') { if (t[j] === '$') dollars++; else verbatim = true; j++; }
+  let q = 0;
+  while (t[j + q] === '"') q++;
+  const holes: { s: number; e: number }[] = [];
+  /** `i` is after the opening brace(s). Returns the offset after the closing brace(s) or -1. */
+  const hole = (i: number, braces: number): number => {
+    let depth = 0;
+    let k = i;
+    let exprEnd = -1;
+    while (k < t.length) {
+      const c = t[k];
+      if (exprEnd < 0 && (c === '"' || ((c === '$' || c === '@') && prefixThenQuote(t, k)))) { const e = scanString(t, k, nest + 1); if (e < 0) return -1; k = e; continue; }
+      if (exprEnd < 0 && c === "'") { const e = skipChar(t, k); if (e < 0) return -1; k = e; continue; }
+      if (exprEnd < 0 && (c === '(' || c === '[' || c === '{')) { depth++; k++; continue; }
+      if (exprEnd < 0 && (c === ')' || c === ']')) { depth--; k++; continue; }
+      if (c === '}') {
+        if (exprEnd < 0 && depth > 0) { depth--; k++; continue; }
+        let m = 0;
+        while (t[k + m] === '}') m++;
+        if (m < braces) { if (exprEnd >= 0) { k += m; continue; } return -1; }
+        holes.push({ s: i, e: exprEnd < 0 ? k : exprEnd });
+        return k + braces;
+      }
+      if (exprEnd < 0 && depth === 0 && c === ':') { if (t[k + 1] === ':') { k += 2; continue; } exprEnd = k; }
+      k++;
+    }
+    return -1;
+  };
+  if (q >= 3) {
+    let r = 0;
+    while (t[t.length - 1 - r] === '"') r++;
+    if (r < q) return null;
+    const end = t.length - r;
+    let k = j + q;
+    while (k < end) {
+      if (t[k] !== '{') { k++; continue; }
+      let m = 0;
+      while (t[k + m] === '{') m++;
+      if (m < dollars) { k += m; continue; }
+      if (m >= 2 * dollars) return null;
+      const after = hole(k + m, dollars);
+      if (after < 0 || after > end) return null;
+      k = after;
+    }
+    return holes;
+  }
+  let k = j + 1;
+  const end = t.length - 1;
+  while (k < end) {
+    const c = t[k];
+    if (!verbatim && c === '\\') { k += 2; continue; }
+    if (c === '{') {
+      if (t[k + 1] === '{') { k += 2; continue; }
+      const after = hole(k + 1, 1);
+      if (after < 0) return null;
+      k = after;
+      continue;
+    }
+    k++;
+  }
+  return holes;
+}
+
 export function tokenize(t: string): Tokenized {
   const n = t.length;
   const tokens: Tok[] = [];
