@@ -27,7 +27,7 @@ const MAX_SNAPSHOT = 2000;
 const MAX_TEXT_PREVIEW = 800;
 const ext = (p: string): string => p.slice(p.lastIndexOf('.')).toLowerCase();
 
-type Transform = (text: string) => string | null;
+type Transform = (text: string, path?: string) => string | null;
 
 function transformFor(step: CleanupStepId): { fn: Transform; exts?: string[] } | null {
   if (step === 'trimWhitespace' || step === 'finalNewline') return { fn: TEXT_STEPS[step] };
@@ -40,7 +40,7 @@ async function transformFile(path: string, fn: Transform, touched: Set<string>):
   const doc = getDoc(path);
   if (doc) {
     if (getDocState(path)?.readOnly) return false;
-    const next = fn(doc.model.getValue());
+    const next = fn(doc.model.getValue(), path);
     if (next === null || !replaceModelText(doc.model, next)) return false;
     touched.add(path);
     return true;
@@ -49,7 +49,7 @@ async function transformFile(path: string, fn: Transform, touched: Set<string>):
   const bytes = await fs.readBytes(path).catch(() => null);
   if (!bytes || looksBinary(bytes)) return false;
   const dec = decodeBytes(bytes);
-  const next = fn(dec.text);
+  const next = fn(dec.text, path);
   if (next === null || next === dec.text) return false;
   markOwnWrite(path);
   await fs.writeBytes(path, encodeText(next, dec.encoding, dec.bom).bytes, { atomic: true });
@@ -85,7 +85,7 @@ export async function previewCleanup(req: CleanupRequest, profile: CleanupProfil
     for (const p of plan.files.slice(0, MAX_TEXT_PREVIEW)) {
       if (token?.isCancellationRequested) break;
       const text = getDoc(p)?.model.getValue() ?? decodeBytes(await fs.readBytes(p).catch(() => new Uint8Array())).text;
-      if (profile.steps.includes('trimWhitespace')) { const i = text.split('\n').findIndex((l) => /[ \t]+\r?$/.test(l)); if (i >= 0) add({ file: p, line: i + 1, col: 1, rule: 'TrailingWhitespace', text: 'Trailing whitespace', step: 'trimWhitespace' }); }
+      if (profile.steps.includes('trimWhitespace')) { const trimmed = TEXT_STEPS.trimWhitespace(text, p).split('\n'); const i = text.split('\n').findIndex((l, n) => l !== trimmed[n]); if (i >= 0) add({ file: p, line: i + 1, col: 1, rule: 'TrailingWhitespace', text: 'Trailing whitespace', step: 'trimWhitespace' }); }
       if (profile.steps.includes('finalNewline') && text.length > 0 && !text.endsWith('\n')) add({ file: p, line: text.split('\n').length, col: 1, rule: 'FinalNewline', text: 'Missing final newline', step: 'finalNewline' });
     }
     if (plan.files.length > MAX_TEXT_PREVIEW) res.notes.push(`Text steps were previewed for the first ${MAX_TEXT_PREVIEW} of ${plan.files.length} files.`);

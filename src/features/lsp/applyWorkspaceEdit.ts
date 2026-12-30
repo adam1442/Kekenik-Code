@@ -288,7 +288,10 @@ async function restoreTree(fs: Fs, path: string, snap: Snapshot): Promise<void> 
 /** Renames a file on disk; if it is open in the editor the tab follows (saved first so no edits are lost). */
 async function renamePath(fs: Fs, from: string, to: string): Promise<void> {
   const groups = findTabGroups(from);
-  if (getDoc(from) && getDocState(from)?.dirty) await saveDoc(from);
+  // A failed or cancelled save (or typing during it) stops the rename: the buffer must not be closed or disposed below.
+  if (getDoc(from) && getDocState(from)?.dirty && (!(await saveDoc(from)) || getDocState(from)?.dirty)) {
+    throw new Error(`Cannot rename: ${from} has unsaved changes that were not saved`);
+  }
   await fs.mkdir(to.slice(0, to.lastIndexOf('/')) || '/', true);
   await fs.rename(from, to);
   if (groups.length) {
