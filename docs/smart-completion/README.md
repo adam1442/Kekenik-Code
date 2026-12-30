@@ -51,7 +51,7 @@ Using ghost text: `Tab` accepts, `Ctrl+→` accepts one word, `Alt+]` / `Alt+[` 
 3. Press **Use** on the model, turn on **Use a local AI model for inline completion**, then **Test connection**.
 
 The engine and models are checked with a SHA-256 value that is built into the program; a download that does not match is rejected and deleted. **Verify** on a model you copied yourself only reports a mismatch; it never deletes your file.
-The model server listens on `127.0.0.1` only, on a random port, with a random password that exists only in memory. It starts when the first suggestion is
+The model server listens on `127.0.0.1` only, on a random port, with a random password that exists only in memory (handed to the engine through its environment, not its command line). It starts when the first suggestion is
 needed and stops by itself after *Stop the model after being idle* (10 minutes by default), when you switch the feature off, and when the program closes.
 
 ### Installing by hand (no internet on the PC)

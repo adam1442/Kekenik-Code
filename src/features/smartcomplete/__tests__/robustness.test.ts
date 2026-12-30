@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SmartEngine, type DocEvent, type EngineSources } from '../engine';
 import { resolveSmart } from '../settings';
-import { SCHEMA_VERSION, SmartStorage } from '../storage';
+import { SCHEMA_VERSION, SmartStorage, projectKey } from '../storage';
 import { memFs } from './memfs';
 
 const DIR = 'D:/برنامه من/Kekenik Code/data/smartcomplete'; // spaces and Persian letters in the application folder
@@ -77,6 +77,23 @@ describe('robustness: on / off cycles', () => {
     await vi.runAllTimersAsync();
     expect(h.engine.resources()).toEqual({ listeners: 0, timers: 0, queued: 0, loaded: false });
     expect(h.subs.opened.size + h.subs.saved.size + h.subs.ws.size).toBe(0);
+  });
+
+  it('switching project A → B → C quickly ends on C even when B loads last', async () => {
+    const fs = memFs();
+    const h = make(fs);
+    const A = 'D:/p/A', B = 'D:/p/B', C = 'D:/p/C';
+    for (const r of [A, B, C]) fs.files.set(`${DIR}/projects/${projectKey(r)}.json`, new TextEncoder().encode('{}'));
+    await h.engine.start();
+    const slow = projectKey(B);
+    const realRead = fs.readBytes;
+    const realStat = fs.stat;
+    fs.readBytes = async (p) => { if (p.includes(slow)) await new Promise((r) => setTimeout(r, 300)); return realRead(p); };
+    fs.stat = async (p) => { if (p.includes(slow)) await new Promise((r) => setTimeout(r, 300)); return realStat(p); };
+    for (const cb of h.subs.ws) { cb(B); cb(C); }
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(h.engine.snapshot().projectKey).toBe(projectKey(C));
+    await h.engine.stop();
   });
 
   it('closing the project while files are queued does not write into the next project', async () => {

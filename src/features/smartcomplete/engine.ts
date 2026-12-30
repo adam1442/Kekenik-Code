@@ -226,21 +226,25 @@ export class SmartEngine {
   }
 
   // ── persistence ──
-  private async loadProject(root: string | undefined, gen: number): Promise<void> {
+  private async loadProject(root: string | undefined, gen: number, seq?: number): Promise<void> {
     if (!root) { this.project = null; return; }
     const key = projectKey(root);
     const r = await this.deps.storage.load(`projects/${key}.json`, 'style-project', sanitizeProject);
-    if (gen !== this.gen) return;
+    if (gen !== this.gen || (seq !== undefined && seq !== this.switchSeq)) return;
     this.loadStates[`projects/${key}.json`] = r.state;
     this.project = { key, data: r.data ?? { profile: emptyProfile(), seen: {} } };
   }
 
+  private switchSeq = 0;
   private async switchProject(root: string | undefined): Promise<void> {
     if (!this.running) return;
     const gen = this.gen;
+    // Quick A → B → C: the load of B may finish after the load of C; only the newest switch may install its project.
+    const seq = ++this.switchSeq;
     try { await this.flushSnapshot(); } catch (e) { this.lastError = String(e); }
+    if (seq !== this.switchSeq) return;
     this.queue.length = 0;
-    await this.loadProject(root, gen);
+    await this.loadProject(root, gen, seq);
   }
 
   private scheduleSave(): void {
