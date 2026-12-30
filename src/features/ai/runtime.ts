@@ -1,8 +1,10 @@
+import { setListSink } from '@/features/smartcomplete/hook';
 import { useSmartStatus } from '@/features/smartcomplete/statusStore';
 import { useSettings } from '@/state/settings.store';
 import { ContextBuilder } from './context';
 import { ModelSource } from './ghostSource';
 import { ProjectTypesSource } from './sources/projectTypes';
+import { RoslynMembers } from './sources/members';
 import { SimilarMethodSource, ViewModelSource } from './sources/related';
 import { caretOf, SignatureSource } from './sources/signature';
 import { setAiExtraSources } from './hook';
@@ -46,8 +48,12 @@ export function startAi(backend: LocalBackend = new TauriLocalBackend()): AiRunt
   contextSources.register(new ProjectTypesSource());
   contextSources.register(new ViewModelSource());
   contextSources.register(new SimilarMethodSource());
+  // Members Roslyn listed after `x.` (already fetched for the completion list) let the model source drop a member that does not exist.
+  const members = new RoslynMembers();
+  setListSink((l) => members.record(l));
   const modelSource = new ModelSource({
     router,
+    roslynMembersAtCaret: (ctx) => members.at(ctx),
     settings: getLocalSettings,
     extra: async (ctx, signal, budgetTokens, windowStart) => (await context.build({ task: 'inlineCompletion', path: ctx.path, text: ctx.text, offset: ctx.offset, workspace: ctx.project, budgetTokens, caret: caretOf({ text: ctx.text, type: ctx.type, member: ctx.member }, windowStart) }, signal)).items,
     powerSave: () => useSettings.getState().values['system.powerSave'] === true,
@@ -61,7 +67,7 @@ export function startAi(backend: LocalBackend = new TauriLocalBackend()): AiRunt
     wasSaving = now;
     if (now && getLocalSettings().powerSave === 'stop') void backend.stop().catch(() => undefined);
   });
-  current = { providers, contextSources, tools, router, context, local, backend, modelSource, detach: unsub };
+  current = { providers, contextSources, tools, router, context, local, backend, modelSource, detach: () => { unsub(); setListSink(null); members.clear(); } };
   setAiExtraSources([modelSource]);
   return current;
 }

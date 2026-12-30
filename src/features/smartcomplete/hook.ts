@@ -16,7 +16,13 @@ export const isRankInstalled = (): boolean => rankImpl !== null;
 let candSink: ((labels: string[]) => void) | null = null;
 export const setCandidateSink = (f: ((labels: string[]) => void) | null): void => { candSink = f; };
 
+/** The AI layer (installed only while a local model is in use) learns which members Roslyn offered after `x.` — see `ai/sources/members.ts`. */
+export interface ListedAt { line: number; lineText: string; column: number; labels: string[] }
+let listSink: ((l: ListedAt) => void) | null = null;
+export const setListSink = (f: ((l: ListedAt) => void) | null): void => { listSink = f; };
+
 export function smartRankHook<T extends SuggestionLike>(model: ModelLike, position: Pos, suggestions: T[]): T[] {
+  if (listSink) { try { listSink({ line: position.lineNumber, lineText: model.getLineContent(position.lineNumber), column: position.column, labels: suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label)) }); } catch { /* ignore */ } }
   if (candSink) { try { candSink(suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label))); } catch { /* ignore */ } }
   if (rankImpl) { try { rankImpl(model, position, suggestions); } catch { /* ignore */ } }
   return suggestions;
