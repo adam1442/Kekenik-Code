@@ -64,10 +64,20 @@ public sealed class CpuCacheBuilder
         if (node < 0) node = Node(-1, CpuData.ExternalMethod); // a sample without managed frames
 
         var keys = leafFirst.Select(id => MethodNames.Key(_methods[id].FullName)).ToArray();
-        var user = leafFirst.Any(id => id > CpuData.TruncatedMethod && !MethodNames.IsFrameworkModule(_methods[id].Module));
+        var user = leafFirst.Any(id => id > CpuData.TruncatedMethod && IsUserFrame(_methods[id]));
         _flags[node] = WaitClassifier.IdleFlags(keys, user);
         return new(node, (byte)WaitClassifier.Classify(false, keys), (byte)WaitClassifier.Classify(true, keys), truncated);
     }
+
+    /// <summary>
+    /// A frame is user code only when it resolved to a method of a non-framework module. A stub or helper the trace
+    /// could not name (`module!&lt;unknown method&gt;`, e.g. the class-constructor helper under the runtime's own counter
+    /// thread) says nothing about who runs there, and must not turn a runtime thread into "user code".
+    /// </summary>
+    private static bool IsUserFrame(in RawMethod m) =>
+        !m.FullName.EndsWith(UnknownMethodSuffix, StringComparison.Ordinal) && !MethodNames.IsFrameworkModule(m.Module);
+
+    public const string UnknownMethodSuffix = "!<unknown method>";
 
     private int Node(int parent, int method)
     {

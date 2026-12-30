@@ -131,6 +131,29 @@ public sealed class CpuUnitTests : IDisposable
     }
 
     [Fact]
+    public void An_unnamed_stub_does_not_make_the_runtimes_own_thread_user_code()
+    {
+        // The class-constructor helper under the counter thread has no name in the trace: it is not "user code".
+        var stub = _b.Stack(new[]
+        {
+            _b.Method(new RawMethod("System.AppContext.TryGetSwitch(string,bool&)", "System.Private.CoreLib")),
+            _b.Method(new RawMethod("coreclr" + CpuCacheBuilder.UnknownMethodSuffix, "coreclr")),
+            _b.Method(new RawMethod("System.Diagnostics.Tracing.CounterGroup.PollForValues()", "System.Private.CoreLib")),
+        });
+        // A real user method under the same thread (a PollingCounter callback) still shows.
+        var callback = Stack("App.Counters.Read()", "System.Diagnostics.Tracing.CounterGroup.PollForValues()");
+        _b.Add(1, 0, false, stub);
+        _b.Add(1, 1, false, callback);
+        _b.Add(2, 0, false, Stack("App.P.Main()"));
+        var v = Build();
+
+        var summary = Query(v, "cpu.hotspots").Summary;
+        Assert.Equal(1L, summary.IdleSamplesHidden);
+        Assert.Equal(2L, summary.TotalSamples);
+        Assert.Contains(Query(v, "cpu.hotspots").Rows.Cast<HotSpotRow>(), r => r.Method.Name == "Counters.Read");
+    }
+
+    [Fact]
     public void Lost_events_and_holes_are_reported()
     {
         var a = Stack("App.P.A()");

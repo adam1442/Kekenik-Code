@@ -58,8 +58,9 @@ async function handle(batch: FsChange[]): Promise<void> {
     if (from) await refresh(from);
     const doc = getDoc(ch.path);
     if (!doc || doc === from) continue;
-    if (ch.type === 'deleted') patchDoc(doc.key, { external: 'deleted' });
-    else await refresh(doc);
+    // A “deleted” event is only a hint: a save through a temporary file (ours included: `writeBytes(..., { atomic })`)
+    // removes the name for an instant and puts it back, and the watcher reports the batch late. The disk decides.
+    await refresh(doc);
   }
   if (editorConfigChanged) void refreshEditorConfig();
 }

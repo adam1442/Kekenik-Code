@@ -265,7 +265,7 @@ public static class TraceReader
         var module = method?.MethodModuleFile ?? address.ModuleFile;
         var name = module?.Name ?? "?";
         if (method is null || string.IsNullOrEmpty(method.FullMethodName))
-            return new($"{name}!<unknown method>", name);
+            return new($"{name}{CpuCacheBuilder.UnknownMethodSuffix}", name);
         var path = module?.FilePath;
         return new(method.FullMethodName, name, string.IsNullOrEmpty(path) ? null : path, method.MethodToken, module?.PdbSignature ?? default);
     }
