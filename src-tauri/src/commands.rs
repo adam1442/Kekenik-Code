@@ -29,6 +29,7 @@ pub fn init_state(app: &tauri::App, paths: Arc<AppPaths>, flags: StartupFlags, s
     app.manage(Arc::new(crate::pty::PtyRegistry::default()));
     app.manage(Arc::new(crate::lsp::LspRegistry::default()));
     app.manage(Arc::new(crate::lsp_install::Provisioner::default()));
+    app.manage(Arc::new(crate::ai::commands::AiState::new(app.handle().clone(), &paths)));
     app.manage(Arc::new(crate::search::SearchRegistry::default()));
     app_state
 }
@@ -94,6 +95,19 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::lsp_install::lsp_server_status,
         crate::lsp_install::lsp_install,
         crate::lsp_install::lsp_install_cancel,
+        // local AI (smart completion layer 2)
+        crate::ai::commands::ai_status,
+        crate::ai::commands::ai_catalog,
+        crate::ai::commands::ai_list_models,
+        crate::ai::commands::ai_download_engine,
+        crate::ai::commands::ai_download_model,
+        crate::ai::commands::ai_cancel_download,
+        crate::ai::commands::ai_import_model,
+        crate::ai::commands::ai_start,
+        crate::ai::commands::ai_stop,
+        crate::ai::commands::ai_test,
+        crate::ai::commands::ai_infill,
+        crate::ai::commands::ai_infill_cancel,
         // self-update (agent 30)
         crate::update::update_download,
         crate::update::update_cancel,
