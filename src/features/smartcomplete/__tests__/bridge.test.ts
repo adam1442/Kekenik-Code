@@ -55,7 +55,7 @@ vi.mock('../ghost/runtime', () => ({
 
 import { smartRankHook, isRankInstalled } from '../hook';
 import { useSettings } from '@/state/settings.store';
-import { disableSmart, enableSmart, getGhost } from '../bridge';
+import { disableSmart, enableSmart, getEngine, getGhost } from '../bridge';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -135,5 +135,33 @@ describe('bridge: quick on / off cycles', () => {
     smartRankHook({ id: 'm', getVersionId: () => 1, getLineContent: () => '' }, { lineNumber: 1, column: 1 }, [{ label: 'B' }]);
     expect(got).toEqual([['A'], ['B']]);
     expect(h.log).toContain('stop0:end');
+  });
+
+  it('on → off → on without awaiting ends ON (the last call wins)', async () => {
+    h.stopDelayMs = 50;
+    const a = enableSmart();
+    const b = disableSmart();
+    const c = enableSmart();
+    await flush(1000);
+    await Promise.all([a, b, c]);
+    await flush(500);
+    expect(getEngine()).not.toBeNull();
+    expect(isRankInstalled()).toBe(true);
+    expect(getGhost()).not.toBeNull();
+  });
+
+  it('off → on → off without awaiting ends OFF with nothing left behind', async () => {
+    h.stopDelayMs = 50;
+    await enableSmart();
+    await flush();
+    const a = disableSmart();
+    const b = enableSmart();
+    const c = disableSmart();
+    await flush(1000);
+    await Promise.all([a, b, c]);
+    await flush(500);
+    expect(getEngine()).toBeNull();
+    expect(getGhost()).toBeNull();
+    expect(isRankInstalled()).toBe(false);
   });
 });

@@ -155,7 +155,7 @@ function applySettings(s: SmartSettings): void {
   applyGhost(s);
 }
 
-export async function enableSmart(): Promise<void> {
+async function doEnable(): Promise<void> {
   if (engine || starting) return starting ?? undefined;
   starting = (async () => {
     // Off → on in quick succession: the old engine must have written its data before the new one reads it.
@@ -199,7 +199,7 @@ export async function enableSmart(): Promise<void> {
 }
 
 /** Removes every listener, hook and timer and frees learned data from memory (files on disk are kept). */
-export function disableSmart(): Promise<void> {
+function doDisable(): Promise<void> {
   if (stopping) return stopping;
   const p = teardown().finally(() => { if (stopping === p) stopping = null; });
   stopping = p;
@@ -220,3 +220,17 @@ async function teardown(): Promise<void> {
   if (eng) await eng.stop();
   useSmartStatus.setState({ state: 'off', engineAllowed: false, message: null });
 }
+
+/**
+ * Public entry points. Calls are executed strictly in the order they were made, each after the previous one has finished:
+ * on → off → on (a quick toggle while the first start is still reading its files) must end ON, and off → on → off must end OFF.
+ * Without this, the second `on` joined the start that the `off` was about to tear down and the last call was lost.
+ */
+let opChain: Promise<unknown> = Promise.resolve();
+const serial = (fn: () => Promise<void>): Promise<void> => {
+  const p = opChain.then(fn, fn);
+  opChain = p.catch(() => undefined);
+  return p;
+};
+export const enableSmart = (): Promise<void> => serial(doEnable);
+export const disableSmart = (): Promise<void> => serial(doDisable);
