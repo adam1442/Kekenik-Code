@@ -68,18 +68,23 @@ describe('smart completion benchmark', () => {
     const orch = new GhostOrchestrator({ sources: allSources, delayMs: () => 0, version: () => idx.version });
     const text = big;
     const runs: number[] = [];
+    let produced = 0;
+    // carets on a new line inside method bodies (after `var items = ...;` / `foreach (...)` / `if (...)`), spread over the whole file
+    const all = text.split('\n');
+    const spots = all.map((l, i) => (/var items = new List<string>\(\);|if \(a < 0\)|foreach \(var ch in b\)/.test(l) ? i : -1)).filter((i) => i >= 0);
     for (let k = 0; k < 12; k++) {
-      const caretLine = 20 + k * Math.floor((lines - 40) / 12);
-      const offset = text.split('\n').slice(0, caretLine).join('\n').length + 1;
-      const edited = text.slice(0, offset) + '        ' + text.slice(offset);
-      const ctx = buildContext({ path: 'Big.cs', text: edited, offset: offset + 8 });
+      const caretLine = spots[Math.floor((k * spots.length) / 12)] + 1;
+      const offset = all.slice(0, caretLine).join('\n').length + 1;
+      const typed = ['            var ite', '            foreach (var c', '            if (a <', '            return def'][k % 4];
+      const edited = text.slice(0, offset) + typed + '\n' + text.slice(offset);
+      const ctx = buildContext({ path: 'Big.cs', text: edited, offset: offset + typed.length });
       ctx.project = idx;
       const t0 = performance.now();
-      await orch.suggest(ctx, new AbortController().signal);
+      produced += (await orch.suggest(ctx, new AbortController().signal)).length;
       runs.push(performance.now() - t0);
     }
     runs.sort((a, b) => a - b);
-    rows.push(['orchestrator.suggest (cold, 12 positions)', runs[Math.floor(runs.length / 2)], `p100 ${runs[runs.length - 1].toFixed(1)} ms`]);
+    rows.push(['orchestrator.suggest (cold, 12 positions)', runs[Math.floor(runs.length / 2)], `p100 ${runs[runs.length - 1].toFixed(1)} ms, ${produced} suggestions`]);
     expect(runs[runs.length - 1]).toBeLessThan(1500 * slack); // each source has a 150 ms budget; 5 run in parallel
     orch.dispose();
   });

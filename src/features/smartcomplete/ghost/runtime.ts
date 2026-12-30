@@ -32,7 +32,7 @@ export interface RuntimeDeps {
   sources: EngineSources;
   settings(): SmartSettings;
   powerSave(): boolean;
-  fs: { readDir(p: string): Promise<{ name: string; path: string; kind: 'file' | 'dir' | 'symlink' }[]>; readBytes(p: string): Promise<Uint8Array> };
+  fs: { readDir(p: string): Promise<{ name: string; path: string; kind: 'file' | 'dir' | 'symlink'; size?: number }[]>; readBytes(p: string): Promise<Uint8Array> };
   noteInsertion(model: M.editor.ITextModel, text: string, startLine: number, endLine: number): void;
   /** Roslyn completion labels, forwarded from the completion adapter hook. */
   onCandidates(sink: ((labels: string[]) => void) | null): void;
@@ -55,6 +55,7 @@ export class GhostRuntime {
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private styleCache = new Map<string, { at: number; values: StyleValues | null }>();
   private lastIndexed = new Map<string, string>();
+  private lastIndexedAt = new Map<string, number>();
   private stopped = false;
   /** behavior.json was written by a newer version / could not be read: keep the statistics in memory, never overwrite the file. */
   private readOnly = false;
@@ -140,7 +141,7 @@ export class GhostRuntime {
             else if (/\.xaml$/i.test(e.path)) this.index.setXaml(e.path, e.getText()); // view ↔ view-model links follow edits
           } catch { /* index trouble must not surface */ }
         }),
-        sources.onWorkspace(() => { this.stopIndexing(); this.index.dispose(); this.index = this.newIndex(); this.lastIndexed.clear(); this.configure(); }),
+        sources.onWorkspace(() => { this.stopIndexing(); this.index.dispose(); this.index = this.newIndex(); this.lastIndexed.clear(); this.lastIndexedAt.clear(); this.configure(); }),
       );
     }
     this.orchestrator.invalidate();
@@ -178,9 +179,14 @@ export class GhostRuntime {
     const ctx = buildContext({ path, text, offset, trigger, styleIndent: this.styleFor(path, text)?.indent });
     if (!ctx.inCode) return null;
     const stamp = `v${model.getVersionId()}`;
-    if (this.lastIndexed.get(path) !== stamp) {
+    // Re-indexing the open file costs ~30 ms per 5000 lines (more on a weak CPU). A huge file is refreshed at most every 3 s; the
+    // context itself is always built from the live text, only the project-wide view of this one file may be a moment old.
+    const nowMs = Date.now();
+    const skip = text.length > 120_000 && this.index.has(path) && nowMs - (this.lastIndexedAt.get(path) ?? 0) < 3000;
+    if (this.lastIndexed.get(path) !== stamp && !skip) {
       try { this.index.setCs(path, text, stamp, { ngram: false }); } catch { /* index trouble must not stop completion */ }
       this.lastIndexed.set(path, stamp);
+      this.lastIndexedAt.set(path, nowMs);
       if (this.lastIndexed.size > 50) this.lastIndexed.delete(this.lastIndexed.keys().next().value as string);
     }
     ctx.project = this.index;
@@ -224,6 +230,7 @@ export class GhostRuntime {
     this.candidates.clear();
     this.styleCache.clear();
     this.lastIndexed.clear();
+    this.lastIndexedAt.clear();
     releaseAnalysis();
   }
 }

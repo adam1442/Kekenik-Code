@@ -9,7 +9,7 @@ import type { ProjectIndex } from './projectIndex';
  */
 export interface BuilderDeps {
   root(): string | undefined;
-  readDir(path: string): Promise<{ name: string; path: string; kind: 'file' | 'dir' | 'symlink' }[]>;
+  readDir(path: string): Promise<{ name: string; path: string; kind: 'file' | 'dir' | 'symlink'; size?: number }[]>;
   readText(path: string): Promise<string>;
   powerSave(): boolean;
   /** Test seam. */
@@ -21,6 +21,7 @@ export interface BuilderDeps {
 const SKIP_DIRS = ignoredDirSet('packages', 'testresults', '.svn', 'artifacts');
 export const MAX_FILES = 4000;
 export const MAX_FILE_CHARS = 256_000;
+const MAX_FILE_BYTES = 1_100_000; // 256 k characters are at most ~1 MB of UTF-8
 const TICK_MS = 12;
 const TICK_BUDGET_MS = 8;
 
@@ -62,8 +63,9 @@ export class IndexBuilder {
       let entries;
       try { entries = await this.deps.readDir(dir); } catch { continue; }
       for (const e of entries) {
+        // a huge file is never read (it would only be rejected after being loaded into memory)
         if (e.kind === 'dir') { if (!SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith('.')) dirs.push(e.path); }
-        else if (e.kind === 'file' && /\.(cs|xaml)$/i.test(e.name) && !isGeneratedPath(e.path)) { this.queue.push(e.path); found++; }
+        else if (e.kind === 'file' && /\.(cs|xaml)$/i.test(e.name) && !isGeneratedPath(e.path) && !(e.size !== undefined && e.size > MAX_FILE_BYTES)) { this.queue.push(e.path); found++; }
       }
       // yield between directories so a huge tree does not hog the event loop
       await new Promise<void>((r) => this.set(r, 0));

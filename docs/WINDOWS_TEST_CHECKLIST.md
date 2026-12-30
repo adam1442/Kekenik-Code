@@ -635,3 +635,30 @@ Do the whole list on Windows 10; repeat 14–15 and 24–25 on a 4 GB VM. Mark �
 | 7 | With an out-of-date picture: add lines above, edit the tag of an element, delete another; click each on the picture. | The first two jump to the right text, the deleted one does nothing. Ctrl+Z still works as usual. | |
 | 8 | Refresh mode *While typing* on a slow view: type continuously, then stop. | Typing stays smooth; a softer picture while typing, a sharp one about 2 s after stopping. | |
 | 9 | `{Binding Nope, ElementName=…}` in a view; also check some of your real views. | A “Binding error” warning; no flood of warnings from themes or third-party controls. | |
+
+## Smart Completion — final review round (relay agent 5) ⏭ unverified on a real desktop
+
+Use the preview artifact `KekenikCode-preview-windows-x64` of the CI run named in the PR. Nothing in this table has been run on Windows by the author.
+Weak-PC target: Windows 10, 2 cores, 4 GB. Write the numbers in the Result column.
+
+| # | Step | Expected | Result |
+|---|------|----------|--------|
+| 1 | Settings ▸ Editor ▸ Smart Completion. Toggle *Enable* off, on, off, on, quickly (10 times). Watch Task Manager (details tab). | No error; when off there is no `llama-server.exe`; the WebView2 memory returns to about the value before. | |
+| 2 | Turn the master switch off while a project is being indexed (large solution, *Index the project* on). | Indexing stops at once; CPU returns to idle; turning it on again re-indexes. | |
+| 3 | Close the project / open another while the index builds. | No freeze; no error; the new project is indexed. | |
+| 4 | Install the engine, cancel at ~30 %, close the program, reopen, press Resume. | Continues from the partial file; the SHA-256 check passes; engine installed. | |
+| 5 | Same for a model, and unplug the network cable during the download. | A clear message after the retries; *Resume* works when the network is back. | |
+| 6 | Fill the drive (or use a small VHD) and start a model download. | *Not enough disk space* before the download; if the disk fills during it, a *disk full* message and the partial file stays. | |
+| 7 | Put a truncated `.gguf` into `data\models\`, press Refresh, **Use**, **Test connection**. | The page says the file is not a valid model; the program keeps working; completion from Roslyn is unaffected. | |
+| 8 | Delete a few bytes in the middle of a downloaded model, press **Verify**. | *does not match the expected SHA-256*; the file is removed. | |
+| 9 | Move the whole program folder to `D:\برنامه من\Kekenik Code` (a path with spaces and Persian letters). Install the engine, import a model, start it, **Test connection**. | Everything works; files appear under that folder only. | |
+| 10 | Copy the program to a folder you cannot write to (for example `C:\Program Files\…`). | The page says why; no install/import/open-folder button works; nothing is created under `%APPDATA%\…\models`. | |
+| 11 | Select a model, start typing so that it generates, and switch to another model while it is generating. | No error dialog; the old process ends; suggestions resume with the new model (never text of the old one). | |
+| 12 | Delete the model that is running. | The process stops first, then the file is deleted. | |
+| 13 | Open 3 C# tabs and one XAML tab; type in each, switch tabs while ghost text is shown. | Ghost text follows the active tab; `Tab` indents when no ghost text is shown; no ghost text in XAML. | |
+| 14 | Type fast in a 5000-line `.cs` file with the feature on. | No stutter while typing; suggestions appear after you pause. Compare with the feature off. | |
+| 15 | With the feature on, type `x.` in a class: Roslyn list, `Tab`/`Enter` accept; type `foreach` + `Tab`, a postfix `.if`, a snippet. | Same behaviour as with the feature off; the ghost text does not appear while the list or a snippet is active. | |
+| 16 | Kill the program from Task Manager while a model runs. | `llama-server.exe` disappears too (job object). | |
+| 17 | Task Manager ▸ details ▸ command line of `llama-server.exe`. | It listens on 127.0.0.1 only (`--host 127.0.0.1`); `netstat -ano` shows no other address. | |
+| 18 | Power Save Mode on/off with *In Power Save Mode* = *stop the process*. | The process disappears when Power Save starts and returns on the next suggestion. | |
+| 19 | Measure: first suggestion after a cold start, later suggestions (ms), model RAM in Task Manager vs the value shown. | Write the numbers down: ___ s / ___ ms / ___ MB vs ___ MB. | |

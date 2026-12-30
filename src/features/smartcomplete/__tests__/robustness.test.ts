@@ -147,3 +147,51 @@ describe('robustness: ghost text orchestrator', () => {
     o.dispose();
   });
 });
+
+describe('robustness: project index builder', () => {
+  it('skips huge and unreadable files, handles Persian/space paths, and stop() while building leaves no timer', async () => {
+    const { IndexBuilder } = await import('../index/builder');
+    const { ProjectIndex } = await import('../index/projectIndex');
+    const root = 'D:/پروژه‌ها/My App';
+    const read: string[] = [];
+    const entries = [
+      { name: 'A.cs', path: `${root}/A.cs`, kind: 'file' as const, size: 100 },
+      { name: 'Huge.cs', path: `${root}/Huge.cs`, kind: 'file' as const, size: 80_000_000 },
+      { name: 'Locked.cs', path: `${root}/Locked.cs`, kind: 'file' as const, size: 100 },
+      { name: 'sub', path: `${root}/sub`, kind: 'dir' as const },
+      { name: 'obj', path: `${root}/obj`, kind: 'dir' as const },
+    ];
+    const index = new ProjectIndex({ maxBytes: 64 * 1024 * 1024 });
+    const b = new IndexBuilder(index, {
+      root: () => root,
+      readDir: async (p) => (p === root ? entries : p.endsWith('/sub') ? [{ name: 'ب.cs', path: `${p}/ب.cs`, kind: 'file' as const, size: 50 }] : []),
+      readText: async (p) => { read.push(p); if (p.endsWith('Locked.cs')) throw new Error('EBUSY'); return 'namespace N { public class C' + p.length + ' { public int X; } }'; },
+      powerSave: () => false,
+    });
+    b.start();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(read.some((p) => p.endsWith('Huge.cs'))).toBe(false); // never loaded into memory
+    expect(read.some((p) => p.includes('/obj/'))).toBe(false);
+    expect(b.done).toBe(true);
+    expect(index.fileCount).toBe(2);
+    b.start();
+    b.stop();
+    expect(b.resources()).toEqual({ timers: 0, queued: 0 });
+    index.dispose();
+  });
+
+  it('stop() in the middle of a large queue leaves nothing scheduled', async () => {
+    const { IndexBuilder } = await import('../index/builder');
+    const { ProjectIndex } = await import('../index/projectIndex');
+    const many = Array.from({ length: 500 }, (_, i) => ({ name: `F${i}.cs`, path: `D:/p/F${i}.cs`, kind: 'file' as const, size: 10 }));
+    const index = new ProjectIndex({ maxBytes: 64 * 1024 * 1024 });
+    const b = new IndexBuilder(index, { root: () => 'D:/p', readDir: async () => many, readText: async (p) => `class K${p.length}_${Math.random().toString(36).slice(2)} {}`, powerSave: () => false });
+    b.start();
+    await vi.advanceTimersByTimeAsync(30);
+    b.stop();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(b.resources()).toEqual({ timers: 0, queued: 0 });
+    expect(vi.getTimerCount()).toBe(0);
+    index.dispose();
+  });
+});
