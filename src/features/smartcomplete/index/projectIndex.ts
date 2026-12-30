@@ -1,6 +1,7 @@
 import { CsIndex } from '@/features/xaml/project/csindex/csIndex';
 import { TypeQuery } from '@/features/xaml/project/csindex/typeQuery';
 import type { CsMember, CsType, TypeInfo } from '@/features/xaml/project/csindex/types';
+import { fnv1a } from '../storage';
 import { emptyGuard, extractExtras, extractXaml, NGRAM_ORDER, type Extras, type GuardStats, type MethodBody, type XamlInfo } from './extract';
 
 /**
@@ -50,9 +51,9 @@ export class ProjectIndex {
     if (this.mode === 'file') for (const other of [...this.extras.keys()]) if (other !== k) this.removeCs(other);
     const isNew = !this.extras.has(k);
     if (isNew && this.mode === 'project' && this.bytes > this.opts.maxBytes) { this.state = 'capped'; return false; }
-    const changed = this.cs.setFile(path, text, stamp ?? String(text.length) + ':' + text.charCodeAt(text.length >> 1));
+    const changed = this.cs.setFile(path, text, stamp ?? fnv1a(text));
     if (!changed && !isNew) return false;
-    const ex = extractExtras(text);
+    const ex = extractExtras(text, { tokens: opts.ngram !== false });
     const old = this.extras.get(k);
     if (old) this.bytesNow -= old.bytes;
     const bytes = ex.bodies.reduce((n, b) => n + b.body.length * 2 + 200, 300);

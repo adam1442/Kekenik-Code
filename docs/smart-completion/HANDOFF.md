@@ -84,3 +84,79 @@ Detection only (analyzed and shown, **not rewritten** by `applyStyle`): `ns.styl
 - Commit `5fb7b4a` (everything except this document and `lazy.test.ts`): ci-check run 52702368734 — **all 7 jobs green** (lint-workflows, linux [verify: tsc + vitest + build], windows, rust tests (windows), desktop-preview, fixture accuracy .NET 10 and 11).
 - The final commit (docs + lazy-loading guard test) was checked again; see the last line of the agent's report for its run id.
 - Push rule learned: `ci-check` cancels in-progress runs of the same branch, so push once, then wait.
+
+---
+
+# Smart Completion — Layer 1, part 2 (intelligence: ghost text, project index, in-function patterns, behaviour) — HANDOFF
+
+Agent 2 of 5 · same branch `agent/smart-completion` · no model, no process, fully offline. New code lives in `src/features/smartcomplete/{ghost,index,sources}/`; Agent 1's modules are reused, not duplicated.
+
+## What exists now
+
+| Area | Files | Status |
+|---|---|---|
+| **A. Orchestrator** — the only `InlineCompletionsProvider`; debounce, cancellation, cache (40 entries / 20 s, keyed by text window + style + index version), scoring, de-duplication, symbol gate, `applyStyle`, per-source time budget (150 ms), failing sources are benched for 60 s after 5 failures | `ghost/orchestrator.ts`, `ghost/types.ts` | done, unit-tested |
+| Monaco adapter (multi-line ghost text, accept all = Monaco `Tab`, word-by-word = `Ctrl+→`, cycling = `Alt+]`/`Alt+[` — all Monaco built-ins fed by up to 3 ranked items), end-of-life / partial-accept reporting | `ghost/monaco.ts` | tested against a **fake** Monaco only |
+| Tab policy (list > snippet/postfix tab-stops > ghost > tab-out > indent) + suppression rules; `attach.ts` tab-out defers to ghost text (1 import + 1 condition) | `ghost/state.ts` (no imports), `editor/intelligence/attach.ts` | policy tested as a pure function; **not exercised in a real editor** |
+| **B. Project index** — declarations from the XAML feature's `CsIndex` + `TypeQuery` (types, members, signatures, bases, usings, DataContext hints, toolkit-generated members); own additions: short method bodies, guard-clause habits, token n-gram table, view↔view-model links (XAML via the existing `parseXaml`/`forEachMarkup`/`classRootOf`, convention `FooView`→`FooViewModel`, `d:DataContext`, `<X.DataContext>`, code-behind `DataContext = new …`) | `index/projectIndex.ts`, `index/extract.ts` | done, tested |
+| Incremental builder: directory walk, one file per tick (8 ms budget), XAML after C#, paused in Power Save (re-checks every 5 s), memory cap (`indexMemoryMb`, state `capped`), re-index on save | `index/builder.ts`, `ghost/runtime.ts` | done, tested with fake timers / fake fs |
+| **C. Pattern sources** | `sources/guard.ts` (guard clauses), `body.ts` (body by name/signature similarity + renaming), `repeat.ts` (ctor assignments, mappings, `switch` over enum, `Dispose`), `mvvm.ts` (INPC property, ICommand decl + ctor init, DependencyProperty wrapper/registration, property from a dangling Binding), `ngram.ts` | done, tested per category |
+| **D. Behaviour learning** — shown / accepted / partial / rejected / edited-right-after-accept per source and per pattern key → confidence multiplier 0.35…1.5 (needs ≥ 5 impressions); counters only, persisted in `data/smartcomplete/behavior.json` (schema envelope, checksum, `.bak`) | `ghost/behavior.ts`, `ghost/editTracker.ts` | done, tested |
+| Settings: `smart.ghostText` (now live), `smart.ghostDelayMs` (180), `smart.patterns` (now live), `smart.behaviorLearning`, `smart.projectIndex` (now live), `smart.indexMemoryMb`; action `smart.resetBehavior` | `settings.ts`, `register.ts`, golden snapshot regenerated | done |
+| Wiring | `bridge.ts` (`applyGhost`, `teardownGhost`, dynamic `import('./ghost/runtime')`), `hook.ts` (+`setCandidateSink`), `engine.ts` (+`storage` getter) | compiles, tested through the runtime with fake Monaco |
+
+## Contracts / API signatures
+
+```ts
+interface SuggestionSource { id: string; isEnabled(): boolean; provide(ctx: CompletionContext, signal: AbortSignal): AsyncIterable<Suggestion> }
+interface Suggestion { text: string /* inserted at the caret, replaces ctx.partial; later lines carry absolute indentation */; sourceId: string; pattern: string /* stable stats key, never code */; confidence: number /* 0..1 */; symbols?: string[] /* names that must exist */; score?: number }
+interface CompletionContext { path; text /* LF */; offset; before; after; lineBefore; lineAfter; line; indent; unit; partial; inCode; atStatementStart;
+  member?: { kind: 'method'|'ctor'|'property'|'accessor'; name; returnType; params: {type,name,mod?,defaultValue?}[]; mods; bodyOpen; bodyClose; bodyBefore; depth }
+  type?: { name; kind; bases; bodyOpen; bodyClose; atMemberLevel; body }; locals: Set<string>; trigger: 'auto'|'explicit'; style?: StyleValues; project?: ProjectIndex | null }
+new GhostOrchestrator({ sources(), style?(ctx), behavior?(), gate?, delayMs(), minScore? = 0.55, maxResults? = 3, sourceBudgetMs? = 150, version?(), onFeedback?() })
+  .suggest(ctx, signal): Promise<Suggestion[]>   // never throws; [] when cancelled / in comment or string / nothing confident
+  .shown/.accepted(s, partial?)/.rejected/.editedAfterAccept(s), .invalidate(), .resources(), .dispose()
+buildContext({ path, text, offset, trigger?, styleIndent? }): CompletionContext          // pure
+new ProjectIndex({ maxBytes, mode?: 'project'|'file' })  .setCs(path,text,stamp?,{ngram?}) .setXaml .remove .hasSymbol .typeNamed .membersOf .inpcFor .commandPattern .viewsOf .guardStats .bodies .ngramNext .stats() .dispose()
+GhostRuntime.start(deps) → { index, orchestrator, behavior, candidates, configure(), stop(), resetBehavior(), resources() }     // lazy chunk, only while smart.ghostText is on
+tabAction(KeyState) / ghostSuppressed(..) / isPostfixPending(line)  (ghost/state.ts)
+```
+**Layer 2 (model) plugs in as another `SuggestionSource`** through `RuntimeDeps.extraSources()`; give it `id: 'model'`, a pattern key per prompt kind, and let the orchestrator do debounce, cancellation, style, de-duplication, scoring and learning. Weight for unknown source ids is 0.9 (`WEIGHTS` in `orchestrator.ts`). `engineAllowed` (from layer 1) must still gate downloading/running anything.
+
+## Rules the sources follow
+* Low confidence is never shown: final score = `confidence × sourceWeight × behaviour multiplier` ≥ 0.55. Examples: guard clauses fall to 0.4 when ≥ 3 public methods in the project take reference parameters and none has a guard; n-gram needs ≥ 3 observations and a ≥ 72 % share *per token*, ≤ 4 tokens, confidence also scaled by `min(1, support/6)`; a binding of unknown type gets no property.
+* **Symbol gate**: a suggestion that *introduces* a symbol (body transplant renames) lists it in `symbols`; it must be a declared type/member of the index, a local/parameter, a keyword/very common BCL name, or a name Roslyn offered recently (`RoslynCandidates`, fed by `smartRankHook` → `setCandidateSink`). Everything else is built from members that exist by construction (ctor assignments need an existing field/property; switch cases come from the enum's members; mapping uses the source type's properties, restricted to the destination type's when known; commands need the method).
+* Never in comments, strings, chars, preprocessor lines (tokenizer-based; line heuristic when the file does not tokenize, e.g. a string being typed). Also suppressed with a selection, multiple cursors, read-only, list open, snippet active, `expr.` in progress.
+* Code is generated in a neutral form and restyled by `applyStyle` with the resolved style (`.editorconfig` > file > project > global): braces, `is null`/`== null`, single-statement bodies, indent, naming of declared fields (`name.field`), etc.
+
+## Decisions (with reasons)
+1. **No parallel declaration parser.** `CsIndex`/`TypeQuery`/XAML parser from `features/xaml` already give types, members, inheritance, toolkit-generated members and DataContext hints. What they lack (bodies, guard habits, n-grams) is extracted with Agent 1's tokenizer/structure (`extract.ts`). Cost: the ghost chunk imports the XAML csindex modules (still lazy; nothing in the main bundle).
+2. **Roslyn LSP is used as a gate, not as a symbol source.** `documentSymbol` only exists for open files, has no bodies/bases/usings and needs a round trip per request; the completion lists Roslyn already returns are captured for free via the existing hook.
+3. **Own copy of the declarations index instead of sharing `WpfProject.cs`.** The XAML runtime's index is per WPF project and owned by another feature; sharing would couple lifetimes (off must mean freed). Duplicate memory is bounded by `indexMemoryMb` and zero when `projectIndex` is off. A later optimisation could read `WpfProject.cs` when present.
+4. **`projectIndex` off (default) ≠ no knowledge**: the current file is always indexed (mode `file`, one file), so guard/ctor/MVVM/body-in-same-file work. Cross-file features (bodies from other files, mapping of types declared elsewhere, view↔VM links, n-gram of other files) need `projectIndex` on.
+5. **Idle chunks on the main thread instead of a worker**: parsing is a few ms per file; a worker would have to copy the index back. Each tick has an 8 ms budget and the builder yields to timers; Power Save pauses it completely.
+6. **N-gram is add-only for other files** (a changed file adds its new n-grams, old ones fade only on rebuild) and the current file is counted per request from a temporary table — avoids double counting while typing and keeps memory bounded (`indexMemoryMb / 110 B / 2` keys).
+7. **Redundant alternatives are dropped**: a shorter suggestion that is a prefix of a better one with a similar score is removed (the user accepts line/word-wise with Monaco's partial accept). Cycling therefore shows *different* proposals.
+8. **Tab**: Monaco's inline commit (weight 200) outranks the snippet tab-stop jump (130). Instead of fighting key bindings, ghost text is simply not requested while a snippet/postfix session or the list is active, and `attach.ts` tab-out yields to visible ghost text.
+9. **Behaviour counters only**, keyed by `source`/`pattern` strings validated by regex; no code, no identifiers. Halved at 400 impressions so habits can change; at most 200 pattern keys.
+
+## Differences between the task text and the real repo
+* `features/inlay` was the settings pattern (as in part 1). There was **no** ghost-text/`InlineCompletionsProvider` anywhere before this work (`grep inlineSuggest` empty) — nothing needed to be replaced.
+* The XAML feature already contains a C# declaration index and a DataContext/binding resolver; they are reused (decision 1).
+* The task said "Tab vs snippet and postfix": postfix is a *completion item provider* (snippet text), so its Tab belongs to the list / snippet session; handled by the suppression rules above.
+
+## Not done / not tested (be honest)
+* **Nothing has run in the real app** (no Windows, Roslyn, or Monaco in the sandbox). The adapter is tested against a hand-written fake of `monaco.languages`/`editor`. Unverified in a real editor: that `handleEndOfLifetime` / `handlePartialAccept` arrive with the shapes assumed (item identity, `partiallyAccepted`), that `suggestController.model.state` / `snippetController2.isInSnippet` (internal contributions, guarded) report correctly, ghost text appearance/Tab behaviour with the real keybinding weights, and the 150 ms source budget / 180 ms debounce feel on a weak CPU. The edit-after-accept tracker handles both event orders but only synthetic ones were tested.
+* Performance: one synthetic bound (3000-line file, all sources < 1.5 s in CI; typically ~100 ms locally). No profiling on the 2-core target. Each request re-parses the current file (context + `CsIndex.setFile` + extras; the tokenizer pass is shared); files > 256 k chars are skipped.
+* `viewsOf` needs XAML files in the index (project mode). XAML opened but never saved is not re-indexed until saved. `x:Bind`, `RelativeSource`, `ElementName`, `Source` bindings and multi-segment paths beyond the first segment are not used. Property types for bindings are guessed from the bound attribute only (Text/Content/IsChecked/Visibility/Is*/Has*/Can* …); unknown ⇒ no suggestion.
+* `commandPattern()` takes the first command type found in the project; if several coexist (RelayCommand + DelegateCommand) the choice is arbitrary. `[RelayCommand]`/`[ObservableProperty]` generated members are recognised through `CsIndex`, but suggestions never add attributes.
+* Mapping handles identity pairs only (`A = x.A`), not renames/conversions. Switch *expressions* get `=> throw new NotImplementedException()` arms with low confidence (0.6). `Dispose` has no finalizer/`protected virtual Dispose(bool)` pattern.
+* Body transplant: names inside strings/comments are never rewritten (by design); words are matched by sub-word, so very short names (`id`, `c`) in a rename pair can over-match; return types must be equal to score well.
+* Format-on-type guard: accepted ghost text calls `noteInsertion` (style-learning discount + `protectInsertedLines`); Format Document/paste/save are still unguarded (as in part 1).
+* The settings page has no dedicated UI for ghost statistics (only the settings and the `smart.resetBehavior` action). No telemetry or export of `behavior.json`.
+* XAML (`.xaml`) files get no ghost text (provider is registered for `csharp` only).
+* Layer 2 hooks exist (`extraSources`) but nothing uses them yet.
+
+## How to extend
+* New pattern: a class implementing `SuggestionSource` in `sources/`, add it to the list in `ghost/runtime.ts`, give each output a stable `pattern` key, return neutral code (the orchestrator restyles), list introduced names in `symbols`, add tests with the harness in `__tests__/ghostHarness.ts` (`ctxAt('…|…', files, xaml)`; `|` is the caret).
+* Tests: `ghost.core` (context, orchestrator, styles, cancellation, learning, Tab policy), `ghost.sources` (every pattern), `ghost.runtime` (fake Monaco, runtime lifecycle/off-frees-everything, index, builder, lazy-loading guards).

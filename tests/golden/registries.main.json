@@ -3738,6 +3738,15 @@
       ]
     },
     {
+      "id": "smart.resetBehavior",
+      "title": "Reset Learned Ghost Text Behavior",
+      "category": "Editor",
+      "aliases": [
+        "forget accepted suggestions",
+        "reset ghost text statistics"
+      ]
+    },
+    {
       "id": "smart.toggle",
       "title": "Toggle Smart Completion",
       "category": "Editor",
@@ -12469,6 +12478,20 @@
       "order": 8
     },
     {
+      "key": "smart.behaviorLearning",
+      "type": "boolean",
+      "default": true,
+      "title": "Learn from accepted / rejected suggestions",
+      "description": "Counts (never code) how often each kind of suggestion is accepted, partly accepted, rejected or edited right after accepting, and shows what you accept more often. Local only.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 6
+    },
+    {
       "key": "smart.enabled",
       "type": "boolean",
       "default": true,
@@ -12483,11 +12506,29 @@
       "order": 0
     },
     {
+      "key": "smart.ghostDelayMs",
+      "type": "number",
+      "default": 180,
+      "title": "Ghost text delay",
+      "description": "How long to wait after you stop typing before suggesting. Typing cancels pending suggestions.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 4,
+      "min": 0,
+      "max": 1500,
+      "step": 10,
+      "unit": "ms"
+    },
+    {
       "key": "smart.ghostText",
       "type": "boolean",
       "default": true,
       "title": "Inline (ghost text) suggestions",
-      "description": "Reserved for the inline completion providers; has no effect until one is installed.",
+      "description": "Shows multi-line grey suggestions inside C# methods and class bodies. Tab accepts, Ctrl+Right accepts one word, Alt+] / Alt+[ cycle, Esc dismisses. Never shown in comments or strings.",
       "category": [
         "Editor",
         "Smart Completion"
@@ -12508,7 +12549,7 @@
       ],
       "scope": "app",
       "group": "Features",
-      "order": 6,
+      "order": 8,
       "min": 16,
       "max": 1024,
       "step": 16,
@@ -12519,21 +12560,7 @@
       "type": "boolean",
       "default": true,
       "title": "Pattern-based suggestions",
-      "description": "Reserved for the pattern completion source; has no effect until it is installed.",
-      "category": [
-        "Editor",
-        "Smart Completion"
-      ],
-      "scope": "app",
-      "group": "Features",
-      "order": 4
-    },
-    {
-      "key": "smart.projectIndex",
-      "type": "boolean",
-      "default": false,
-      "title": "Index the project for suggestions",
-      "description": "Reserved for the project index. Off by default on weak machines.",
+      "description": "Guard clauses, bodies of similar methods, repeated patterns (constructor assignments, mappings, switch over enums, Dispose), WPF/MVVM members and short token continuations — all from your own code, no model.",
       "category": [
         "Editor",
         "Smart Completion"
@@ -12541,6 +12568,20 @@
       "scope": "app",
       "group": "Features",
       "order": 5
+    },
+    {
+      "key": "smart.projectIndex",
+      "type": "boolean",
+      "default": false,
+      "title": "Index the project for suggestions",
+      "description": "Scans the C# and XAML files of the workspace in the background (idle time, paused in Power Save) so suggestions can learn from other files. Off: only the file you are editing is analysed. Off by default on weak machines.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 7
     },
     {
       "key": "smart.ranking",

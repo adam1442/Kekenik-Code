@@ -191,6 +191,12 @@ describe('WPF / MVVM', () => {
     expect(t2).toContain('public bool Remember');
     expect(t2).not.toContain('Close');
   });
+  it.each([['_camel', '_userName'], ['m_camel', 'm_userName'], ['camel', 'userName']])('backing-field naming follows the user\'s style (%s)', async (style, field) => {
+    const ctx = ctxAt('public class MainViewModel : ObservableBase\n{\n    |\n}\n', { 'Base.cs': BASE }, { 'MainView.xaml': XAML });
+    const [s] = await orchestrator({ style: () => ({ 'name.field': style }) as never }).suggest(ctx, new AbortController().signal);
+    expect(s.text).toContain(`private string ${field};`);
+    expect(s.text).toContain(`get => ${field};`);
+  });
   it('binding target: ICommand when the project has a command class; hidden when there is no evidence', async () => {
     const vm = 'public class MainViewModel : ObservableBase\n{\n    private string _userName;\n    public string UserName { get => _userName; set => SetProperty(ref _userName, value); }\n    |\n}\n';
     const withCmd = await first(vm, { 'Base.cs': BASE, 'Cmd.cs': 'public class RelayCommand : ICommand { public RelayCommand(Action a) { } }' }, { 'MainView.xaml': XAML });

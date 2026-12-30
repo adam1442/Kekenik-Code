@@ -28,6 +28,8 @@ export function editorKeyState(ed: M.editor.ICodeEditor | undefined): { suggestV
 export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDisposable {
   const byItem = new WeakMap<object, { s: Suggestion; model: M.editor.ITextModel; partial: number }>();
   const shown = new WeakSet<object>();
+  /** Items of ours currently on screen (several lists can overlap while Monaco swaps them). */
+  const onScreen = new Set<object>();
   const partials = new WeakSet<object>();
   const tracker = new EditTracker();
   let trackSub: M.IDisposable | null = null;
@@ -87,6 +89,7 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
       }
     },
     handleItemDidShow(_list, item) {
+      onScreen.add(item);
       setGhostVisible(true);
       const e = byItem.get(item);
       if (e && !shown.has(item)) { shown.add(item); host.orchestrator.shown(e.s); }
@@ -96,7 +99,8 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
       if (e && !partials.has(item)) { partials.add(item); host.orchestrator.accepted(e.s, true); }
     },
     handleEndOfLifetime(_list, item, reason) {
-      setGhostVisible(false);
+      onScreen.delete(item);
+      setGhostVisible(onScreen.size > 0);
       const e = byItem.get(item);
       if (!e) return;
       const K = monaco.languages.InlineCompletionEndOfLifeReasonKind;
@@ -110,8 +114,8 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
       } else if (reason.kind === K.Rejected) host.orchestrator.rejected(e.s);
       else if (reason.kind === K.Ignored && reason.userTypingDisagreed && shown.has(item)) host.orchestrator.rejected(e.s);
     },
-    disposeInlineCompletions() { setGhostVisible(false); },
+    disposeInlineCompletions(list) { for (const it of list.items) onScreen.delete(it); setGhostVisible(onScreen.size > 0); },
   };
   const reg = monaco.languages.registerInlineCompletionsProvider('csharp', provider);
-  return { dispose: () => { reg.dispose(); stopTracking(); setGhostVisible(false); } };
+  return { dispose: () => { reg.dispose(); stopTracking(); onScreen.clear(); setGhostVisible(false); } };
 }

@@ -1,7 +1,7 @@
 import { tokenize } from '../csTokens';
-import { parseHeader, typeHeaderInfo } from '../ghost/context';
+import { analyzeText, parseHeader, typeHeaderInfo } from '../ghost/context';
 import type { Param } from '../ghost/types';
-import { headerStart, parseStructure, type Brace } from '../style/structure';
+import { headerStart, type Brace } from '../style/structure';
 import { forEachMarkup } from '@/features/xaml/project/core/markupWalk';
 import { classRootOf } from '@/features/xaml/project/core/xclass';
 import { parseXaml } from '@/features/xaml/parser/parse';
@@ -52,11 +52,10 @@ export function encodeTokens(text: string, limit = MAX_NGRAM_TOKENS): string[] {
   return out;
 }
 
-export function extractExtras(text: string): Extras {
+export function extractExtras(text: string, opts: { tokens?: boolean } = {}): Extras {
   const bodies: MethodBody[] = [];
   const guard = emptyGuard();
-  const z = tokenize(text);
-  const s = parseStructure(z);
+  const { z, s } = analyzeText(text); // shared with the context builder: the same text is tokenised once per request
   if (!z.ok || !s.ok) return { bodies, guard, tokens: [] };
   const toks = z.tokens;
   const stack: Brace[] = [];
@@ -83,7 +82,7 @@ export function extractExtras(text: string): Extras {
     }
     stack.push(b);
   }
-  return { bodies, guard, tokens: encodeTokens(text) };
+  return { bodies, guard, tokens: opts.tokens === false ? [] : encodeTokens(text) };
 }
 
 // ── XAML (view ↔ view-model) ────────────────────────────────────────────────────────────────────────────────────────
