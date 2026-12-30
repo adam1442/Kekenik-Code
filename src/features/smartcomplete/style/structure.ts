@@ -114,7 +114,9 @@ function classify(tokens: Tok[], match: number[], open: number, parent: Brace | 
     if (h.kind !== 'id') continue;
     if (h.text === 'new' || h.text === 'with') {
       const before = header[k - 1];
-      if (!before || before.kind === 'punct' || EXPR_BEFORE_NEW.has(before.text)) {
+      // `where T : class, new()` — the `new()` constraint is no object creation
+      const constraint = h.text === 'new' && header.slice(0, k).some((x) => x.kind === 'id' && x.text === 'where');
+      if (!constraint && (!before || before.kind === 'punct' || EXPR_BEFORE_NEW.has(before.text))) {
         const rest = header.slice(k);
         if (!rest.some((x) => x.kind === 'id' && TYPE_KW.has(x.text))) return { kind: 'init', ownerLine: prev.line };
       }
@@ -126,6 +128,8 @@ function classify(tokens: Tok[], match: number[], open: number, parent: Brace | 
     if (h.kind !== 'id') continue;
     const before = header[k - 1];
     if (isP(before, '.') || isP(before, '(') || isP(before, ',')) continue;
+    // `where T : class` / `where T : struct` is a constraint of a method or type, not a type declaration
+    if ((h.text === 'class' || h.text === 'struct') && isP(before, ':') && header.slice(0, k).some((x) => x.kind === 'id' && x.text === 'where')) continue;
     if (h.text === 'namespace') return { kind: 'namespace', ownerLine };
     if (TYPE_KW.has(h.text) && !(h.text === 'record' && header[k + 1]?.text === '(' )) return { kind: 'type', ownerLine };
     if (h.text === 'record' && header[k + 1]?.kind === 'id') return { kind: 'type', ownerLine };

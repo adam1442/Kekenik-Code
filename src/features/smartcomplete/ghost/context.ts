@@ -51,6 +51,19 @@ export function lineLooksNonCode(lineBefore: string): boolean {
   return inStr;
 }
 
+/**
+ * Whether the caret is in code. On text the tokenizer could not finish, the tokens before the broken construct are still exact, and a
+ * construct that can span lines (`/*`, `@\"`, raw or interpolated string) owns everything after its start: not code. Only a plain
+ * `\"` / `'` literal ends with its line, so only there does the per-line fallback decide.
+ */
+export function codeAtCaret(z: Tokenized, text: string, offset: number, lineBefore: string): boolean {
+  if (z.ok) return !inNonCode(z, text, offset);
+  if (z.failAt === undefined) return !lineLooksNonCode(lineBefore);
+  if (offset <= z.failAt) return !inNonCode(z, text, offset);
+  if (z.failMulti) return false;
+  return !lineLooksNonCode(lineBefore);
+}
+
 function splitTop(tokens: Tok[]): Tok[][] {
   const out: Tok[][] = [[]];
   let depth = 0;
@@ -85,6 +98,35 @@ export function parseParams(text: string, tokens: Tok[]): Param[] {
   return params;
 }
 
+/** Index of the `<` that matches the `>` at `close` (type-argument lists nest), or -1. */
+function openAngleOf(toks: Tok[], close: number): number {
+  let d = 0;
+  for (let k = close; k >= 0; k--) {
+    if (isP(toks[k], '>')) d++;
+    else if (isP(toks[k], '<') && --d === 0) return k;
+    else if (toks[k].kind === 'punct' && !['>', '<', ',', '.', '[', ']', '?', '(', ')', '::'].includes(toks[k].text)) return -1;
+  }
+  return -1;
+}
+/** Index of the method-name identifier just before the `(` at `open`, skipping a generic parameter list; -1 when there is none. */
+function nameIndexBefore(toks: Tok[], open: number): number {
+  let k = open - 1;
+  if (isP(toks[k], '>')) { k = openAngleOf(toks, k) - 1; }
+  return k >= 0 && toks[k].kind === 'id' ? k : -1;
+}
+/** Start of the (possibly generic) `Iface<T>.Outer.` qualifier in front of the member name at `nameAt`; `nameAt` itself when there is none. */
+function qualifierStart(toks: Tok[], nameAt: number): number {
+  let start = nameAt;
+  while (start >= 2 && isP(toks[start - 1], '.')) {
+    let k = start - 2;
+    if (isP(toks[k], '>')) k = openAngleOf(toks, k) - 1;
+    if (k < 0 || toks[k].kind !== 'id') break;
+    // `A.B.` qualifier: keep absorbing leading `X.` segments (`System.IComparable.`)
+    start = k;
+  }
+  return start;
+}
+
 interface Header { kind: MemberCtx['kind']; name: string; returnType: string; params: Param[]; mods: string[] }
 export function parseHeader(text: string, tokens: Tok[], typeName: string | undefined): Header | null {
   let i = 0;
@@ -98,14 +140,17 @@ export function parseHeader(text: string, tokens: Tok[], typeName: string | unde
   if (!rest.length) return null;
   if (rest.length === 1 && rest[0].kind === 'id' && ['get', 'set', 'init', 'add', 'remove'].includes(rest[0].text)) return { kind: 'accessor', name: rest[0].text, returnType: '', params: [], mods };
   const open = rest.findIndex((t) => isP(t, '('));
-  if (open > 0 && rest[open - 1].kind === 'id') {
-    const name = rest[open - 1].text;
+  // the method name: the identifier before `(`, or before the type-parameter list `<T, U>` that sits between it and `(`
+  const nameAt = open > 0 ? nameIndexBefore(rest, open) : -1;
+  if (nameAt >= 0) {
+    const name = rest[nameAt].text;
     let d = 0;
     let close = -1;
     for (let j = open; j < rest.length; j++) { if (isP(rest[j], '(')) d++; else if (isP(rest[j], ')') && --d === 0) { close = j; break; } }
     if (close < 0) return null;
     const params = parseParams(text, rest.slice(open + 1, close));
-    const retToks = rest.slice(0, open - 1);
+    // `IRepo<int>.Save<T>(…)` (explicit interface implementation): the qualifier is not part of the return type
+    const retToks = rest.slice(0, qualifierStart(rest, nameAt));
     if (retToks.length === 0 && name === typeName) return { kind: 'ctor', name, returnType: '', params, mods };
     if (retToks.length === 0) return null;
     return { kind: 'method', name, returnType: text.slice(retToks[0].start, retToks[retToks.length - 1].end).trim(), params, mods };
@@ -169,7 +214,7 @@ export function buildContext(o: BuildOptions): CompletionContext {
   // (an embedded base64 string, minified code) it would take seconds — on every keystroke. No identifier is 200 characters long.
   const partial = /[\p{L}_][\p{L}\p{N}_]*$/u.exec(lineBefore.length > 200 ? lineBefore.slice(-200) : lineBefore)?.[0] ?? '';
   const { z, s } = analyzeText(text);
-  let inCode = z.ok ? !inNonCode(z, text, offset) : !lineLooksNonCode(lineBefore);
+  let inCode = codeAtCaret(z, text, offset, lineBefore);
   if (inCode && /^\s*#/.test(lineBefore)) inCode = false;
   // A line this long is data, not code someone is typing; no source runs its per-line patterns on it.
   if (lineBefore.length > MAX_LINE || lineAfter.length > MAX_LINE) inCode = false;

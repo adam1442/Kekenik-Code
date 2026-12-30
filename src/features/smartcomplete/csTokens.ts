@@ -20,7 +20,15 @@ export interface Tok {
   /** Offset where the gap (whitespace + comments) before this token starts. */
   gapStart: number;
 }
-export interface Tokenized { tokens: Tok[]; ok: boolean; text: string }
+export interface Tokenized {
+  tokens: Tok[];
+  ok: boolean;
+  text: string;
+  /** When `ok` is false: where the construct the tokenizer could not finish starts (everything before it was tokenized). */
+  failAt?: number;
+  /** That construct can span lines (block comment, verbatim / raw / interpolated string), so the rest of the text may belong to it. */
+  failMulti?: boolean;
+}
 
 export const gapOf = (z: Tokenized, i: number): string => z.text.slice(z.tokens[i].gapStart, z.tokens[i].start);
 /** Gap holds only blanks (no comment). */
@@ -206,6 +214,8 @@ export function tokenize(t: string): Tokenized {
   let line = 0;
   let gapStart = 0;
   let ok = true;
+  let failAt: number | undefined;
+  let failMulti = false;
   let lineHasToken = false;
   const countNl = (from: number, to: number): number => { let k = 0; for (let p = from; p < to; p++) if (t.charCodeAt(p) === 10) k++; return k; };
   while (i < n) {
@@ -215,7 +225,7 @@ export function tokenize(t: string): Tokenized {
     if (c === '/' && t[i + 1] === '/') { while (i < n && t[i] !== '\n') i++; continue; }
     if (c === '/' && t[i + 1] === '*') {
       const e = t.indexOf('*/', i + 2);
-      if (e < 0) { ok = false; break; }
+      if (e < 0) { ok = false; failAt = i; failMulti = true; break; }
       line += countNl(i, e + 2);
       i = e + 2;
       continue;
@@ -232,11 +242,11 @@ export function tokenize(t: string): Tokenized {
     } else if (c === '"' || ((c === '$' || c === '@') && prefixThenQuote(t, i))) {
       kind = 'str';
       end = scanString(t, i);
-      if (end < 0) { ok = false; break; }
+      if (end < 0) { ok = false; failAt = i; failMulti = /^[@$]|^"""/.test(t.slice(i, i + 3)); break; }
     } else if (c === "'") {
       kind = 'chr';
       end = skipChar(t, i);
-      if (end < 0) { ok = false; break; }
+      if (end < 0) { ok = false; failAt = i; break; }
     } else if (isIdStart(c) || (c === '@' && isIdStart(t[i + 1] ?? ''))) {
       kind = 'id';
       end = i + 1;
@@ -256,5 +266,5 @@ export function tokenize(t: string): Tokenized {
     lineHasToken = true;
     i = end;
   }
-  return { tokens, ok, text: t };
+  return ok ? { tokens, ok, text: t } : { tokens, ok, text: t, failAt, failMulti };
 }
