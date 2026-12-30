@@ -54,6 +54,7 @@ describe('robustness: storage failures', () => {
       active--;
     };
     const a = h.engine.flushSnapshot();
+    await vi.advanceTimersByTimeAsync(10); // the first save is now really in flight (reset clears the in-memory data at once, so a save that has not started would write nothing)
     h.engine.accepted({ prevToken: '.', position: 'member' }, { label: 'ToString', kind: 2 });
     const b = h.engine.flushSnapshot();
     const c = h.engine.reset('all');

@@ -23,7 +23,7 @@ export interface EngineDeps {
 }
 
 interface ProjectData { profile: StyleProfile; seen: Record<string, string> }
-interface Job { path: string; lang: 'cs' | 'xaml'; text: string; kind: 'opened' | 'saved' }
+interface Job { path: string; lang: 'cs' | 'xaml'; text: string; kind: 'opened' | 'saved'; /** Learning epoch the event was made in; a job from an older epoch (before a reset / project switch) is dropped. */ epoch?: number }
 
 const GLOBAL_FILE = 'profile.global.json';
 const ACCEPT_FILE = 'accept.json';
@@ -51,6 +51,10 @@ export function contextOf(model: { getLineContent(l: number): string }, position
 
 export class SmartEngine {
   private gen = 0;
+  /** Bumped by every reset and workspace switch: queued learning work of an earlier epoch must not write into what came after. */
+  private epoch = 0;
+  /** False from the start of a workspace switch until the new project profile is installed: nothing is attributed to a project meanwhile. */
+  private projectReady = true;
   private running = false;
   private subs: Unsub[] = [];
   private learnSubs: Unsub[] = [];
@@ -133,7 +137,7 @@ export class SmartEngine {
   // ── learning ──
   private ingest(e: DocEvent, kind: Job['kind']): void {
     if (!this.running || !this.global) return;
-    if (this.deps.powerSave?.()) return;
+    if (this.deps.powerSave?.()) return; // Power Save = paused: events are not queued
     const p = e.path.toLowerCase();
     const lang = e.languageId === 'csharp' || p.endsWith('.cs') ? 'cs' : p.endsWith('.xaml') || e.languageId === 'xaml' ? 'xaml' : null;
     if (!lang || isGeneratedPath(e.path)) return;
@@ -141,22 +145,25 @@ export class SmartEngine {
     try { text = e.getText(); } catch { return; }
     if (text.length > MAX_FILE_CHARS || isGeneratedPath(e.path, text)) return;
     if (this.queue.length > 50) this.queue.shift();
-    this.queue.push({ path: e.path, lang, text, kind });
+    this.queue.push({ path: e.path, lang, text, kind, epoch: this.epoch });
     if (!this.pumpTimer) this.pumpTimer = setTimeout(() => this.pump(), 50);
   }
 
   private pump(): void {
     this.pumpTimer = null;
     if (!this.running) return;
+    // Power Save switched on after the job was queued: the analysis is paused, and the queued texts are released (not kept in memory).
+    // Pause is not shutdown: listeners stay, and learning resumes with the next event once Power Save is off.
+    if (this.deps.powerSave?.()) { this.queue.length = 0; return; }
     const job = this.queue.shift();
-    if (job) { try { this.process(job); } catch (e) { this.lastError = String(e); } }
+    if (job && (job.epoch === undefined || job.epoch === this.epoch)) { try { this.process(job); } catch (e) { this.lastError = String(e); } }
     if (this.queue.length) this.pumpTimer = setTimeout(() => this.pump(), 20);
   }
 
   /** Public for tests and for the (future) layers that want to feed text explicitly. */
   process(job: Job): void {
     if (!this.global) return;
-    const proj = this.project?.data;
+    const proj = this.projectReady ? this.project?.data : undefined;
     const pk = fnv1a(job.path.replace(/\\/g, '/').toLowerCase());
     const hash = fnv1a(job.text);
     if (proj && proj.seen[pk] === hash) return;
@@ -209,17 +216,34 @@ export class SmartEngine {
     };
   }
 
-  async reset(scope: 'all' | 'global' | 'project' | 'accept' = 'all'): Promise<void> {
+  /**
+   * Clearing is a boundary. In memory it happens at once (learning work queued before it is dropped, observations made after it are
+   * learned normally); the files are removed after any save in flight, in the same chain, so a late save can neither overwrite nor
+   * bring back what was cleared.
+   */
+  reset(scope: 'all' | 'global' | 'project' | 'accept' = 'all'): Promise<void> {
     const { storage } = this.deps;
-    await this.saving; // a save in flight would bring the file back after it was removed
-    if (scope === 'all' || scope === 'global') { this.global = emptyProfile(); this.dirty.global = false; await storage.remove(GLOBAL_FILE); }
-    if (scope === 'all' || scope === 'project') {
-      if (this.project) { this.project.data = { profile: emptyProfile(), seen: {} }; this.dirty.project = false; await storage.remove(`projects/${this.project.key}.json`); }
-      if (scope === 'all') for (const f of await storage.list('projects')) await storage.remove(f);
+    if (scope !== 'accept') {
+      this.epoch++;
+      this.queue.length = 0;
+      if (this.pumpTimer) { clearTimeout(this.pumpTimer); this.pumpTimer = null; }
     }
-    if (scope === 'all' || scope === 'accept') { this.accept = emptyAccept(); this.dirty.accept = false; await storage.remove(ACCEPT_FILE); }
+    if (scope === 'all' || scope === 'global') { this.global = emptyProfile(); this.dirty.global = false; }
+    if ((scope === 'all' || scope === 'project') && this.project) { this.project.data = { profile: emptyProfile(), seen: {} }; this.dirty.project = false; }
+    if (scope === 'all' || scope === 'accept') { this.accept = emptyAccept(); this.dirty.accept = false; }
     this.suggested.clear();
-    if (scope === 'all') for (const h of [...this.resetHooks]) { try { await h(); } catch (e) { this.lastError = String(e); } }
+    const projectFile = this.project ? `projects/${this.project.key}.json` : null;
+    const run = this.saving.then(async () => {
+      if (scope === 'all' || scope === 'global') await storage.remove(GLOBAL_FILE);
+      if (scope === 'all' || scope === 'project') {
+        if (projectFile) await storage.remove(projectFile);
+        if (scope === 'all') for (const f of await storage.list('projects')) await storage.remove(f);
+      }
+      if (scope === 'all' || scope === 'accept') await storage.remove(ACCEPT_FILE);
+      if (scope === 'all') for (const h of [...this.resetHooks]) { try { await h(); } catch (e) { this.lastError = String(e); } }
+    });
+    this.saving = run.catch(() => undefined);
+    return run;
   }
 
   exportJson(): string {
@@ -228,12 +252,13 @@ export class SmartEngine {
 
   // ── persistence ──
   private async loadProject(root: string | undefined, gen: number, seq?: number): Promise<void> {
-    if (!root) { this.project = null; return; }
+    if (!root) { this.project = null; this.projectReady = true; return; }
     const key = projectKey(root);
     const r = await this.deps.storage.load(`projects/${key}.json`, 'style-project', sanitizeProject);
     if (gen !== this.gen || (seq !== undefined && seq !== this.switchSeq)) return;
     this.loadStates[`projects/${key}.json`] = r.state;
     this.project = { key, data: r.data ?? { profile: emptyProfile(), seen: {} } };
+    this.projectReady = true;
   }
 
   private switchSeq = 0;
@@ -242,6 +267,8 @@ export class SmartEngine {
     const gen = this.gen;
     // Quick A → B → C: the load of B may finish after the load of C; only the newest switch may install its project.
     const seq = ++this.switchSeq;
+    this.epoch++;
+    this.projectReady = false;
     try { await this.flushSnapshot(); } catch (e) { this.lastError = String(e); }
     if (seq !== this.switchSeq) return;
     this.queue.length = 0;
