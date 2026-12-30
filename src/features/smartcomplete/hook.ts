@@ -12,7 +12,12 @@ export const setRankImpl = (f: RankImpl | null): void => { rankImpl = f; };
 export const isRankInstalled = (): boolean => rankImpl !== null;
 
 /** Re-orders (sortText / preselect only) — never removes or adds an item. Errors are swallowed: Roslyn completion must keep working. */
+/** Ghost text's symbol gate learns which names Roslyn offers (labels only; installed while ghost text is on). */
+let candSink: ((labels: string[]) => void) | null = null;
+export const setCandidateSink = (f: ((labels: string[]) => void) | null): void => { candSink = f; };
+
 export function smartRankHook<T extends SuggestionLike>(model: ModelLike, position: Pos, suggestions: T[]): T[] {
+  if (candSink) { try { candSink(suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label))); } catch { /* ignore */ } }
   if (rankImpl) { try { rankImpl(model, position, suggestions); } catch { /* ignore */ } }
   return suggestions;
 }

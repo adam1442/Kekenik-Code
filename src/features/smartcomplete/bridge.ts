@@ -6,7 +6,8 @@ import { join } from '@/platform/path';
 import { useSettings } from '@/state/settings.store';
 import { useWorkspace } from '@/state/workspace.store';
 import { SmartEngine, type DocEvent, type EngineSources } from './engine';
-import { setRankImpl, clearProtectedLines, protectInsertedLines } from './hook';
+import { setRankImpl, setCandidateSink, clearProtectedLines, protectInsertedLines } from './hook';
+import type { GhostRuntime } from './ghost/runtime';
 import type { RankContext } from './ranking';
 import { getSmartSettings, onSmartChanged, type SmartSettings } from './settings';
 import { useSmartStatus } from './statusStore';
@@ -24,6 +25,10 @@ let starting: Promise<void> | null = null;
 let rankSubs: { dispose(): void }[] = [];
 let monacoSub: { dispose(): void } | null = null;
 let settingsOff: (() => void) | null = null;
+let ghost: GhostRuntime | null = null;
+let ghostLoad: { dispose(): void } | null = null;
+let ghostGen = 0;
+let ghostEnv: { fs: Awaited<typeof platformReady>['fs']; sources: EngineSources } | null = null;
 const ctxByItem = new WeakMap<object, RankContext>();
 
 export const getEngine = (): SmartEngine | null => engine;
@@ -95,10 +100,47 @@ function installRanking(on: boolean): void {
   });
 }
 
+/** Ghost text (orchestrator + sources + project index) lives in its own lazily imported chunk and exists only while `smart.ghostText` is on. */
+function teardownGhost(): void {
+  ghostGen++;
+  ghostLoad?.dispose();
+  ghostLoad = null;
+  setCandidateSink(null);
+  const g = ghost;
+  ghost = null;
+  if (g) void g.stop();
+}
+function applyGhost(s: SmartSettings): void {
+  if (!s.ghostText || !engine || !ghostEnv) { teardownGhost(); return; }
+  if (ghost || ghostLoad) { ghost?.configure(); return; }
+  const gen = ++ghostGen;
+  const env = ghostEnv;
+  const eng = engine;
+  ghostLoad = onMonacoLoaded((monaco: typeof M) => {
+    void (async () => {
+      const rt = await import('./ghost/runtime');
+      if (gen !== ghostGen || engine !== eng) return;
+      const g = await rt.GhostRuntime.start({
+        monaco, engine: eng, storage: eng.storage, sources: env.sources, settings: getSmartSettings,
+        powerSave: () => useSettings.getState().values['system.powerSave'] === true,
+        fs: env.fs,
+        noteInsertion: (model, text, a, b) => noteInsertion({ id: model.id, getVersionId: () => model.getVersionId(), getLineContent: (l) => model.getLineContent(l) }, text, a, b),
+        onCandidates: (sink) => setCandidateSink(sink),
+      });
+      if (gen !== ghostGen) { void g.stop(); return; }
+      ghost = g;
+    })().catch((e) => { eng.lastError = `Ghost text could not start: ${e instanceof Error ? e.message : String(e)}`; });
+  });
+}
+/** Statistics of what the user does with ghost text can be cleared independently of the style profile. */
+export async function resetGhostBehavior(): Promise<void> { await ghost?.resetBehavior(); }
+export const getGhost = (): GhostRuntime | null => ghost;
+
 function applySettings(s: SmartSettings): void {
   if (!engine) return;
   engine.configure();
   installRanking(s.ranking);
+  applyGhost(s);
 }
 
 export async function enableSmart(): Promise<void> {
@@ -109,9 +151,11 @@ export async function enableSmart(): Promise<void> {
       const p = await platformReady;
       const info = await p.system.info();
       const dir = join(info.appDataDir, 'smartcomplete');
+      const sources = realSources();
+      ghostEnv = { fs: p.fs, sources };
       const eng = new SmartEngine({
         storage: new SmartStorage(p.fs, dir),
-        sources: realSources(),
+        sources,
         settings: getSmartSettings,
         powerSave: () => useSettings.getState().values['system.powerSave'] === true,
       });
@@ -137,6 +181,8 @@ export async function disableSmart(): Promise<void> {
   settingsOff?.();
   settingsOff = null;
   installRanking(false);
+  teardownGhost();
+  ghostEnv = null;
   clearProtectedLines();
   const eng = engine;
   engine = null;

@@ -67,6 +67,8 @@ export class SmartEngine {
   lastError: string | null = null;
 
   constructor(private readonly deps: EngineDeps) {}
+  /** Shared storage (ghost text keeps its behaviour statistics next to the style profile). */
+  get storage(): SmartStorage { return this.deps.storage; }
 
   get isRunning(): boolean { return this.running; }
   private now(): number { return this.deps.now ? this.deps.now() : Date.now(); }

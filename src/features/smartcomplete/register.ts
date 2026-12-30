@@ -25,6 +25,10 @@ registerAction({
   id: 'smart.openSettings', title: 'Smart Completion Settings…', category: 'Editor', aliases: ['view learned style', 'reset learned style'],
   run: () => useSettingsDialog.getState().show(['Editor', 'Smart Completion']),
 });
+registerAction({
+  id: 'smart.resetBehavior', title: 'Reset Learned Ghost Text Behavior', category: 'Editor', aliases: ['forget accepted suggestions', 'reset ghost text statistics'],
+  run: () => void import('./bridge').then((b) => b.resetGhostBehavior()),
+});
 
 let running = false;
 const sync = (on: boolean): void => {

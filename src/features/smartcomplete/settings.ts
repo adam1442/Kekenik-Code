@@ -8,6 +8,8 @@ export interface SmartSettings {
   ranking: boolean;
   styleLearning: boolean;
   ghostText: boolean;
+  ghostDelayMs: number;
+  behaviorLearning: boolean;
   patterns: boolean;
   projectIndex: boolean;
   indexMemoryMb: number;
@@ -24,9 +26,11 @@ export const SMART_DEFS: SettingDefinition[] = [
   mk('enabled', 'boolean', true, 'Enable Smart Completion', 'General', 'Master switch. When off nothing runs: no listeners, no index, no timers, no worker processes, and learned data is released from memory (files on disk are kept).'),
   mk('ranking', 'boolean', true, 'Rank suggestions by your habits', 'Features', 'Re-orders (never removes) Roslyn suggestions using what you accept most often in this kind of position, and how recently.', { visibleWhen: on }),
   mk('styleLearning', 'boolean', true, 'Learn my coding style', 'Features', 'Learns brace placement, spacing, naming and other habits from the code you write (counters only — no code is stored) so generated code looks like yours. .editorconfig rules always win.', { visibleWhen: on }),
-  mk('ghostText', 'boolean', true, 'Inline (ghost text) suggestions', 'Features', 'Reserved for the inline completion providers; has no effect until one is installed.', { visibleWhen: on }),
-  mk('patterns', 'boolean', true, 'Pattern-based suggestions', 'Features', 'Reserved for the pattern completion source; has no effect until it is installed.', { visibleWhen: on }),
-  mk('projectIndex', 'boolean', false, 'Index the project for suggestions', 'Features', 'Reserved for the project index. Off by default on weak machines.', { visibleWhen: on }),
+  mk('ghostText', 'boolean', true, 'Inline (ghost text) suggestions', 'Features', 'Shows multi-line grey suggestions inside C# methods and class bodies. Tab accepts, Ctrl+Right accepts one word, Alt+] / Alt+[ cycle, Esc dismisses. Never shown in comments or strings.', { visibleWhen: on }),
+  mk('ghostDelayMs', 'number', 180, 'Ghost text delay', 'Features', 'How long to wait after you stop typing before suggesting. Typing cancels pending suggestions.', { min: 0, max: 1500, step: 10, unit: 'ms', visibleWhen: (g) => on(g) && g('smart.ghostText') === true }),
+  mk('patterns', 'boolean', true, 'Pattern-based suggestions', 'Features', 'Guard clauses, bodies of similar methods, repeated patterns (constructor assignments, mappings, switch over enums, Dispose), WPF/MVVM members and short token continuations — all from your own code, no model.', { visibleWhen: (g) => on(g) && g('smart.ghostText') === true }),
+  mk('behaviorLearning', 'boolean', true, 'Learn from accepted / rejected suggestions', 'Features', 'Counts (never code) how often each kind of suggestion is accepted, partly accepted, rejected or edited right after accepting, and shows what you accept more often. Local only.', { visibleWhen: (g) => on(g) && g('smart.ghostText') === true }),
+  mk('projectIndex', 'boolean', false, 'Index the project for suggestions', 'Features', 'Scans the C# and XAML files of the workspace in the background (idle time, paused in Power Save) so suggestions can learn from other files. Off: only the file you are editing is analysed. Off by default on weak machines.', { visibleWhen: on }),
   mk('indexMemoryMb', 'number', 64, 'Project index memory limit (MB)', 'Features', 'Upper bound for the in-memory index. The index is rebuilt smaller / skipped when the limit would be exceeded.', { min: 16, max: 1024, step: 16, unit: 'MB', visibleWhen: (g) => on(g) && g('smart.projectIndex') === true }),
 ];
 
@@ -34,7 +38,7 @@ const DEF = new Map(SMART_DEFS.map((d) => [d.key, d]));
 export function resolveSmart(values: Record<string, unknown>): SmartSettings {
   const get = <T,>(k: keyof SmartSettings): T => coerce(DEF.get(`smart.${k}`) as SettingDefinition, values[`smart.${k}`]) as T;
   return {
-    enabled: get<boolean>('enabled'), ranking: get<boolean>('ranking'), styleLearning: get<boolean>('styleLearning'), ghostText: get<boolean>('ghostText'),
+    enabled: get<boolean>('enabled'), ranking: get<boolean>('ranking'), styleLearning: get<boolean>('styleLearning'), ghostText: get<boolean>('ghostText'), ghostDelayMs: get<number>('ghostDelayMs'), behaviorLearning: get<boolean>('behaviorLearning'),
     patterns: get<boolean>('patterns'), projectIndex: get<boolean>('projectIndex'), indexMemoryMb: get<number>('indexMemoryMb'),
   };
 }

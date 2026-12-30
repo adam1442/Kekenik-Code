@@ -1,3 +1,4 @@
+import { isGhostVisible } from '@/features/smartcomplete/ghost/state';
 import type * as M from 'monaco-editor';
 import { shouldPairAngle } from './angle';
 import { completeStatement } from './completeStatement';
@@ -188,7 +189,8 @@ export function attachSmartTyping(monaco: typeof M, ed: M.editor.IStandaloneCode
       const closer = ')]"\''.includes(next) || (next === '>' && !!trackedAt(pos.lineNumber, pos.column, '>'));
       if (!closer) return;
       const state = busy();
-      if (state.suggest || state.snippet) return;
+      // Ghost text owns Tab while it is on screen (see smartcomplete/ghost/state.ts for the full Tab policy).
+      if (state.suggest || state.snippet || isGhostVisible()) return;
       consume();
       ed.setPosition({ lineNumber: pos.lineNumber, column: pos.column + 1 });
     }

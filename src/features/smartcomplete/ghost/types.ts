@@ -1,0 +1,86 @@
+import type { StyleValues } from '../style/model';
+
+export interface Param {
+  type: string;
+  name: string;
+  /** `ref` / `out` / `in` / `params` / `this`. */
+  mod?: string;
+  defaultValue?: string;
+}
+
+export interface MemberCtx {
+  kind: 'method' | 'ctor' | 'property' | 'accessor' | 'other';
+  name: string;
+  returnType: string;
+  params: Param[];
+  mods: string[];
+  /** Offsets of `{` and `}` of the member body. */
+  bodyOpen: number;
+  bodyClose: number;
+  /** Text of the body before the caret (after the `{`). */
+  bodyBefore: string;
+  /** Braces between the member body and the caret (0 = caret is directly in the body). */
+  depth: number;
+}
+
+export interface TypeCtx {
+  name: string;
+  kind: 'class' | 'struct' | 'interface' | 'enum' | 'record';
+  bases: string[];
+  bodyOpen: number;
+  bodyClose: number;
+  /** The innermost brace around the caret is this type's brace: the caret is at member level. */
+  atMemberLevel: boolean;
+  /** Text of the type body (without the braces). */
+  body: string;
+}
+
+export interface CompletionContext {
+  path: string;
+  text: string;
+  offset: number;
+  before: string;
+  after: string;
+  lineBefore: string;
+  lineAfter: string;
+  /** 0-based line. */
+  line: number;
+  /** Leading whitespace of the caret line. */
+  indent: string;
+  /** One level of indentation in the user's style. */
+  unit: string;
+  /** Identifier fragment right before the caret (`''` when none). */
+  partial: string;
+  /** Caret is outside comments, strings, chars and preprocessor lines. */
+  inCode: boolean;
+  /** Only an identifier fragment (or nothing) precedes the caret on the line, and the rest of the line is blank. */
+  atStatementStart: boolean;
+  member?: MemberCtx;
+  type?: TypeCtx;
+  /** Identifiers declared before the caret in the current member (parameters included). */
+  locals: Set<string>;
+  trigger: 'auto' | 'explicit';
+  /** Filled by the orchestrator / runtime (not by `buildContext`). */
+  style?: StyleValues;
+  project?: import('../index/projectIndex').ProjectIndex | null;
+}
+
+export interface Suggestion {
+  /** Text to insert at the caret (replacing `partial`). Later lines carry absolute indentation; the first does not. */
+  text: string;
+  sourceId: string;
+  /** Stable key of the pattern (`guard.null`, `mvvm.inpc`, …) — statistics only, never code. */
+  pattern: string;
+  /** 0..1 — how sure the source is that this is what the user wants. */
+  confidence: number;
+  /** Identifiers introduced by renaming/substitution that must exist in the project or among Roslyn's candidates. */
+  symbols?: string[];
+  /** Filled by the orchestrator. */
+  score?: number;
+}
+
+export interface SuggestionSource {
+  id: string;
+  isEnabled(): boolean;
+  provide(ctx: CompletionContext, signal: AbortSignal): AsyncIterable<Suggestion>;
+}
