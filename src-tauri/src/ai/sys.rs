@@ -138,6 +138,21 @@ mod tests {
         assert!(estimate_ram_bytes(1 << 30, 8192) > estimate_ram_bytes(1 << 30, 2048));
     }
 
+    /// The numbers the panel shows (`src/features/ai/providers/local/modelInfo.ts`, `requiredFreeRamBytes`) come from the same table:
+    /// `ram_contract.json` is checked by a TypeScript test against the TS formula and here against `estimate_ram_bytes`.
+    /// (Written without a Rust toolchain in the review environment - run `cargo test ai::sys` on the build machine.)
+    #[test]
+    fn ram_gate_matches_the_shared_contract_table() {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!("ram_contract.json")).unwrap();
+        assert!(!rows.is_empty());
+        for r in rows {
+            let model = r["modelBytes"].as_u64().unwrap();
+            let ctx = r["context"].as_u64().unwrap() as u32;
+            let want = r["requiredFreeBytes"].as_u64().unwrap();
+            assert_eq!(estimate_ram_bytes(model, ctx), want, "model {model} context {ctx}");
+        }
+    }
+
     #[test]
     fn keys_are_random_hex() {
         let a = random_key().unwrap();

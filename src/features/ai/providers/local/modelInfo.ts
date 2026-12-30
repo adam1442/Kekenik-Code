@@ -27,9 +27,25 @@ export function estimateFor(id: string | null, sizeBytes: number): Estimate {
   return { speed: gb < 0.7 ? 5 : gb < 1.1 ? 3 : gb < 1.8 ? 2 : 1, quality: gb < 0.7 ? 2 : gb < 1.1 ? 3 : gb < 1.8 ? 4 : 5, use: 'Custom model: speed and quality are guessed from its size' };
 }
 
-/** Approximate resident memory with `context` tokens: weights + KV cache + runtime overhead. */
-export function estimateRamBytes(sizeBytes: number, context: number): number {
-  return Math.round(sizeBytes * 1.1 + context * 0.03 * (1 << 20) + 150 * (1 << 20));
+/**
+ * Free RAM the native start gate requires (`src-tauri/src/ai/sys.rs` `estimate_ram_bytes` / `check_ram`): weights + 1/8, 64 KiB of KV
+ * cache per context token and a 200 MiB reserve. This is the number "needs about X free RAM to start" in the panel and exactly what
+ * the gate compares with the free memory — kept equal by `ram_contract.json`, which both sides test. It is a *requirement
+ * estimate*, not the memory the process really uses: that is only known after a connection test (`rssBytes`, "measured").
+ */
+export function requiredFreeRamBytes(sizeBytes: number, context: number): number {
+  const model = Math.max(0, Math.floor(sizeBytes));
+  return model + Math.floor(model / 8) + Math.max(0, Math.floor(context)) * 64 * 1024 + 200 * 1024 * 1024;
+}
+
+/** Kept for existing callers: the panel's RAM figure *is* the start requirement (one formula, no second opinion). */
+export const estimateRamBytes = requiredFreeRamBytes;
+
+/** `null` = fine (or free RAM unknown); otherwise a warning that is consistent with what Start will refuse. */
+export function ramWarning(freeRamBytes: number | null | undefined, sizeBytes: number, context: number): string | null {
+  if (freeRamBytes == null) return null;
+  const need = requiredFreeRamBytes(sizeBytes, context);
+  return freeRamBytes < need ? `Start would be refused: needs about ${Math.round(need / 1048576)} MB free, ${Math.round(freeRamBytes / 1048576)} MB are available` : null;
 }
 
 export const stars = (n: number): string => '●'.repeat(Math.max(0, Math.min(5, n))) + '○'.repeat(5 - Math.max(0, Math.min(5, n)));

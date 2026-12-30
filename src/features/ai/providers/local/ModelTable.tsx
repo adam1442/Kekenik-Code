@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Select } from '@/ui/Select';
 import { Button } from '@/ui/Button';
 import type { AiProgress, Catalog, CatalogModel, LocalModelFile, AiLocalStatus } from './backend';
-import { estimateFor, estimateRamBytes, stars } from './modelInfo';
+import { estimateFor, ramWarning, requiredFreeRamBytes, stars } from './modelInfo';
 import { formatBytes, formatEta, formatMs, formatRate } from './format';
 import { tokensPerSecond, type MeasuredMap } from './measure';
 import { percent } from './status';
@@ -34,6 +34,18 @@ export interface TableProps {
 function Value({ estimate, measured, unit }: { estimate: string; measured?: string; unit?: string }) {
   if (measured) return <span title={`Measured on this PC${unit ? ` (${unit})` : ''}`}>{measured} <span style={{ ...dim, ...small }}>measured</span></span>;
   return <span>{estimate} <span style={{ ...dim, ...small }}>estimate</span></span>;
+}
+
+/** RAM column: what Start needs free (an estimate that equals the start gate) or the memory measured by the last connection test; a warning when it would be refused. */
+function Ram({ size, t, rss }: { size: number; t: TableProps; rss: number | undefined }) {
+  const warn = ramWarning(t.status.freeRamBytes, size, t.context);
+  return (
+    <>
+      {rss ? <span title="Resident memory of the model process, measured on this PC">{formatBytes(rss)} <span style={{ ...dim, ...small }}>measured</span></span>
+        : <span title="Free RAM the start check requires (weights + context + reserve). Not the memory the process will really use.">needs ~{formatBytes(requiredFreeRamBytes(size, t.context))} free <span style={{ ...dim, ...small }}>estimate</span></span>}
+      {warn && <div role="alert" style={{ ...small, color: 'var(--warn, #d9a400)' }}>{warn}</div>}
+    </>
+  );
 }
 
 function Download({ p, speed }: { p: AiProgress; speed: number }) {
@@ -73,7 +85,7 @@ function Row({ m, t, confirm, setConfirm }: { m: CatalogModel; t: TableProps; co
         </td>
         <td style={cell}><Value estimate={`${stars(est.speed)}`} measured={meas ? `${meas.firstTokenMs !== null ? formatMs(meas.firstTokenMs) + ' to first token' : formatMs(meas.totalMs)}${tps ? `, ${tps} tok/s` : ''}` : undefined} /></td>
         <td style={cell}><span>{stars(est.quality)} <span style={{ ...dim, ...small }}>estimate</span></span></td>
-        <td style={cell}><Value estimate={`~${formatBytes(estimateRamBytes(m.size, t.context))}`} measured={meas?.rssBytes ? formatBytes(meas.rssBytes) : undefined} /></td>
+        <td style={cell}><Ram size={m.size} t={t} rss={meas?.rssBytes ?? undefined} /></td>
         <td style={{ ...cell, ...small, maxWidth: 190 }}>{est.use} <span style={dim}>(estimate)</span></td>
         <td style={cell}>
           {active ? <Download p={active} speed={t.speeds[active.target] ?? 0} /> : (
@@ -126,7 +138,7 @@ function CustomRow({ l, t, confirm, setConfirm }: { l: LocalModelFile; t: TableP
       </td>
       <td style={cell}><Value estimate={stars(est.speed)} measured={meas ? `${meas.firstTokenMs !== null ? formatMs(meas.firstTokenMs) + ' to first token' : formatMs(meas.totalMs)}${tps ? `, ${tps} tok/s` : ''}` : undefined} /></td>
       <td style={cell}><span>{stars(est.quality)} <span style={{ ...dim, ...small }}>estimate</span></span></td>
-      <td style={cell}><Value estimate={`~${formatBytes(estimateRamBytes(l.size, t.context))}`} measured={meas?.rssBytes ? formatBytes(meas.rssBytes) : undefined} /></td>
+      <td style={cell}><Ram size={l.size} t={t} rss={meas?.rssBytes ?? undefined} /></td>
       <td style={{ ...cell, ...small }}>{est.use}</td>
       <td style={{ ...cell, ...dim }}>{l.imported ? 'Imported (copied)' : 'Found in data/models'}</td>
       <td style={{ ...cell, textAlign: 'right', whiteSpace: 'nowrap' }}>
