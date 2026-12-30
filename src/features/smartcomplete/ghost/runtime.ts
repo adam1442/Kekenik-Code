@@ -124,6 +124,11 @@ export class GhostRuntime {
       this.index = this.newIndex();
       this.lastIndexed.clear();
     }
+    const wantBytes = s.indexMemoryMb * MB;
+    if (wantBytes !== this.index.maxBytes) {
+      if (wantBytes > this.index.maxBytes && this.index.state === 'capped') this.rebuildIndex(); // the extra room is only used by scanning again
+      else this.index.setMaxBytes(wantBytes);
+    }
     if (this.mode === 'project' && !this.builder) {
       const { fs, sources } = this.deps;
       this.builder = new IndexBuilder(this.index, {
@@ -141,10 +146,19 @@ export class GhostRuntime {
             else if (/\.xaml$/i.test(e.path)) this.index.setXaml(e.path, e.getText()); // view ↔ view-model links follow edits
           } catch { /* index trouble must not surface */ }
         }),
-        sources.onWorkspace(() => { this.stopIndexing(); this.index.dispose(); this.index = this.newIndex(); this.lastIndexed.clear(); this.lastIndexedAt.clear(); this.configure(); }),
+        sources.onWorkspace(() => { this.rebuildIndex(); this.configure(); }),
       );
     }
     this.orchestrator.invalidate();
+  }
+
+  /** Frees every index structure and starts an empty index in the current mode (workspace switch, raised limit after a capped scan). */
+  private rebuildIndex(): void {
+    this.stopIndexing();
+    this.index.dispose();
+    this.index = this.newIndex();
+    this.lastIndexed.clear();
+    this.lastIndexedAt.clear();
   }
 
   private stopIndexing(): void {
@@ -178,12 +192,14 @@ export class GhostRuntime {
     const path = this.pathOf(model);
     const ctx = buildContext({ path, text, offset, trigger, styleIndent: this.styleFor(path, text)?.indent });
     if (!ctx.inCode) return null;
-    const stamp = `v${model.getVersionId()}`;
+    // the model id is part of the stamp: a path that was closed and reopened gets a fresh model whose version restarts at 1
+    const stamp = `${model.id}:v${model.getVersionId()}`;
     // Re-indexing the open file costs ~30 ms per 5000 lines (more on a weak CPU). A huge file is refreshed at most every 3 s; the
     // context itself is always built from the live text, only the project-wide view of this one file may be a moment old.
     const nowMs = Date.now();
     const skip = text.length > 120_000 && this.index.has(path) && nowMs - (this.lastIndexedAt.get(path) ?? 0) < 3000;
-    if (this.lastIndexed.get(path) !== stamp && !skip) {
+    // a file the index no longer holds (evicted when another file became the single indexed one) is indexed again even if its version is unchanged
+    if ((this.lastIndexed.get(path) !== stamp || !this.index.has(path)) && !skip) {
       try { this.index.setCs(path, text, stamp, { ngram: false }); } catch { /* index trouble must not stop completion */ }
       this.lastIndexed.set(path, stamp);
       this.lastIndexedAt.set(path, nowMs);
