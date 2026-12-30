@@ -11,6 +11,7 @@ The AI layer (`src/features/ai/`) is built so that fix-error, chat, file editing
 | `ProviderRegistry` | `registry.ts` | registered providers, in registration order; unregistering disposes the provider |
 | `TaskRouter` | `router.ts` | `AiTask` → provider. A task declares the capabilities it needs in `TASK_REQUIREMENTS`; an explicit route (`setRoute`) wins, otherwise the first registered provider that qualifies is used |
 | `ContextSource` / `ContextBuilder` | `context.ts` | sources return `ContextItem`s with a priority; the builder packs them into a token budget (parallel, per-source timeout, failures isolated) |
+| `ProjectTypesSource` | `sources/projectTypes.ts` | the one registered `ContextSource` today: declaration outlines of project types named near the caret (from `ContextRequest.workspace` = layer 1's `ProjectIndex`), sent to the model as `input_extra`. Example of a source that needs no new plumbing |
 | `AiTool` / `ToolRegistry` | `types.ts`, `registry.ts` | tools the model may call; `requiresApproval` is mandatory to think about, file-changing tools **return** an `AiWorkspaceEdit` instead of writing |
 | `AiWorkspaceEdit` | `types.ts`, `edits.ts` | LSP-shaped edits (flattened per file): previewable as a diff, applied as one undo step, invertible (`invertEdits`) |
 | `FakeProvider` | `__tests__/fakes.ts` | test double that implements `AiProvider`; `core.test.ts` shows it serving `fim` and `chat` through the unchanged router |
@@ -21,6 +22,10 @@ The AI layer (`src/features/ai/`) is built so that fix-error, chat, file editing
 2. Register it: `getAi()?.providers.register(myProvider)` (or in `runtime.ts#startAi`). Nothing else changes: `TaskRouter` finds it by capability.
 3. If the user should choose between providers, add a setting and call `router.setRoute(task, providerId)`.
 4. `dispose()` must release everything (processes, listeners, timers). Switching the feature off calls `providers.disposeAll()`.
+
+## Adding a context source
+
+Implement `ContextSource.collect(req, signal)` and `contextSources.register(...)` in `runtime.ts#startAi`. Return `ContextItem`s with a `priority` (0..1) and, where cutting is harmless, `trim`. The builder runs sources in parallel with a per-source timeout and never lets one failure through. Whatever the host already holds (the project index today) arrives as the opaque `req.workspace`; narrow it with a type guard and return `[]` when it is not what you expect. Do not do I/O that can take longer than the timeout on the typing path: inline completion budgets are a few hundred milliseconds.
 
 ## Adding a task (fix error, chat, edit file)
 

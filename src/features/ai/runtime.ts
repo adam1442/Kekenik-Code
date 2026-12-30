@@ -2,6 +2,7 @@ import { useSmartStatus } from '@/features/smartcomplete/statusStore';
 import { useSettings } from '@/state/settings.store';
 import { ContextBuilder } from './context';
 import { ModelSource } from './ghostSource';
+import { ProjectTypesSource } from './sources/projectTypes';
 import { setAiExtraSources } from './hook';
 import type { LocalBackend } from './providers/local/backend';
 import { LocalProvider } from './providers/local/provider';
@@ -34,8 +35,16 @@ export function startAi(backend: LocalBackend = new TauriLocalBackend()): AiRunt
   const router = new TaskRouter(providers);
   const local = new LocalProvider(backend, getLocalSettings);
   providers.register(local);
-  const modelSource = new ModelSource({ router, settings: getLocalSettings, powerSave: () => useSettings.getState().values['system.powerSave'] === true, engineAllowed: () => useSmartStatus.getState().engineAllowed });
-  current = { providers, contextSources, tools, router, context: new ContextBuilder(contextSources), local, backend, modelSource };
+  const context = new ContextBuilder(contextSources);
+  contextSources.register(new ProjectTypesSource());
+  const modelSource = new ModelSource({
+    router,
+    settings: getLocalSettings,
+    extra: async (ctx, signal, budgetTokens) => (await context.build({ task: 'inlineCompletion', path: ctx.path, text: ctx.text, offset: ctx.offset, workspace: ctx.project, budgetTokens }, signal)).items,
+    powerSave: () => useSettings.getState().values['system.powerSave'] === true,
+    engineAllowed: () => useSmartStatus.getState().engineAllowed,
+  });
+  current = { providers, contextSources, tools, router, context, local, backend, modelSource };
   setAiExtraSources([modelSource]);
   return current;
 }

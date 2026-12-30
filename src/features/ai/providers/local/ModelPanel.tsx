@@ -6,7 +6,7 @@ import type { AiProgress, CatalogModel } from './backend';
 import { attach, cancelDownload, downloadModel, importModel, installEngine, startServer, stopServer, testModel, usePanel } from './store';
 
 const mb = (n: number): string => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : `${Math.round(n / (1 << 20))} MB`);
-const warn = { borderLeft: '3px solid var(--warn, #cca700)', padding: '4px 8px', margin: '6px 0' } as const;
+const warn = { borderLeft: '3px solid var(--warn)', padding: '4px 8px', margin: '6px 0' } as const;
 
 function Bar({ p }: { p: AiProgress }) {
   const pct = p.totalBytes > 0 ? Math.min(100, Math.round((p.receivedBytes / p.totalBytes) * 100)) : 0;
@@ -31,7 +31,7 @@ function ModelRow({ m, state, bytes, prog, selected, onUse }: { m: CatalogModel;
         {prog && prog.state !== 'failed' ? <Bar p={prog} /> : (
           <span style={{ color: 'var(--text-2)' }}>
             {state === 'ready' ? 'Downloaded, verified' : state === 'unverified' ? 'Present, not verified' : state === 'partial' ? `Partial (${mb(bytes)})` : 'Not downloaded'}
-            {prog?.state === 'failed' && <span style={{ color: 'var(--error, #f14c4c)' }}> — {prog.error}</span>}
+            {prog?.state === 'failed' && <span style={{ color: 'var(--error)' }}> — {prog.error}</span>}
           </span>
         )}
       </td>

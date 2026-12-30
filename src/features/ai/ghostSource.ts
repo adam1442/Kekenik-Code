@@ -11,8 +11,8 @@ export interface ModelSourceDeps {
   powerSave(): boolean;
   /** Layer 1's portable gate (`useSmartStatus.engineAllowed`): false = the program folder is not writable, nothing may be downloaded or run. Default: allowed. */
   engineAllowed?(): boolean;
-  /** Related code from other files (a ContextBuilder result mapped to `{filename, text}`); optional. */
-  extra?(ctx: CompletionContext, signal: AbortSignal): Promise<ContextItem[]>;
+  /** Related code from other files (a ContextBuilder result mapped to `{filename, text}`); optional. `budgetTokens` is carved out of the model's context. */
+  extra?(ctx: CompletionContext, signal: AbortSignal, budgetTokens: number): Promise<ContextItem[]>;
 }
 
 /**
@@ -36,7 +36,8 @@ export class ModelSource implements SuggestionSource {
     const s = this.deps.settings();
     // Only where a continuation makes sense: nothing (or only closing brackets) after the caret on this line.
     if (!/^[\s)\]};,]*$/.test(ctx.lineAfter)) return;
-    const chars = tokensToChars(Math.max(256, s.context - s.maxTokens - 96));
+    const extraTokens = this.deps.extra && s.relatedCode ? Math.min(384, Math.floor(s.context / 8)) : 0;
+    const chars = tokensToChars(Math.max(256, s.context - s.maxTokens - 96 - extraTokens));
     const { prefix, suffix } = windowAround(ctx.text, ctx.offset, chars);
     if (prefix.trim().length < 8) return;
     const child = new AbortController();
@@ -44,7 +45,8 @@ export class ModelSource implements SuggestionSource {
     signal.addEventListener('abort', link, { once: true });
     let raw = '';
     try {
-      const extra = this.deps.extra ? (await this.deps.extra(ctx, child.signal)).map((i) => ({ filename: i.label, text: i.text })) : undefined;
+      const related = extraTokens > 0 ? await this.deps.extra!(ctx, child.signal, extraTokens) : [];
+      const extra = related.length > 0 ? related.map((i) => ({ filename: i.label, text: i.text })) : undefined;
       for await (const c of this.deps.router.fim('inlineCompletion', { prefix, suffix, maxTokens: s.maxTokens, temperature: 0, language: 'csharp', path: ctx.path, extra }, child.signal)) {
         if (c.type !== 'text') continue;
         raw += c.text;

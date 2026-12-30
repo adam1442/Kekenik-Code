@@ -6228,6 +6228,20 @@
       "order": 101
     },
     {
+      "key": "ai.local.relatedCode",
+      "type": "boolean",
+      "default": true,
+      "title": "Send related declarations",
+      "description": "Adds short outlines (declarations only, no bodies) of project types mentioned near the caret, so the model can call them correctly. They stay on this PC. Uses a part of the context size; switch off for the fastest answers on a weak PC.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 107
+    },
+    {
       "key": "ai.local.threads",
       "type": "number",
       "default": 0,
@@ -6256,7 +6270,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 107,
+      "order": 108,
       "min": 500,
       "max": 30000,
       "step": 500,

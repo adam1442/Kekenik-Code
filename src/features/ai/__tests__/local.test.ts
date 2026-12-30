@@ -14,7 +14,7 @@ import { startAi, stopAi, getAi } from '../runtime';
 import type { InfillEvent } from '../providers/local/backend';
 import { FakeBackend } from './fakes';
 
-const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ enabled: true, model: 'a.gguf', threads: 0, context: 4096, idleMinutes: 10, maxTokens: 48, maxLines: 6, timeoutMs: 2000, ...o });
+const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ enabled: true, model: 'a.gguf', threads: 0, context: 4096, idleMinutes: 10, maxTokens: 48, maxLines: 6, timeoutMs: 2000, relatedCode: true, ...o });
 const ctxAt = (text: string): CompletionContext => buildContext({ path: 'A.cs', text: text.replace('|', ''), offset: text.indexOf('|') });
 const CODE = 'public class A\n{\n    public int Add(int a, int b)\n    {\n        return |\n    }\n}\n';
 

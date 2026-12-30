@@ -79,6 +79,8 @@ export interface ContextRequest {
   offset?: number;
   /** Token budget for everything the sources return together. */
   budgetTokens: number;
+  /** Opaque handle to what the host already knows about the workspace (ghost text passes layer 1's project index). Sources narrow it themselves and return nothing when it is not what they expect. */
+  workspace?: unknown;
 }
 
 export interface ContextItem {

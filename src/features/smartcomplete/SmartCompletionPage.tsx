@@ -72,10 +72,10 @@ export default function SmartCompletionPage() {
     <div>
       {!enabled && <div className="st-note">Smart Completion is off: nothing is running and no learned data is held in memory.</div>}
       {enabled && status.state === 'starting' && <div className="st-note">Starting…</div>}
-      {enabled && status.state === 'error' && <div className="st-note" style={{ borderLeft: '3px solid var(--warn, #cca700)', padding: '4px 8px' }}>{status.message}</div>}
-      {enabled && status.state === 'on' && status.message && <div className="st-note" style={{ borderLeft: '3px solid var(--warn, #cca700)', padding: '4px 8px' }}>{status.message}</div>}
+      {enabled && status.state === 'error' && <div className="st-note" style={{ borderLeft: '3px solid var(--warn)', padding: '4px 8px' }}>{status.message}</div>}
+      {enabled && status.state === 'on' && status.message && <div className="st-note" style={{ borderLeft: '3px solid var(--warn)', padding: '4px 8px' }}>{status.message}</div>}
       {enabled && status.state === 'on' && status.dataDir && <div className="st-note">Learned statistics are stored in <code>{status.dataDir}</code>. Only counters are saved — never your code.</div>}
-      {snap?.lastError && <div className="st-note" style={{ borderLeft: '3px solid var(--warn, #cca700)', padding: '4px 8px' }}>{snap.lastError}</div>}
+      {snap?.lastError && <div className="st-note" style={{ borderLeft: '3px solid var(--warn)', padding: '4px 8px' }}>{snap.lastError}</div>}
       <div className="st-toolbar">
         <Button disabled={!eng} onClick={() => { setShowStyle((v) => !v); setTick((t) => t + 1); }}>{showStyle ? 'Hide learned style' : 'View learned style'}</Button>
         <Button disabled={!eng} onClick={() => { setShowGhost((v) => !v); setTick((t) => t + 1); }}>{showGhost ? 'Hide ghost text statistics' : 'Ghost text statistics'}</Button>
