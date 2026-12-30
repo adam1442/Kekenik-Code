@@ -245,6 +245,7 @@ export class SmartEngine {
     try { await this.flushSnapshot(); } catch (e) { this.lastError = String(e); }
     if (seq !== this.switchSeq) return;
     this.queue.length = 0;
+    this.project = null; // files read while the new project loads must not be counted for the old one
     await this.loadProject(root, gen, seq);
   }
 

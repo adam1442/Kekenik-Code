@@ -35,7 +35,9 @@ export function tabAction(s: KeyState): TabAction {
 export const ghostSuppressed = (s: Pick<KeyState, 'suggestVisible' | 'snippetActive' | 'postfixPending'>): boolean => s.suggestVisible || s.snippetActive || s.postfixPending;
 
 /** `foo.`, `foo.Ba`, `x[0].`, `Foo<T>.` — member access in progress (not a decimal number like `1.5`). */
-export const isPostfixPending = (lineBefore: string): boolean => /[\p{L}_)\]>][\p{L}\p{N}_]*\.[\p{L}\p{N}_]*$/u.test(lineBefore) && !/(?:^|[^\p{L}\p{N}_])\d[\d_]*\.\d*$/u.test(lineBefore);
+export const isPostfixPending = (lineBefore: string): boolean => postfixTail(lineBefore.length > 200 ? lineBefore.slice(-200) : lineBefore);
+// (only the tail: the patterns are unanchored at the start and take seconds on a 100 000-character line of word characters)
+const postfixTail = (lineBefore: string): boolean => /[\p{L}_)\]>][\p{L}\p{N}_]*\.[\p{L}\p{N}_]*$/u.test(lineBefore) && !/(?:^|[^\p{L}\p{N}_])\d[\d_]*\.\d*$/u.test(lineBefore);
 
 let visible = false;
 /** Set by the Monaco adapter while one of our suggestions is on screen. */

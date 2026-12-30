@@ -152,6 +152,8 @@ export function collectLocals(bodyBefore: string, params: Param[]): Set<string> 
   return out;
 }
 
+/** Lines longer than this (before or after the caret) get no suggestions: every per-line pattern stays cheap by construction. */
+export const MAX_LINE = 2000;
 export interface BuildOptions { path: string; text: string; offset: number; trigger?: 'auto' | 'explicit'; unit?: string; styleIndent?: string }
 
 /** Pure: everything a source needs to know about the caret position. `text` must use `\n` line ends. */
@@ -163,10 +165,14 @@ export function buildContext(o: BuildOptions): CompletionContext {
   const lineBefore = text.slice(lineStart, offset);
   const lineAfter = text.slice(offset, lineEnd);
   const indent = /^[ \t]*/.exec(lineBefore)?.[0] ?? '';
-  const partial = /[\p{L}_][\p{L}\p{N}_]*$/u.exec(lineBefore)?.[0] ?? '';
+  // Only the tail of the line is looked at: the regex is unanchored at the start, so on a 100 000-character line of word characters
+  // (an embedded base64 string, minified code) it would take seconds — on every keystroke. No identifier is 200 characters long.
+  const partial = /[\p{L}_][\p{L}\p{N}_]*$/u.exec(lineBefore.length > 200 ? lineBefore.slice(-200) : lineBefore)?.[0] ?? '';
   const { z, s } = analyzeText(text);
   let inCode = z.ok ? !inNonCode(z, text, offset) : !lineLooksNonCode(lineBefore);
   if (inCode && /^\s*#/.test(lineBefore)) inCode = false;
+  // A line this long is data, not code someone is typing; no source runs its per-line patterns on it.
+  if (lineBefore.length > MAX_LINE || lineAfter.length > MAX_LINE) inCode = false;
   const atStatementStart = lineBefore.slice(indent.length) === partial && lineAfter.trim() === '';
   let unit = (o.styleIndent && UNIT[o.styleIndent]) || o.unit || '';
   if (!unit) {

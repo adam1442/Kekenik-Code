@@ -35,7 +35,7 @@ function fakeMonaco() {
     const listeners: ((e: any) => void)[] = [];
     return {
       id: 'm1', uri: { fsPath: 'C:/p/Current.cs', path: '/C:/p/Current.cs' }, getLanguageId: () => 'csharp', getValue: () => text, getValueLength: () => text.length, getVersionId: () => 1,
-      getValueInRange: (r: any) => text.slice(off(r.startLineNumber, r.startColumn), off(r.endLineNumber, r.endColumn)), getLineContent: (n: number) => lines()[n - 1], getOffsetAt: (p: any) => off(p.lineNumber, p.column),
+      getValueInRange: (r: any) => text.slice(off(r.startLineNumber, r.startColumn), off(r.endLineNumber, r.endColumn)), getLineContent: (n: number) => lines()[n - 1], getLineMaxColumn: (n: number) => (lines()[n - 1] ?? '').length + 1, getOffsetAt: (p: any) => off(p.lineNumber, p.column),
       getPositionAt: (o: number) => { const before = text.slice(0, o).split('\n'); return { lineNumber: before.length, column: before[before.length - 1].length + 1 }; },
       onDidChangeContent: (cb: (e: any) => void) => { listeners.push(cb); return { dispose() { listeners.splice(listeners.indexOf(cb), 1); } }; },
       setText: (t: string) => { text = t; }, listeners,

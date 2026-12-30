@@ -7,11 +7,12 @@ import type { Suggestion } from '../ghost/types';
  * The Monaco adapter against a tiny fake of the parts it touches: after an accept it listens to the model for 10 s (to notice a
  * correction); that listener must be gone afterwards in every case, and `dispose()` must release everything.
  */
-function fakeMonaco(sampleText: string, withEditor: boolean) {
+function fakeMonaco(sampleText: string, withEditor: boolean, maxColumn = 9) {
   const contentListeners = new Set<(e: unknown) => void>();
   const model = {
     getLanguageId: () => 'csharp',
     getLineContent: () => 'var x = ',
+    getLineMaxColumn: () => maxColumn,
     onDidChangeContent(cb: (e: unknown) => void) { contentListeners.add(cb); return { dispose: () => { contentListeners.delete(cb); } }; },
     getOffsetAt: () => sampleText.length,
     getPositionAt: () => ({ lineNumber: 1, column: 1 }),
@@ -96,5 +97,16 @@ describe('ghost text Monaco adapter', () => {
     expect(f.listeners.size).toBe(1);
     reg.dispose();
     expect(f.listeners.size).toBe(0);
+  });
+
+  it('a very long line (data, not typing) is answered with nothing and nothing is analysed', async () => {
+    const f = fakeMonaco('x', true, 150_000);
+    let built = 0;
+    const orchestrator = { disposed: false, settle: async () => true, suggest: async () => [], shown: () => undefined, accepted: () => undefined, rejected: () => undefined, editedAfterAccept: () => undefined };
+    const reg = registerGhostProvider(f.monaco as never, { orchestrator: orchestrator as never, buildContext: () => { built++; return null; } });
+    const res = (await f.provider.provideInlineCompletions(f.model, { lineNumber: 1, column: 9 }, { triggerKind: 0 }, { onCancellationRequested: () => ({ dispose() {} }) })) as { items: object[] };
+    expect(res.items).toHaveLength(0);
+    expect(built).toBe(0);
+    reg.dispose();
   });
 });

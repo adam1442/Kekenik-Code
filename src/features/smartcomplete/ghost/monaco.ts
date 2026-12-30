@@ -60,6 +60,7 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
     async provideInlineCompletions(model, position, context, token) {
       const empty = { items: [] };
       if (model.getLanguageId() !== 'csharp' || host.orchestrator.disposed) return empty;
+      if (model.getLineMaxColumn(position.lineNumber) > 4001) return empty; // a data line (base64 …), not code being typed: nothing to analyse
       const ed = monaco.editor.getEditors().find((e) => e.getModel() === model && e.hasTextFocus()) ?? monaco.editor.getEditors().find((e) => e.getModel() === model);
       if (ed) {
         const sel = ed.getSelection();
