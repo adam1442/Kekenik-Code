@@ -21,6 +21,14 @@ export interface ListedAt { line: number; lineText: string; column: number; labe
 let listSink: ((l: ListedAt) => void) | null = null;
 export const setListSink = (f: ((l: ListedAt) => void) | null): void => { listSink = f; };
 
+/** Called by the LSP adapter's own accept commands (Tab, Enter, click and commit characters all run the item's command exactly once). */
+type AcceptImpl = (completion: object) => void;
+let acceptImpl: AcceptImpl | null = null;
+export const setAcceptImpl = (f: AcceptImpl | null): void => { acceptImpl = f; };
+export function smartAcceptedHook(completion: object): void {
+  if (acceptImpl) { try { acceptImpl(completion); } catch { /* ignore */ } }
+}
+
 export function smartRankHook<T extends SuggestionLike>(model: ModelLike, position: Pos, suggestions: T[]): T[] {
   if (listSink) { try { listSink({ line: position.lineNumber, lineText: model.getLineContent(position.lineNumber), column: position.column, labels: suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label)) }); } catch { /* ignore */ } }
   if (candSink) { try { candSink(suggestions.map((s) => (typeof s.label === 'string' ? s.label : s.label.label))); } catch { /* ignore */ } }

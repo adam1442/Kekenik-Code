@@ -6,7 +6,7 @@ import { join } from '@/platform/path';
 import { useSettings } from '@/state/settings.store';
 import { useWorkspace } from '@/state/workspace.store';
 import { SmartEngine, type DocEvent, type EngineSources } from './engine';
-import { setRankImpl, setCandidateSink, clearProtectedLines, protectInsertedLines } from './hook';
+import { setAcceptImpl, setRankImpl, setCandidateSink, clearProtectedLines, protectInsertedLines } from './hook';
 import type { GhostRuntime } from './ghost/runtime';
 import type { RankContext } from './ranking';
 import { getSmartSettings, onSmartChanged, type SmartSettings } from './settings';
@@ -24,8 +24,6 @@ import { aiExtraSources } from '@/features/ai/hook';
 let engine: SmartEngine | null = null;
 let starting: Promise<void> | null = null;
 let stopping: Promise<void> | null = null;
-let rankSubs: { dispose(): void }[] = [];
-let monacoSub: { dispose(): void } | null = null;
 let settingsOff: (() => void) | null = null;
 let ghost: GhostRuntime | null = null;
 let ghostLoad: { dispose(): void } | null = null;
@@ -80,28 +78,19 @@ function realSources(): EngineSources {
 }
 
 function installRanking(on: boolean): void {
-  for (const s of rankSubs.splice(0)) s.dispose();
-  monacoSub?.dispose();
-  monacoSub = null;
   setRankImpl(null);
+  setAcceptImpl(null);
   if (!on || !engine) return;
   const eng = engine;
   setRankImpl((model, pos, suggestions) => {
     const ctx = eng.rank(model, pos, suggestions);
     if (ctx) for (const s of suggestions) ctxByItem.set(s, ctx);
   });
-  monacoSub = onMonacoLoaded((monaco: typeof M) => {
-    const attach = (ed: M.editor.ICodeEditor): void => {
-      const sc = ed.getContribution('editor.contrib.suggestController') as unknown as { onDidSelect?: (cb: (e: { item?: { completion?: object } }) => void) => { dispose(): void } } | null;
-      if (typeof sc?.onDidSelect !== 'function') return;
-      rankSubs.push(sc.onDidSelect((e) => {
-        const completion = e.item?.completion;
-        const ctx = completion ? ctxByItem.get(completion) : undefined;
-        if (ctx && completion) eng.accepted(ctx, completion as never);
-      }));
-    };
-    monaco.editor.getEditors().forEach(attach);
-    rankSubs.push(monaco.editor.onDidCreateEditor(attach));
+  // Acceptances arrive from the LSP adapter's accept commands (Tab / Enter / click / commit characters all run the item's command once);
+  // Monaco's internal SuggestController events are not a stable contract.
+  setAcceptImpl((completion) => {
+    const ctx = ctxByItem.get(completion);
+    if (ctx) eng.accepted(ctx, completion as never);
   });
 }
 
