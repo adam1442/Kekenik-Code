@@ -292,3 +292,75 @@ CI of round 2 (commit `ab4e13a`): ci-check run 52728529638 — **all 8 jobs gree
 * No latency numbers from a weak Windows 10 machine; the extra ≤ 384 prompt tokens cost prompt-eval time on every cold prefix (`--cache-reuse 256` helps only when the prefix is unchanged).
 * `ProjectTypesSource` only knows what the project index holds (C# declarations); NuGet/framework types are not outlined.
 * Chat, fix-error, edit-file, external API, MCP: contracts + `EXTENDING.md` only, as requested.
+
+---
+
+# Smart Completion — Layer 2, part 2 (UI + wiring into ghost text) — HANDOFF
+
+Agent 4 of 5 · same branch `agent/smart-completion` · code in `src/features/ai/` (+ small additions in `src-tauri/src/ai/`). Agent 3's backend was **extended, not rewritten**.
+
+## What exists now
+
+| Area | Files | Status |
+|---|---|---|
+| **Page `Editor ▸ Smart Completion ▸ Local Model`** — status card (Not installed / Downloading / Ready / Starting / Running / Error / Disabled), engine row, model table, toolbar, connection test | `providers/local/ModelPanel.tsx`, `ModelTable.tsx`, `status.ts` | done; **rendered only in jsdom, never seen in the real app** |
+| Downloads: size + licence are shown **before** anything is fetched (inline confirmation), then percent, speed (5 s sliding window), ETA, Cancel, Resume (partial files) | `ModelTable.tsx`, `ModelPanel.tsx`, `format.ts` (`SpeedMeter`) | done, tested |
+| Model table: name, quant, size, licence, speed, quality, RAM, “best for”, status, Download / Use / Verify / Delete. Every guessed value says **estimate**; after *Test connection* the **measured** value of this PC replaces it and is kept (`ai.local.measured`, ≤ 12 models) | `modelInfo.ts` (estimates), `measure.ts` | done, tested |
+| Custom models: any `.gguf` copied into `data/models/` shows up after **Refresh** (labelled *Custom*, licence unknown, FIM format chosen per file: “built into the file” or the FIM tokens of a catalog family); catalog files copied by hand show *Present, not verified* + **Verify** (SHA-256 against the catalog) | `ModelTable.tsx`, Rust `verify_existing`, `fim_from` | done; Rust part tested in CI, UI only in jsdom |
+| **Open models folder**, **Import from file…** (copies into `data/models/imported/`), **Refresh** | `store.ts`, Rust `ai_open_models_dir` | done (explorer launch untested) |
+| Process memory (working set) + **Stop** | Rust `ai_process_info`, `sys::process_rss_bytes`, `ServerStatus.pid`; panel polls every 3 s **only while the panel is open and the server is ready** | done; the Windows API call is compiled in CI but **not run against a real model process** |
+| Manual `llama-server.exe` in `data/tools/llama/` is detected and preferred to the pinned engine (panel says so) | Rust `provision::manual_exe` (+ test) | done; an old/new llama.cpp build with different flags is the user's risk |
+| **Model switch without restarting the app**: running process stopped and awaited, selection stored, new one started **only if the feature is on** | `providers/local/actions.ts` (`switchModel`), `store.selectModel` | done, tested (call order `stop` → `start:<new>`; off ⇒ no `start`) |
+| Delete (two-step button; stops the model first; clears selection/measurement/FIM choice) | `deleteModelFile`, Rust `delete_model` (+ test) | done |
+| **Test connection** = check → start → health → one `/infill` sample; shows start-up (or “already running”), first-token time, total time, process RAM, output or the exact error; if the feature is off the test stops what it started; cancellable | `actions.ts` (`runConnectionTest`) | done, tested incl. every error stage |
+| New settings (`ai.local.*`): `langCs`, `langXaml`, `multiline`, `debounceMs` (250), `powerSave` (`pause` default / `stop` / `allow`), hidden `customFim`, `measured` | `providers/local/settings.ts` | done; golden regenerated |
+| **Wiring**: `ModelSource` already was a `SuggestionSource` (`slow` tier) fed by `TaskRouter`; now honours the settings above, waits `debounceMs` (abortable) before asking, stops the stream at the end of a statement/block, closes unfinished blocks, cuts a `}` that belongs to the caller, cuts a half-written call, rejects a member that provably does not exist | `ghostSource.ts`, `postprocess.ts` | done, tested |
+| Context for the prompt, by priority: code before/after the caret (the prompt itself) › **class + method signature** (only when the code window cut them off, 0.95) › members of used types (0.8, layer 1's `ProjectTypesSource`) › **ViewModel of the current view** (0.7, XAML `d:DataContext` / convention `FooView`→`FooViewModel`/`FooVM`) › **one similar method** of the project (0.6) | `sources/signature.ts`, `sources/related.ts`, `runtime.ts` | done, tested; budget cut at **line** boundaries (`cutAtLine` in `context.ts`) |
+| `postprocess` style: `applyStyle` is applied by the orchestrator to the model text like to every source | `ghost/orchestrator.ts` (unchanged) | tested with the three styles (Allman / K&R / compact) |
+| Power save: `pause` (no new requests), `stop` (also stops the process the moment power save turns on), `allow` | `ghostSource.ts`, `runtime.ts` | done; the `stop` branch is only exercised through the settings subscription, not tested end to end |
+
+## Contracts / API signatures added
+
+```ts
+// backend.ts (LocalBackend)  + verifyModel(id), deleteModel(file), openModelsDir(), processInfo(): Promise<{ pid: number|null; rssBytes: number|null }>
+// StartOptions + fimFrom?: string|null      AiServerStatus + pid?: number|null      AiEngineStatus + manual?: boolean
+// types.ts   ContextRequest + caret?: CaretInfo { windowStart; type?: {name,kind,bases,header,headerAt}; member?: {name,returnType,params,mods,header,headerAt} }
+// ModelSourceDeps.extra(ctx, signal, budgetTokens, windowStart)   + roslynMembersAtCaret?(ctx)   + sleep?(ms, signal)   (tests)
+completeAt(raw): number                         // postprocess.ts — offset where streaming may stop, -1 = keep reading
+balance(text, firstIndent): string              // closes/cuts blocks and calls; '' = nothing usable
+unknownMember({ text, enclosingType?, index, roslynMembersAtCaret?, afterDot? }): string | null
+switchModel(env, file) / deleteModelFile(env, file) / runConnectionTest(env, onStep?, signal?) : TestReport   // providers/local/actions.ts, env = ActionEnv (backend, settings, set, raw, now)
+```
+Rust (all in `src-tauri/src/ai/`, registered in `src/commands.rs`): `ai_verify_model {modelId}` (progress target `verify:<id>`), `ai_delete_model {file}`, `ai_open_models_dir`, `ai_process_info` → `{pid, rssBytes}`; `StartRequest.fimFrom`; `ServerStatus.pid`; `EngineStatus.manual`. `Cargo.toml`: `windows-sys` + feature `Win32_System_ProcessStatus` (no new crate, `Cargo.lock` unchanged).
+
+## Decisions (with reasons)
+1. **Measured values replace estimates, they do not hide them**: the catalog JSON only carries verifiable facts; speed/quality/RAM/“best for” are in `modelInfo.ts` and always labelled *estimate*. Reason: no numbers were measured on a weak PC; claiming them would be false.
+2. **Test connection is driven from TypeScript**, not by the existing `ai_test`: first-token time needs the streaming path, and the same code path as real completion (`ai_infill`) is what should be tested. `ai_test` stays for scripts.
+3. **Streaming stops at a complete statement or block** (`completeAt`, token-based: braces in strings/comments never count). Reason: a weak CPU should not generate text that will be thrown away; the request is cancelled in Rust the moment the answer is complete.
+4. **Member check only where it can be proven**: `Type.Member` / `this.Member` on a *single* project type whose whole base chain is in the project; plus Roslyn's member list for the dot at the caret *if the host provides it* (`roslynMembersAtCaret`, **not wired yet**, see below). Never rejects on a guess (locals of unknown type, framework types, chains, nested types, ambiguous names).
+5. **Power-save policy is a setting** (default `pause`): stopping the process at once costs a cold start (seconds) when the user comes back.
+6. **Switching a model never starts anything when the feature is off** (acceptance criterion): the new selection is only stored.
+7. **Panel polls memory every 3 s only while mounted and ready**; no timer exists when the page is closed.
+8. **Imported files** still go to `data/models/imported/` (agent 3's decision, SHA computed while copying); files the user drops directly into `data/models/` are listed too.
+
+## Differences from the task text
+* “Import … copy to the same folder”: copies to `data/models/imported/` (a sub-folder of it).
+* “Members of used types (from Roslyn)”: they come from layer 1's project index (`CsIndex`, parsed C# of the project), not from a live Roslyn request; framework/NuGet types are not outlined.
+* `ModelSource` was already registered through `bridge.ts` → `aiExtraSources`; no change to the orchestrator was needed.
+
+## Not done / not tested — be honest
+* **Nothing was clicked in the real desktop app.** The page was rendered in jsdom with a fake backend (all states, buttons, confirmations, switching, delete, test connection, errors). Layout, theme look, tab order and keyboard use are unchecked.
+* `roslynMembersAtCaret` is implemented and unit-tested in `unknownMember` but **no provider supplies it yet** (the completion adapter keeps only a flat candidate set, not the list of the last dot). So “reject a member Roslyn does not know” works today only for project types.
+* Process RAM: `K32GetProcessMemoryInfo` compiles in CI; its value was never compared with Task Manager. Explorer launch (`ai_open_models_dir`), `ai_delete_model` on a file that is held open by the process, and the manual-engine path with a real foreign `llama-server.exe` are covered only by unit tests of the pure parts.
+* No latency numbers from a weak Windows 10 machine (still true). Defaults (`debounceMs` 250, `timeoutMs` 6000) are guesses.
+* The `similar method` and `view-model` sources depend on layer 1's index being built; with `smart.projectIndex` off they return nothing.
+* `langXaml`: the switch works, but layer 1's ghost-text context was designed for C#; how useful model output is in `.xaml` files has not been looked at.
+* `input_extra` (related declarations) has still never been sent to a real llama-server (see the layer-2 round-2 note).
+* Pre-existing and unrelated: the profiler accuracy test `CpuAccuracyTests.CpuRatio_splits_75_25…` (net8.0 fixture job) is flaky on CI (it failed once on the commit that only touched Rust).
+
+## Manual Windows checklist for this part
+1. Settings ▸ Editor ▸ Smart Completion: scroll to *Local Model*; with the folder not writable the reason is shown and no button exists.
+2. Install engine → size/licence shown first → progress with speed → Cancel → Resume. Same for a model.
+3. Copy a `.gguf` into `data/models/` → Refresh → *Custom*; choose an FIM format; Use; Test connection; memory in Task Manager ≈ shown value.
+4. Put a `llama-server.exe` into `data/tools/llama/` → engine row says manual.
+5. Switch between two models while one runs; Delete the running model; turn the feature off and check no `llama-server.exe` is left.

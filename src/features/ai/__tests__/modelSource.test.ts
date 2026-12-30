@@ -111,6 +111,22 @@ describe('settings honoured by the source', () => {
   });
 });
 
+describe('layer 1 first', () => {
+  it('a quick pattern suggestion is shown and the model is not even asked (it cannot replace what the user is reading)', async () => {
+    const be = new FakeBackend();
+    const cheap = { id: 'pattern', isEnabled: () => true, async *provide() { yield { text: 'return a + b;', sourceId: 'pattern', pattern: 'p.x', confidence: 0.9 }; } };
+    const orch = orchestrator({ sources: () => [cheap, make(be, settings())] });
+    const r = await orch.suggest(ctxAt(METHOD), new AbortController().signal);
+    expect(r.map((x) => x.sourceId)).toEqual(['pattern']);
+    expect(be.requests).toHaveLength(0);
+    // with nothing cheap to offer, the model is the fallback
+    const nothing = { id: 'pattern', isEnabled: () => true, async *provide() { /* no suggestion */ } };
+    const r2 = await orchestrator({ sources: () => [nothing, make(be, settings())] }).suggest(ctxAt(METHOD), new AbortController().signal);
+    expect(r2.map((x) => x.sourceId)).toEqual(['model']);
+    expect(be.requests).toHaveLength(1);
+  });
+});
+
 describe('cancellation', () => {
   it('a newer request cancels the older one in the backend', async () => {
     const be = new FakeBackend();
