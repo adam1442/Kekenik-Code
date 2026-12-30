@@ -3729,6 +3729,25 @@
       ]
     },
     {
+      "id": "smart.openSettings",
+      "title": "Smart Completion Settings…",
+      "category": "Editor",
+      "aliases": [
+        "view learned style",
+        "reset learned style"
+      ]
+    },
+    {
+      "id": "smart.toggle",
+      "title": "Toggle Smart Completion",
+      "category": "Editor",
+      "aliases": [
+        "smart completion",
+        "learn style",
+        "completion ranking"
+      ]
+    },
+    {
       "id": "solution.addExistingProject",
       "title": "Add Existing Project to Solution…",
       "category": "Project"
@@ -5901,6 +5920,12 @@
       "title": "Power Save Mode",
       "align": "right",
       "priority": 5
+    },
+    {
+      "id": "smartcomplete",
+      "title": "Smart Completion",
+      "align": "right",
+      "priority": 8
     },
     {
       "id": "diagnostics.highlightLevel",
@@ -12444,6 +12469,108 @@
       "order": 8
     },
     {
+      "key": "smart.enabled",
+      "type": "boolean",
+      "default": true,
+      "title": "Enable Smart Completion",
+      "description": "Master switch. When off nothing runs: no listeners, no index, no timers, no worker processes, and learned data is released from memory (files on disk are kept).",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "General",
+      "order": 0
+    },
+    {
+      "key": "smart.ghostText",
+      "type": "boolean",
+      "default": true,
+      "title": "Inline (ghost text) suggestions",
+      "description": "Reserved for the inline completion providers; has no effect until one is installed.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 3
+    },
+    {
+      "key": "smart.indexMemoryMb",
+      "type": "number",
+      "default": 64,
+      "title": "Project index memory limit (MB)",
+      "description": "Upper bound for the in-memory index. The index is rebuilt smaller / skipped when the limit would be exceeded.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 6,
+      "min": 16,
+      "max": 1024,
+      "step": 16,
+      "unit": "MB"
+    },
+    {
+      "key": "smart.patterns",
+      "type": "boolean",
+      "default": true,
+      "title": "Pattern-based suggestions",
+      "description": "Reserved for the pattern completion source; has no effect until it is installed.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 4
+    },
+    {
+      "key": "smart.projectIndex",
+      "type": "boolean",
+      "default": false,
+      "title": "Index the project for suggestions",
+      "description": "Reserved for the project index. Off by default on weak machines.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 5
+    },
+    {
+      "key": "smart.ranking",
+      "type": "boolean",
+      "default": true,
+      "title": "Rank suggestions by your habits",
+      "description": "Re-orders (never removes) Roslyn suggestions using what you accept most often in this kind of position, and how recently.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 1
+    },
+    {
+      "key": "smart.styleLearning",
+      "type": "boolean",
+      "default": true,
+      "title": "Learn my coding style",
+      "description": "Learns brace placement, spacing, naming and other habits from the code you write (counters only — no code is stored) so generated code looks like yours. .editorconfig rules always win.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 2
+    },
+    {
       "key": "spell.enabled",
       "type": "boolean",
       "default": false,
@@ -15172,6 +15299,25 @@
         "expr"
       ],
       "showForm": true
+    },
+    {
+      "path": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "title": "Smart Completion",
+      "keywords": [
+        "ai",
+        "completion",
+        "ranking",
+        "style",
+        "learn",
+        "ghost text",
+        "habits",
+        "braces",
+        "naming",
+        "roslyn"
+      ]
     },
     {
       "path": [

@@ -6,12 +6,13 @@ import { join } from '@/platform/path';
 import { useSettings } from '@/state/settings.store';
 import { useWorkspace } from '@/state/workspace.store';
 import { SmartEngine, type DocEvent, type EngineSources } from './engine';
-import { setRankImpl, clearProtectedLines } from './hook';
+import { setRankImpl, clearProtectedLines, protectInsertedLines } from './hook';
 import type { RankContext } from './ranking';
 import { getSmartSettings, onSmartChanged, type SmartSettings } from './settings';
 import { useSmartStatus } from './statusStore';
 import { SmartStorage } from './storage';
-import { fromEditorConfig } from './style/resolve';
+import type { StyleValues } from './style/model';
+import { fromEditorConfig, type ResolvedStyle } from './style/resolve';
 
 /**
  * Wires the engine into the real application. Loaded lazily (dynamic import from `register.ts`) and only while
@@ -26,6 +27,16 @@ let settingsOff: (() => void) | null = null;
 const ctxByItem = new WeakMap<object, RankContext>();
 
 export const getEngine = (): SmartEngine | null => engine;
+
+/** Style for `path` (priority: .editorconfig > current file > project > global). `null` while Smart Completion is off. Pass the file text for best results. */
+export function resolveStyleFor(path: string, text?: string, editorconfig?: StyleValues): ResolvedStyle | null {
+  return engine ? engine.resolve(path, text, editorconfig) : null;
+}
+/** Layers that insert text call this after inserting, so (a) their output is learned with a small weight and (b) format-on-type leaves it alone once. */
+export function noteInsertion(model: { id: string; getVersionId(): number; getLineContent(l: number): string }, text: string, startLine: number, endLine: number): void {
+  engine?.noteSuggestedText(text);
+  protectInsertedLines(model, startLine, endLine);
+}
 
 const toEvent = (doc: Doc): DocEvent => ({
   path: doc.path,
@@ -109,7 +120,7 @@ export async function enableSmart(): Promise<void> {
       if (engine !== eng) return; // disabled while starting
       applySettings(getSmartSettings());
       settingsOff = onSmartChanged(applySettings);
-      useSmartStatus.setState({ state: 'on', portable: info.portable, dataDir: dir, message: info.portable ? null : 'The application folder is not writable, so learned data lives in the fallback data folder (%APPDATA%). Engine downloads stay disabled in this mode.' });
+      useSmartStatus.setState({ state: 'on', portable: info.portable, engineAllowed: info.portable === true, dataDir: dir, message: info.portable ? null : 'The application folder is not writable, so learned data lives in the fallback data folder (%APPDATA%). Engine downloads stay disabled in this mode.' });
     } catch (e) {
       engine = null;
       useSmartStatus.setState({ state: 'error', message: `Smart Completion could not start: ${e instanceof Error ? e.message : String(e)}` });
@@ -130,5 +141,5 @@ export async function disableSmart(): Promise<void> {
   const eng = engine;
   engine = null;
   if (eng) await eng.stop();
-  useSmartStatus.setState({ state: 'off', message: null });
+  useSmartStatus.setState({ state: 'off', engineAllowed: false, message: null });
 }
