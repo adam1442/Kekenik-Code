@@ -47,29 +47,33 @@ export async function refresh(): Promise<void> {
   }
 }
 
-/** Starts listening; returns the function that stops it and releases the backend. */
+/**
+ * Starts listening; returns the function that stops it and releases the backend. The two registrations are independent: one failing
+ * does not affect the other, and each one that completes after the panel was closed is released at once (never left behind).
+ */
 export function attach(): () => void {
-  let off: (() => void)[] = [];
+  const off: (() => void)[] = [];
   let dead = false;
+  const keep = (reg: Promise<() => void>): void => { void reg.then((u) => { if (dead) u(); else off.push(u); }, () => undefined); };
   void refresh();
-  void Promise.all([
-    be().onDownload((p) => {
-      usePanel.setState((s) => {
-        const progress = { ...s.progress };
-        const speeds = { ...s.speeds };
-        if (p.state === 'ready' || p.state === 'cancelled') { delete progress[p.target]; delete speeds[p.target]; meters.delete(p.target); }
-        else {
-          progress[p.target] = p;
-          if (p.state === 'downloading') { const m = meters.get(p.target) ?? meters.set(p.target, new SpeedMeter()).get(p.target)!; speeds[p.target] = m.push(p.receivedBytes, Date.now()); }
-          else delete speeds[p.target];
-        }
-        return { progress, speeds };
-      });
-      if (p.state === 'ready' || p.state === 'failed' || p.state === 'cancelled') void refresh();
-    }),
-    be().onServer((server) => usePanel.setState({ server })),
-  ]).then((u) => { if (dead) u.forEach((f) => f()); else off = u; }).catch(() => undefined);
-  return () => { dead = true; off.forEach((f) => f()); off = []; backend?.dispose(); backend = null; };
+  const b = be();
+  keep(b.onDownload((p) => {
+    if (dead) return; // an event that was already on its way when the panel closed
+    usePanel.setState((s) => {
+      const progress = { ...s.progress };
+      const speeds = { ...s.speeds };
+      if (p.state === 'ready' || p.state === 'cancelled') { delete progress[p.target]; delete speeds[p.target]; meters.delete(p.target); }
+      else {
+        progress[p.target] = p;
+        if (p.state === 'downloading') { const m = meters.get(p.target) ?? meters.set(p.target, new SpeedMeter()).get(p.target)!; speeds[p.target] = m.push(p.receivedBytes, Date.now()); }
+        else delete speeds[p.target];
+      }
+      return { progress, speeds };
+    });
+    if (p.state === 'ready' || p.state === 'failed' || p.state === 'cancelled') void refresh();
+  }));
+  keep(b.onServer((server) => { if (!dead) usePanel.setState({ server }); }));
+  return () => { dead = true; for (const f of off.splice(0)) f(); backend?.dispose(); backend = null; };
 }
 
 const meters = new Map<string, SpeedMeter>();

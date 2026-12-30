@@ -32,14 +32,17 @@ class InfillHub {
   private subs = new Map<string, (e: InfillEvent) => void>();
   private unlisten: (() => void) | null = null;
   private pending: Promise<void> | null = null;
+  private disposed = false;
   constructor(private readonly ipc: Ipc) {}
 
   get active(): number { return this.subs.size; }
 
   async subscribe(id: string, cb: (e: InfillEvent) => void): Promise<() => void> {
+    if (this.disposed) throw new Error('The local model backend was disposed');
     this.subs.set(id, cb);
     if (!this.unlisten) {
       this.pending ??= this.ipc.listen<InfillEvent>('ai://infill', (e) => this.subs.get(e.requestId)?.(e)).then((u) => {
+        if (this.disposed) { u(); return; } // answered after dispose(): nobody owns it any more
         this.unlisten = u;
         if (this.subs.size === 0) this.release();
       }).finally(() => { this.pending = null; });
@@ -56,12 +59,13 @@ class InfillHub {
     this.unlisten = null;
     u?.();
   }
-  dispose(): void { this.subs.clear(); this.release(); }
+  dispose(): void { this.disposed = true; this.subs.clear(); this.release(); }
 }
 
 export class TauriLocalBackend implements LocalBackend {
   private hub: InfillHub;
   private unlistens = new Set<() => void>();
+  private disposed = false;
   constructor(private readonly ipc: Ipc = tauriIpc()) { this.hub = new InfillHub(ipc); }
 
   status(): Promise<AiLocalStatus> { return this.ipc.invoke('ai_status'); }
@@ -109,9 +113,11 @@ export class TauriLocalBackend implements LocalBackend {
     }
   }
 
+  /** Registers a native listener. One that comes back after `dispose()` is released immediately; `off` frees exactly once. */
   private async track(p: Promise<() => void>): Promise<() => void> {
     const u = await p;
-    const off = (): void => { this.unlistens.delete(off); u(); };
+    if (this.disposed) { u(); return () => undefined; }
+    const off = (): void => { if (this.unlistens.delete(off)) u(); };
     this.unlistens.add(off);
     return off;
   }
@@ -119,6 +125,7 @@ export class TauriLocalBackend implements LocalBackend {
   onServer(cb: (s: AiServerStatus) => void): Promise<() => void> { return this.track(this.ipc.listen<AiServerStatus>('ai://server', cb)); }
 
   dispose(): void {
+    this.disposed = true;
     this.hub.dispose();
     for (const off of [...this.unlistens]) off();
   }
