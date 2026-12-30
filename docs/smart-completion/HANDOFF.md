@@ -337,7 +337,7 @@ Rust (all in `src-tauri/src/ai/`, registered in `src/commands.rs`): `ai_verify_m
 1. **Measured values replace estimates, they do not hide them**: the catalog JSON only carries verifiable facts; speed/quality/RAM/“best for” are in `modelInfo.ts` and always labelled *estimate*. Reason: no numbers were measured on a weak PC; claiming them would be false.
 2. **Test connection is driven from TypeScript**, not by the existing `ai_test`: first-token time needs the streaming path, and the same code path as real completion (`ai_infill`) is what should be tested. `ai_test` stays for scripts.
 3. **Streaming stops at a complete statement or block** (`completeAt`, token-based: braces in strings/comments never count). Reason: a weak CPU should not generate text that will be thrown away; the request is cancelled in Rust the moment the answer is complete.
-4. **Member check only where it can be proven**: `Type.Member` / `this.Member` on a *single* project type whose whole base chain is in the project; plus Roslyn's member list for the dot at the caret *if the host provides it* (`roslynMembersAtCaret`, **not wired yet**, see below). Never rejects on a guess (locals of unknown type, framework types, chains, nested types, ambiguous names).
+4. **Member check only where it can be proven**: `Type.Member` / `this.Member` on a *single* project type whose whole base chain is in the project; plus Roslyn's member list for the dot at the caret *if the host provides it* (`roslynMembersAtCaret`, wired in round 2 of this part, see the end of this file). Never rejects on a guess (locals of unknown type, framework types, chains, nested types, ambiguous names).
 5. **Power-save policy is a setting** (default `pause`): stopping the process at once costs a cold start (seconds) when the user comes back.
 6. **Switching a model never starts anything when the feature is off** (acceptance criterion): the new selection is only stored.
 7. **Panel polls memory every 3 s only while mounted and ready**; no timer exists when the page is closed.
@@ -350,7 +350,7 @@ Rust (all in `src-tauri/src/ai/`, registered in `src/commands.rs`): `ai_verify_m
 
 ## Not done / not tested — be honest
 * **Nothing was clicked in the real desktop app.** The page was rendered in jsdom with a fake backend (all states, buttons, confirmations, switching, delete, test connection, errors). Layout, theme look, tab order and keyboard use are unchecked.
-* `roslynMembersAtCaret` is implemented and unit-tested in `unknownMember` but **no provider supplies it yet** (the completion adapter keeps only a flat candidate set, not the list of the last dot). So “reject a member Roslyn does not know” works today only for project types.
+* ~~`roslynMembersAtCaret` has no provider~~ — fixed in round 2 (below).
 * Process RAM: `K32GetProcessMemoryInfo` compiles in CI; its value was never compared with Task Manager. Explorer launch (`ai_open_models_dir`), `ai_delete_model` on a file that is held open by the process, and the manual-engine path with a real foreign `llama-server.exe` are covered only by unit tests of the pure parts.
 * No latency numbers from a weak Windows 10 machine (still true). Defaults (`debounceMs` 250, `timeoutMs` 6000) are guesses.
 * The `similar method` and `view-model` sources depend on layer 1's index being built; with `smart.projectIndex` off they return nothing.
@@ -364,3 +364,19 @@ Rust (all in `src-tauri/src/ai/`, registered in `src/commands.rs`): `ai_verify_m
 3. Copy a `.gguf` into `data/models/` → Refresh → *Custom*; choose an FIM format; Use; Test connection; memory in Task Manager ≈ shown value.
 4. Put a `llama-server.exe` into `data/tools/llama/` → engine row says manual.
 5. Switch between two models while one runs; Delete the running model; turn the feature off and check no `llama-server.exe` is left.
+
+### Round 2 of this part (review after the first agent 4 hit its step limit)
+
+Re-checked, not rewritten: `npx tsc --noEmit` clean, `vitest` of `src/features/ai` + `src/features/smartcomplete` green (20 files / 299 tests before this round), CI of the previous head `16cbe95` green except `fixture accuracy (.NET 11)` = the known flaky `CpuAccuracyTests.CpuRatio_splits_75_25…` (ProfilerHost, unrelated to this branch; log checked). Mission items audited against the code: on/off + per-language + thread/context/max tokens/debounce/multi-line/idle/power-save settings, status states + RAM + Stop, download confirmation (size, licence) / percent / speed / cancel / resume, Test connection, model table (estimate vs measured), Refresh / Open folder / Import, Custom + FIM format, SHA verify, manual `llama-server`, model switch, portable gate text, layer-1-first, block-aware streaming stop, post-processing, off ⇒ no `start`. All present; nothing was duplicated.
+
+**One real gap closed — Roslyn member check (`roslynMembersAtCaret`):**
+* `smartcomplete/hook.ts` (shared, still import-free): `setListSink(f)` / `ListedAt { line, lineText, column, labels }`; `smartRankHook` hands every Roslyn completion list to the sink (one `if`, errors swallowed). No new LSP request: the list the completion adapter already fetched is reused.
+* `ai/sources/members.ts`: `RoslynMembers.record(l)` keeps only member-access lists (`x.`, `).`, `].`; names via `bareName`, so `Insert<T>` → `Insert`); `.at(ctx)` returns the name set only for **the same line, the same text before the member name and a list ≤ 60 s old**, otherwise `null` (= unknown ⇒ never rejects on a guess). `ctx.line` is 0-based, Monaco's `lineNumber` is 1-based (handled).
+* `ai/runtime.ts`: `startAi` installs the sink and passes `roslynMembersAtCaret` to `ModelSource`; `detach()` (called by `stopAi`) removes the sink and clears the data. Off ⇒ the sink is `null` again.
+* Tests: `ai/__tests__/members.test.ts` (same-line/prefix/stale/non-member lists, partially typed member, end-to-end through `smartRankHook` → `ModelSource.finish`: made-up member dropped, real member kept, nothing known after `stopAi`).
+
+**Still not verified (unchanged, be honest):**
+* Nothing has been clicked in the real desktop app; no real Roslyn list has fed `RoslynMembers` (only fake Monaco model objects). Risk: while Roslyn is still loading the project it may return a short/empty list — an empty list is ignored, a *partial* one could reject a real member for ≤ 60 s. If that is seen in practice, require `labels.length ≥ N` or drop the check for `isIncomplete` lists (`ListedAt` does not carry `isIncomplete` yet).
+* The check covers `x.Member` where the model's first word after the dot is the member; chains (`a.b.C`) are checked only for the first dot after the caret, as before.
+* Weak-PC latency, real `input_extra`, Windows RAM read-out, Explorer launch: see the lists above.
+
