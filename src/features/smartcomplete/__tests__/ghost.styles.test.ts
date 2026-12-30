@@ -8,7 +8,9 @@ const cases = (u: string): Record<string, Case> => ({
   mvvm: [`public class MainViewModel : ObservableBase\n{\n${u}private string _title;\n${u}|\n}\n`, { 'Base.cs': BASE }],
   dispose: [`public class R : IDisposable\n{\n${u}private readonly Stream _s;\n${u}|\n}\n`, {}],
   switchCase: [`public enum Mode { A, B, C }\npublic class X\n{\n${u}public int F(Mode m)\n${u}{\n${u}${u}switch (m)\n${u}${u}{\n${u}${u}${u}case Mode.A:\n${u}${u}${u}${u}return 1;\n${u}${u}${u}|\n${u}${u}}\n${u}}\n}\n`, {}],
-  guard: [`public class X\n{\n${u}public void F(Order o)\n${u}{\n${u}${u}|\n${u}}\n}\npublic class Order { }\n`, {}],
+  guard: [`public class X\n{\n${u}public void F(object o)\n${u}{\n${u}${u}|\n${u}}\n}\n`, {}],
+  guardUser: [`public class X\n{\n${u}public void F(Order o)\n${u}{\n${u}${u}|\n${u}}\n}\npublic class Order { }\n`, {}],
+  guardString: [`public class X\n{\n${u}public void F(object[] a)\n${u}{\n${u}${u}|\n${u}}\n}\n`, {}],
   ctorAssign: [`public class Foo\n{\n${u}private readonly IRepo _repo;\n${u}public Foo(IRepo repo)\n${u}{\n${u}${u}|\n${u}}\n}\n`, {}],
 });
 const STYLES = [
@@ -52,3 +54,19 @@ describe('three user styles across pattern categories', () => {
     expect(new Set([a, k, c])).toEqual(new Set(['_repo = repo;']));
   });
 });
+
+// ── SC-10: the guard source's own `is null` is restyled to `== null` only when `==` cannot differ from it ───────────────
+describe('SC-10: null-check form of generated guards needs proof', () => {
+  it('a user type (the index does not record `operator ==`) keeps the neutral `is null` in every style', async () => {
+    for (const s of STYLES) {
+      const t = await text(...cases(s.unit).guardUser, s);
+      expect(t).toContain('o is null');
+      expect(t).not.toContain('== null');
+    }
+  });
+  it('object and arrays have no custom ==: the style\'s `== null` is applied', async () => {
+    expect(await text(...cases('  ').guard, STYLES[1])).toContain('o == null');
+    expect(await text(...cases('  ').guardString, STYLES[1])).toContain('a == null');
+  });
+});
+

@@ -78,9 +78,10 @@ export interface Suggestion {
   /** Identifiers introduced by renaming/substitution that must exist in the project or among Roslyn's candidates. */
   symbols?: string[];
   /**
-   * The only null comparisons in `text` are guards this source generated itself as plain "is the argument null?" checks, so either spelling
-   * (`is null` / `== null`) says the same thing and the user's habit may pick one. Never set for text that was copied or written by a model:
-   * there `==` may be an overloaded operator and the rewrite is not allowed without semantic proof.
+   * The only null comparisons in `text` are guards this source generated itself, and every guarded parameter has a type whose `==`
+   * cannot differ from `is null` (`object`, `string`, arrays — see `nullCompareIsPlain`), so the user's habit may pick the spelling.
+   * Not set for any other type (a user-defined `operator ==` is not visible to the index) and never for text that was copied or
+   * written by a model: the rewrite is not allowed without semantic proof.
    */
   generatedNullGuard?: boolean;
   /** Filled by the orchestrator. */

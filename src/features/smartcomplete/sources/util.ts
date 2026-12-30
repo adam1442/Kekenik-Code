@@ -29,6 +29,16 @@ export function guardable(p: Param, ctx: CompletionContext): boolean {
   return true;
 }
 
+/**
+ * True when `x == null` cannot behave differently from `x is null` for a parameter of this type: `object`, `string` and arrays have no
+ * user-defined `==`. For any other type the answer is "not proven" — the project index does not record `operator ==`, and a type from
+ * a referenced assembly is not in it at all — so the caller must not rewrite `is null` into `== null` (SC-10).
+ */
+export function nullCompareIsPlain(type: string): boolean {
+  const t = type.trim();
+  return /^(?:System\.)?(?:object|string|Object|String)$/.test(t) || /^[\w.<>,\s?]+(?:\[,*\])+$/.test(t);
+}
+
 export const isEmptyBody = (ctx: CompletionContext): boolean => !!ctx.member && ctx.member.bodyBefore.trim() === '' && ctx.text.slice(ctx.offset, ctx.member.bodyClose).trim() === '';
 
 /** Joins lines; every line after the first gets `indent`. */

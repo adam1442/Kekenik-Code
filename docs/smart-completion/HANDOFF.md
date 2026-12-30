@@ -480,3 +480,48 @@ Benchmark (sandbox, while another `vitest` was running, so slower than the table
 
 ### CI of round 3
 Code head `063450b`: pull-request run **52759220408** — all 8 jobs green (`tsc`/`vitest` in `linux`, `rust tests (windows)` incl. live engine tests, `ai engine smoke (windows)`, `windows`, `desktop-preview`, both `fixture accuracy`, `lint-workflows`). The *push* run of the same commit (52759214289) failed once in `linux` → `ProfilerHost xUnit` → `CpuAccuracyTests.CpuRatio_splits_75_25…(net10.0)`: the known flaky profiler fixture test (hot-spot rows contain `System.Private.CoreLib` frames), unrelated to this branch; the same commit passed it in the PR run, and the failed job was re-run. Preview build for manual testing: artifact **`KekenikCode-preview-windows-x64`** of run 52759220408 (https://github.com/adam1442/Kekenik-Code/actions/runs/52759220408). Docs-only commits after `063450b` do not change code.
+
+---
+
+## Round 4: external report SC-01 … SC-24 (verification of the previous agent's work + one follow-up)
+
+**State found.** The report is pinned to `07a6c5f`. `agent/smart-completion` had moved on to `fe3e722` (9 commits of "round 3", none touching an SC item except the quick A→B→C switch guard, which SC-06 extends). A previous agent had already fixed **all 24 ids** in 13 commits on `agent/smart-completion-fixes` (based on `fe3e722`) and ran out of limits before reporting; nothing was written down. This round did **not** rewrite that work. It re-verified it:
+
+| Check | Result |
+|---|---|
+| `git merge-base --is-ancestor 07a6c5f origin/agent/smart-completion-fixes` | yes (nothing was rebased away) |
+| SC-01 against the installed Monaco **0.58.0** (`suggestController.js`) | `onWillInsertSuggestItem` exists, `onDidSelect` is on the widget, not on the controller; the fix uses the LSP adapter's accept commands instead of either |
+| SC-24: `ram_contract.json` (30 rows) recomputed independently with the Rust integer formula | 0 mismatches; the old panel number of the report (870 310 360) and the gate number (1 075 602 300) both reproduce |
+| New acceptance suites (16 files) run against the pinned base `07a6c5f` | they **fail there** (132 failed tests; all 16 files fail, `actionsPolicy` / `ramContract` already at import / read because the code they test does not exist) — so they test the wanted behaviour, not the defect. A few failures in `garbage` / `pathological` / `stress` belong to round-3 work, not to an SC id |
+| `tsc --noEmit` | clean |
+| `vitest run` (whole repo) on the previous agent's head | **1 failure** the previous agent had not seen: `tests/registries.golden.test.ts` (SC-20 changed the default and the text of `ai.local.langXaml`). Golden regenerated with `KK_WRITE_GOLDEN=1`; the diff is exactly those two fields |
+
+**Found and fixed in this round (SC-10, follow-up).** `GuardSource` marked every snippet it generates with `generatedNullGuard: true`, which lets the style turn `if (p is null)` into `if (p == null)`. That flag was an *assumption*, not a proof: the project index skips `operator` members (`parserMembers.ts`), so "the type has no custom `==`" is unknowable for a user type or a type of a referenced assembly. The flag is now set only when every guarded parameter is `object`, `string` or an array (`nullCompareIsPlain` in `sources/util.ts`); any other type keeps the neutral `is null`. Tests: `ghost.styles.test.ts` (new describe "SC-10 … generated guards"), two existing witnesses in `ghost.core.test.ts` that had locked the unproven `== null` for `Order order` were changed to expect `is null`.
+
+**Per id (code → test).**
+
+| Id | What the code does now | Acceptance test |
+|---|---|---|
+| SC-01 | accept is reported from the LSP adapter's commands (`kk.lsp.completionAccepted`, `…Plain` for items without finishing logic; server command kept); ranking off → no event | `lsp/adapters/__tests__/completionAccept.test.ts` (real Monaco) |
+| SC-02,03,05 | one `evict` removes a file from every structure (`CsIndex` included); active file re-indexed when not held (model id in the stamp); per-file n-gram share subtracted on update / removal | `indexLifecycle.test.ts` |
+| SC-04 | estimate covers declarations, names, XAML, n-grams; a changed `indexMemoryMb` is applied (shrinks, or rebuilds when it was capped). Labelled *estimate*, not heap | `indexLifecycle.test.ts` |
+| SC-06,07 | learning epoch (reset / switch), `switchSeq` so only the newest switch installs its project, reset is a synchronous in-memory boundary and removes files in the save chain | `engineEpoch.test.ts` |
+| SC-08 | `this.` is dropped only if the caller proves no shadowing (`memberNameUnshadowed`) — **no production caller does, so `this.use = no` currently has no effect**; that is the safe side | `styleSemantics.test.ts` |
+| SC-09 | rename follows references in all interpolation holes; uncertain holes ⇒ no rename | `styleSemantics.test.ts` |
+| SC-10 | `null.check` only with `nullEqualityProven`; guards: see above | `styleSemantics.test.ts`, `ghost.styles.test.ts` |
+| SC-11,12,13 | file limit per entry, stop / Power Save re-checked after every await, tracked timers; background reads use `decodeBytes` | `indexBuilder.test.ts` |
+| SC-14,15 | `Dispose()` only for sync-disposable (inherited walked), `?? throw` only for proven reference types | `repeatSemantics.test.ts` |
+| SC-16,20 | `appliesTo` before the cache, FIM template + both language flags in the fingerprint, late answer of a switched-off source dropped; XAML switch hidden / off | `modelCache.test.ts`, `xamlSetting.test.ts` |
+| SC-17,18 | `ActionEnv.autoStart` is the single start policy, re-checked after every await; test honours Cancel at every stage | `actionsPolicy.test.ts` |
+| SC-19,23 | tokenizer reports where it failed and the state is kept across lines; generic method headers parsed | `contextState.test.ts` |
+| SC-21 | member lists bound to model id and to the text outside the caret line | `membersIdentity.test.ts` |
+| SC-22 | `disposed` flags, a late `listen` is released at once and exactly once; panel registrations independent | `listenerLifecycle.test.ts` |
+| SC-24 | one formula (`requiredFreeRamBytes`), shared `ram_contract.json` tested in TS and in Rust, panel warns below the gate | `ramContract.test.ts`, Rust test in `sys.rs` |
+
+**Not run, not claimed.**
+* Windows / Tauri desktop UI, a real model, a real `llama-server` (SC-17, 18, 22, 24 and the acceptance of SC-01 in the desktop UI): rows 25–28 were added to the Smart Completion table of `docs/WINDOWS_TEST_CHECKLIST.md` for exactly these.
+* **Rust**: no toolchain in this environment. `ram_gate_matches_the_shared_contract_table` in `src-tauri/src/ai/sys.rs` was written and reviewed, never compiled or run — run `cargo test ai::sys`.
+* **C# compilation / behaviour**: SC-08, 10, 14, 15 ask for a test that compiles the generated C#; only the text transformations are tested here (Node). The semantic claims rest on the C# specification, not on a compiler run.
+* SC-04: limits were not measured on the target hardware; the number in the UI is an estimate of retained data, never a heap figure.
+* SC-21: no UI path exercises it (the post-dot list is suppressed by `isPostfixPending`); it is a latent-contract fix with a unit test, as the report says.
+

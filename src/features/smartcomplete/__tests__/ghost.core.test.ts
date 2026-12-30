@@ -72,15 +72,15 @@ describe('orchestrator: three user styles for the same guard clause', () => {
     const [s] = await run(ALLMAN);
     expect(s.text).toBe('if (order is null)\n        {\n            throw new ArgumentNullException(nameof(order));\n        }\n        if (note is null)\n        {\n            throw new ArgumentNullException(nameof(note));\n        }');
   });
-  it('K&R + `== null` + 2-space indent', async () => {
+  it('K&R + 2-space indent: braces follow the file; `Order` is a user type, so `is null` is kept (SC-10: no proof that its `==` is not overloaded)', async () => {
     const [s] = await run(KR, 's2');
-    expect(s.text).toContain('if (order == null) {');
+    expect(s.text).toContain('if (order is null) {');
     expect(s.text).toContain('throw new ArgumentNullException(nameof(order));');
-    expect(s.text).not.toContain('is null');
+    expect(s.text).not.toContain('== null');
   });
-  it('compact one-line guards', async () => {
+  it('compact one-line guards (the null-check form stays `is null` for the user type, SC-10)', async () => {
     const [s] = await run(COMPACT);
-    expect(s.text.split('\n')[0]).toMatch(/^if \(order == null\) throw new ArgumentNullException\(nameof\(order\)\);/);
+    expect(s.text.split('\n')[0]).toMatch(/^if \(order is null\) throw new ArgumentNullException\(nameof\(order\)\);/);
   });
   it('no style evidence → left exactly as generated', async () => {
     const [s] = await run(null);

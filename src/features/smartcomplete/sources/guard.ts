@@ -1,5 +1,5 @@
 import type { CompletionContext, Suggestion, SuggestionSource } from '../ghost/types';
-import { escapeRe, guardable, joinLines } from './util';
+import { escapeRe, guardable, joinLines, nullCompareIsPlain } from './util';
 
 const GUARD_LINE = /^(?:if\s*\(|throw\b|\{|\}|\/\/|ArgumentNullException\.|ArgumentException\.|ArgumentOutOfRangeException\.|.*\?\?\s*throw\b|.*nameof\()/;
 /** Everything before the caret in the body is guard-clause material (so the caret is at "the end of the guards"). */
@@ -48,8 +48,11 @@ export class GuardSource implements SuggestionSource {
       }
       return { lines: out, pattern };
     };
-    const all = lines(todo.slice(0, 4));
-    yield { text: joinLines(all.lines, ctx.indent), sourceId: this.id, pattern: all.pattern, confidence, generatedNullGuard: true };
-    if (todo.length > 1) { const one = lines(todo.slice(0, 1)); yield { text: joinLines(one.lines, ctx.indent), sourceId: this.id, pattern: one.pattern, confidence: confidence - 0.03, generatedNullGuard: true }; }
+    // The style may turn `is null` into `== null` only when that cannot change the meaning for *every* guarded parameter (SC-10).
+    const plain = (ps: typeof todo): boolean => ps.every((p) => nullCompareIsPlain(p.type));
+    const first = todo.slice(0, 4);
+    const all = lines(first);
+    yield { text: joinLines(all.lines, ctx.indent), sourceId: this.id, pattern: all.pattern, confidence, generatedNullGuard: plain(first) };
+    if (todo.length > 1) { const one = lines(todo.slice(0, 1)); yield { text: joinLines(one.lines, ctx.indent), sourceId: this.id, pattern: one.pattern, confidence: confidence - 0.03, generatedNullGuard: plain(todo.slice(0, 1)) }; }
   }
 }
