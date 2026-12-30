@@ -30,6 +30,9 @@ let settingsOff: (() => void) | null = null;
 let ghost: GhostRuntime | null = null;
 let ghostLoad: { dispose(): void } | null = null;
 let ghostGen = 0;
+/** Ghost runtimes that are still saving their data. Off → on must not start a new runtime (which reads that data) before they are done. */
+const ghostStops = new Set<Promise<void>>();
+const settleGhostStops = (): Promise<unknown> => Promise.allSettled([...ghostStops]);
 let ghostEnv: { fs: Awaited<typeof platformReady>['fs']; sources: EngineSources } | null = null;
 const ctxByItem = new WeakMap<object, RankContext>();
 
@@ -110,7 +113,11 @@ function teardownGhost(): void {
   setCandidateSink(null);
   const g = ghost;
   ghost = null;
-  if (g) void g.stop();
+  if (g) stopGhost(g);
+}
+function stopGhost(g: GhostRuntime): void {
+  const p: Promise<void> = g.stop().catch(() => undefined).finally(() => { ghostStops.delete(p); });
+  ghostStops.add(p);
 }
 function applyGhost(s: SmartSettings): void {
   if (!s.ghostText || !engine || !ghostEnv) { teardownGhost(); return; }
@@ -121,16 +128,18 @@ function applyGhost(s: SmartSettings): void {
   ghostLoad = onMonacoLoaded((monaco: typeof M) => {
     void (async () => {
       const rt = await import('./ghost/runtime');
+      await settleGhostStops(); // an older runtime may still be writing `behavior.json`
       if (gen !== ghostGen || engine !== eng) return;
       const g = await rt.GhostRuntime.start({
         monaco, engine: eng, storage: eng.storage, sources: env.sources, settings: getSmartSettings,
         powerSave: () => useSettings.getState().values['system.powerSave'] === true,
         fs: env.fs,
         noteInsertion: (model, text, a, b) => noteInsertion({ id: model.id, getVersionId: () => model.getVersionId(), getLineContent: (l) => model.getLineContent(l) }, text, a, b),
-        onCandidates: (sink) => setCandidateSink(sink),
+        // a superseded runtime (switched off / on while it was starting) must neither install nor wipe the sink of the current one
+        onCandidates: (sink) => { if (gen === ghostGen) setCandidateSink(sink); },
         extraSources: aiExtraSources,
       });
-      if (gen !== ghostGen) { void g.stop(); return; }
+      if (gen !== ghostGen) { stopGhost(g); return; }
       ghost = g;
     })().catch((e) => { eng.lastError = `Ghost text could not start: ${e instanceof Error ? e.message : String(e)}`; });
   });
@@ -207,6 +216,7 @@ async function teardown(): Promise<void> {
   clearProtectedLines();
   const eng = engine;
   engine = null;
+  await settleGhostStops();
   if (eng) await eng.stop();
   useSmartStatus.setState({ state: 'off', engineAllowed: false, message: null });
 }
