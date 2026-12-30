@@ -44,10 +44,11 @@ function fakeMonaco() {
   return { monaco, providers, editors, model };
 }
 
-const noSubs = (): { sources: EngineSources; live: () => number } => {
+const noSubs = (): { sources: EngineSources; live: () => number; saved: ((e: { path: string; languageId: string; getText(): string }) => void)[] } => {
   let n = 0;
+  const saved: ((e: { path: string; languageId: string; getText(): string }) => void)[] = [];
   const sub = () => { n++; return () => { n--; }; };
-  return { sources: { currentRoot: () => undefined, onDocOpened: sub, onDocSaved: sub, onWorkspace: sub }, live: () => n };
+  return { sources: { currentRoot: () => undefined, onDocOpened: sub, onDocSaved: (cb) => { saved.push(cb); return sub(); }, onWorkspace: sub }, live: () => n, saved };
 };
 
 describe('GhostRuntime + Monaco adapter', () => {
@@ -59,7 +60,7 @@ describe('GhostRuntime + Monaco adapter', () => {
     const { GhostRuntime } = await import('../ghost/runtime');
     const fs = memFs();
     const m = fakeMonaco();
-    const { sources, live } = noSubs();
+    const { sources, live, saved } = noSubs();
     const hooks = new Set<() => void | Promise<void>>();
     let sink: ((l: string[]) => void) | null = null;
     const noted: unknown[][] = [];
@@ -69,7 +70,7 @@ describe('GhostRuntime + Monaco adapter', () => {
       settings: () => settings, powerSave: () => false, fs: { readDir: async () => [], readBytes: async () => new Uint8Array() },
       noteInsertion: (...a) => { noted.push(a); }, onCandidates: (s) => { sink = s; },
     });
-    return { rt, m, fs, live, noted, hooks, sink: () => sink };
+    return { rt, m, fs, live, noted, hooks, saved, sink: () => sink };
   }
   const call = async (m: ReturnType<typeof fakeMonaco>, text: string, line: number, col: number, over: Record<string, unknown> = {}) => {
     const prov = m.providers[0].p;
@@ -213,6 +214,19 @@ describe('GhostRuntime + Monaco adapter', () => {
     expect(rt.orchestrator.resources()).toEqual({ timers: 0, inflight: 0, cached: 0 });
     expect((await call({ ...m, providers: [{ lang: 'csharp', p: m.providers[0]?.p ?? { provideInlineCompletions: async () => ({ items: [] }) } }] } as never, SRC, 5, 9)).res.items).toEqual([]);
   });
+  it('saving a C# or XAML file updates the project index incrementally (project mode only)', async () => {
+    const { rt, saved } = await start({ projectIndex: true });
+    expect(saved).toHaveLength(1);
+    const doc = (path: string, text: string) => ({ path, languageId: 'x', getText: () => text });
+    saved[0](doc('C:/p/MainViewModel.cs', 'public class MainViewModel { }'));
+    saved[0](doc('C:/p/MainView.xaml', '<Window x:Class="App.MainView" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"/>'));
+    expect(rt.index.hasSymbol('MainViewModel')).toBe(true);
+    expect(rt.index.stats()).toMatchObject({ files: 1, xaml: 1 });
+    await rt.stop();
+    const off = await start({ projectIndex: false });
+    expect(off.saved).toHaveLength(0); // no listener at all while only the current file is indexed
+    await off.rt.stop();
+  });
   it('switching "index the project" off frees the project index and keeps only the current file', async () => {
     const { rt, m } = await start({ projectIndex: true });
     rt.index.setCs('A.cs', 'class A { }');
@@ -275,6 +289,14 @@ describe('project index', () => {
     expect(ix.commandPattern()).toMatchObject({ type: 'RelayCommand', generic: true });
     ix.setCs('B.cs', 'public class B : INotifyPropertyChanged { protected void RaisePropertyChanged(string n) { } }\npublic class C : B { }');
     expect(ix.inpcFor(ix.typeNamed('C')[0])).toEqual({ kind: 'raiser', method: 'RaisePropertyChanged' });
+  });
+  it('when several command classes coexist the one used by most properties wins (not the first found)', () => {
+    const ix = new ProjectIndex({ maxBytes: 1e8 });
+    ix.setCs('A.cs', 'public class RelayCommand : ICommand { }\npublic class DelegateCommand<T> : ICommand { }');
+    ix.setCs('B.cs', 'public class OneVm { public DelegateCommand<string> AddCommand { get; } public DelegateCommand<int> DelCommand { get; } public RelayCommand OpenCommand { get; } }');
+    expect(ix.commandPattern()).toEqual({ type: 'DelegateCommand', generic: true, asyncType: null });
+    ix.setCs('C.cs', 'public class TwoVm { public RelayCommand A1Command { get; } public RelayCommand A2Command { get; } public RelayCommand A3Command { get; } }');
+    expect(ix.commandPattern()).toMatchObject({ type: 'RelayCommand', generic: false });
   });
 });
 

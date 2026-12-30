@@ -130,7 +130,13 @@ export class GhostRuntime {
       });
       this.builder.start();
       this.subs.push(
-        sources.onDocSaved((e) => { if (/\.cs$/i.test(e.path) && this.mode === 'project') { try { this.index.setCs(e.path, e.getText()); } catch { /* ignore */ } } }),
+        sources.onDocSaved((e) => {
+          if (this.mode !== 'project') return;
+          try {
+            if (/\.cs$/i.test(e.path)) this.index.setCs(e.path, e.getText());
+            else if (/\.xaml$/i.test(e.path)) this.index.setXaml(e.path, e.getText()); // view ↔ view-model links follow edits
+          } catch { /* index trouble must not surface */ }
+        }),
         sources.onWorkspace(() => { this.stopIndexing(); this.index.dispose(); this.index = this.newIndex(); this.lastIndexed.clear(); this.configure(); }),
       );
     }

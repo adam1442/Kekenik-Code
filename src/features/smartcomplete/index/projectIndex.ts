@@ -14,7 +14,7 @@ import { emptyGuard, extractExtras, extractXaml, NGRAM_ORDER, type Extras, type 
  */
 export type IndexState = 'empty' | 'building' | 'ready' | 'capped';
 export interface InpcPattern { kind: 'setter' | 'raiser' | 'reactive'; method: string }
-export interface CommandPattern { type: string; generic: boolean; asyncType: string | null; shape: 'ctor' | 'lazy' }
+export interface CommandPattern { type: string; generic: boolean; asyncType: string | null }
 
 const SETTERS = /^(SetProperty|Set|SetField|SetValue|SetAndNotify|SetAndRaise|Assign|SetIfChanged)$/;
 const RAISERS = /^(OnPropertyChanged|RaisePropertyChanged|NotifyPropertyChanged|RaisePropertyChange|OnPropertyChange|NotifyOfPropertyChange|FirePropertyChanged)$/;
@@ -146,26 +146,34 @@ export class ProjectIndex {
     return null;
   }
 
-  /** The command class and shape the project already uses (from existing `…Command` properties and command types). */
+  /**
+   * The command class the project already uses. When several coexist (RelayCommand + DelegateCommand) the one that is used
+   * by the most `…Command` properties wins (a declaration alone counts less); ties go to the first one found.
+   */
   commandPattern(): CommandPattern | null {
     return this.cached('cmd', () => {
-      let type = '';
-      let generic = false;
-      let asyncType: string | null = null;
-      let ctorInit = 0;
-      let lazy = 0;
+      const plain = new Map<string, number>();
+      const asyncs = new Map<string, number>();
+      const genericNames = new Set<string>();
+      const bump = (m: Map<string, number>, k: string, n: number): void => { m.set(k, (m.get(k) ?? 0) + n); };
       for (const t of this.cs.allTypes()) {
-        if (COMMAND_TYPES.test(t.name) && t.kind !== 'interface') { if (!/^Async/.test(t.name)) { type ||= t.name; generic ||= t.generics.length > 0; } else asyncType ||= t.name; }
+        if (COMMAND_TYPES.test(t.name) && t.kind !== 'interface') {
+          bump(/^Async/.test(t.name) ? asyncs : plain, t.name, 1);
+          if (t.generics.length > 0) genericNames.add(t.name);
+        }
         if (t.kind !== 'class') continue;
-        for (const m of t.members) if ((m.kind === 'property' || m.kind === 'field') && /Command$/.test(m.name) && m.source === 'declared') {
+        for (const m of t.members) {
+          if ((m.kind !== 'property' && m.kind !== 'field') || !/Command$/.test(m.name) || m.source !== 'declared') continue;
           const tn = m.type.replace(/<.*$/, '');
-          if (COMMAND_TYPES.test(tn)) { type ||= tn; if (/^Async/.test(tn)) asyncType ||= tn; }
-          if (m.kind === 'property') { if (m.canWrite) ctorInit++; else ctorInit++; }
+          if (!COMMAND_TYPES.test(tn)) continue;
+          bump(/^Async/.test(tn) ? asyncs : plain, tn, 3);
+          if (m.type.includes('<')) genericNames.add(tn);
         }
       }
-      void lazy;
+      const best = (m: Map<string, number>): string | null => { let r: string | null = null; let n = 0; for (const [k, v] of m) if (v > n) { r = k; n = v; } return r; };
+      const type = best(plain);
       if (!type) return null;
-      return { type, generic, asyncType, shape: ctorInit >= 0 ? 'ctor' : 'lazy' };
+      return { type, generic: genericNames.has(type), asyncType: best(asyncs) };
     });
   }
 

@@ -3,6 +3,7 @@ import { platformReady } from '@/app/services';
 import { useSetting } from '@/features/settings/api';
 import { notify } from '@/state/notifications.store';
 import { Button } from '@/ui/Button';
+import { GhostStats } from './GhostStats';
 import { useSmartStatus } from './statusStore';
 import { DIM_KEYS, DIM_TITLES, OPTION_TITLES, decide, GLOBAL_THRESHOLD, PROJECT_THRESHOLD, type StyleProfile } from './style/model';
 
@@ -43,6 +44,7 @@ export default function SmartCompletionPage() {
   const [bridge, setBridge] = useState<Bridge | null>(null);
   const [tick, setTick] = useState(0);
   const [showStyle, setShowStyle] = useState(false);
+  const [showGhost, setShowGhost] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
@@ -75,6 +77,7 @@ export default function SmartCompletionPage() {
       {snap?.lastError && <div className="st-note" style={{ borderLeft: '3px solid var(--warn, #cca700)', padding: '4px 8px' }}>{snap.lastError}</div>}
       <div className="st-toolbar">
         <Button disabled={!eng} onClick={() => { setShowStyle((v) => !v); setTick((t) => t + 1); }}>{showStyle ? 'Hide learned style' : 'View learned style'}</Button>
+        <Button disabled={!eng} onClick={() => { setShowGhost((v) => !v); setTick((t) => t + 1); }}>{showGhost ? 'Hide ghost text statistics' : 'Ghost text statistics'}</Button>
         <Button disabled={!eng} variant={confirmReset ? 'danger' : 'default'} onClick={() => {
           if (!confirmReset) { setConfirmReset(true); setTimeout(() => setConfirmReset(false), 4000); return; }
           setConfirmReset(false);
@@ -82,6 +85,7 @@ export default function SmartCompletionPage() {
         }}>{confirmReset ? 'Click again to reset everything' : 'Reset learned data'}</Button>
         <Button disabled={!eng} onClick={() => void exportStyle()}>Export…</Button>
       </div>
+      {showGhost && eng && <GhostStats ghost={bridge?.getGhost() ?? null} />}
       {showStyle && snap && (
         <div>
           <div className="st-note">{snap.learned ? `Accepted suggestions remembered: ${snap.acceptedItems}. A habit is applied only when the evidence is clear; .editorconfig rules, then the current file, then this project, then your global profile decide.` : 'Nothing learned yet — write some C# and save.'}</div>
