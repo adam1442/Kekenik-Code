@@ -1,6 +1,19 @@
 {
   "actions": [
     {
+      "id": "ai.chat.new",
+      "title": "New AI Chat",
+      "category": "AI"
+    },
+    {
+      "id": "ai.chat.toggle",
+      "title": "AI Chat",
+      "category": "Tool Windows",
+      "defaultKeys": [
+        "Ctrl+Alt+I"
+      ]
+    },
+    {
       "id": "app.about",
       "title": "About",
       "category": "Help",
@@ -5903,6 +5916,17 @@
       "anchor": "bottom",
       "stripeGroup": "bottom",
       "defaultSize": 240
+    },
+    {
+      "id": "ai-chat",
+      "title": "AI Chat",
+      "category": "Code",
+      "icon": "chat",
+      "anchor": "right",
+      "stripeGroup": "top",
+      "defaultSize": 360,
+      "defaultVisible": true,
+      "description": "Ask about your code (Ctrl+Alt+I)."
     }
   ],
   "statusBarWidgets": [
@@ -6128,6 +6152,22 @@
       "scope": "app",
       "description": "Adds “Startup Profiler” to Help and the status-bar menu; marks are always recorded.",
       "group": "Diagnostics"
+    },
+    {
+      "key": "ai.chat.fontSize",
+      "type": "number",
+      "default": 13,
+      "min": 11,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "scope": "app",
+      "title": "Chat font size",
+      "description": "Text size of the AI chat panel.",
+      "category": [
+        "AI",
+        "Chat"
+      ]
     },
     {
       "key": "ai.local.context",
