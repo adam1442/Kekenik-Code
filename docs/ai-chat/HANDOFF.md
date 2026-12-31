@@ -213,7 +213,7 @@ No new Tauri command and **no Rust change**: files, git and settings go through 
 - [x] Tools on `ToolRegistry` + agent loop (step / token / time caps, stop, approval)
 - [x] Store + UI: mode picker, live steps, diff review, Revert turn, Apply handler
 - [x] Diagnostics follow-up (max 2 rounds), style profile
-- [ ] Inline chat Ctrl+I
+- [x] Inline chat Ctrl+I
 - [ ] Tests, docs
 
-**Exact next step:** inline chat (Ctrl+I), see the panel in a browser, review, docs.
+**Exact next step:** see the panel in a browser, review the Rust and security edges, docs.

@@ -9,8 +9,14 @@ for (const [mode, id, title] of [['add', 'ai.chat.addSelection', 'Add to AI Chat
   registerAction({ id, title, category: 'AI', run: () => askFromEditor(mode) });
 }
 
+registerAction({
+  id: 'ai.chat.inline', title: 'Inline AI Edit', category: 'AI', defaultKeys: ['Ctrl+I'], when: 'editorFocus',
+  run: async () => (await import('../agent/inlineWidget')).openInlineChat(),
+});
+
 registerEditorMenuContributor((ed) => [
   menuSeparator('ai'),
+  { id: 'ai-inline', label: 'Edit with AI (inline)', run: () => void import('../agent/inlineWidget').then((m) => m.openInlineChat()) },
   { id: 'ai-add', label: 'Add to AI Chat', run: () => askFromEditor('add', ed) },
   { id: 'ai-explain', label: 'Explain with AI', run: () => askFromEditor('explain', ed) },
   { id: 'ai-fix', label: 'Fix with AI', run: () => askFromEditor('fix', ed) },

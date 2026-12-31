@@ -16,6 +16,15 @@
       "category": "AI"
     },
     {
+      "id": "ai.chat.inline",
+      "title": "Inline AI Edit",
+      "category": "AI",
+      "defaultKeys": [
+        "Ctrl+I"
+      ],
+      "when": "editorFocus"
+    },
+    {
       "id": "ai.chat.new",
       "title": "New AI Chat",
       "category": "AI"
