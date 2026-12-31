@@ -262,6 +262,16 @@ describe('auto routing against a fake server', () => {
     expect(await router.check('kilo', signal)).toMatchObject({ state: 'ok', models: 2 });
   });
 
+  it('offline: no service reachable parks nothing, so the next message goes through at once', async () => {
+    const drop = (_q: unknown, res: import('node:http').ServerResponse) => { res.destroy(); };
+    server.handlers.a = drop;
+    server.handlers.b = drop;
+    const { router } = setup();
+    for (let i = 0; i < 3; i++) await expect(collect(router)).rejects.toThrow(/internet connection/);
+    server.handlers.a = ok('back');
+    expect(textOf(await collect(router))).toBe('back');
+  });
+
   it('the circuit breaker backs off longer every time and resets after a success', async () => {
     server.handlers.a = fail(500);
     server.handlers.b = ok('b');

@@ -280,6 +280,7 @@ export class AutoRouter {
     const estimate = estimateTokens(JSON.stringify(req.messages) + (req.tools ? JSON.stringify(req.tools) : ''));
     const attempts: Attempt[] = [];
     let sent = 0;
+    const unreached: Candidate[] = [];
     for (let i = 0; i < list.length; i++) {
       const c = list[i]!;
       if (sent >= (this.opts.maxAttempts ?? 8)) break;
@@ -297,6 +298,14 @@ export class AutoRouter {
       const outcome = yield* this.attempt(c, req, key, estimate, announce, next, signal);
       if (outcome.ok || outcome.shown) return;
       attempts.push({ id, reason: outcome.reason });
+      if (outcome.reason === 'network') unreached.push(c);
+    }
+    // Several different services that all cannot be reached means our connection is down: none of them is at fault,
+    // so none stays parked (retrying while offline would otherwise back every model off for hours).
+    if (unreached.length === sent && new Set(unreached.map((c) => c.provider)).size > 1) {
+      for (const c of unreached) this.quota.release(c);
+      await this.save();
+      throw new RouterError('Cannot reach any AI provider. Check your internet connection or AI \u25b8 Network, then send again.', attempts);
     }
     const summary = attempts.slice(0, 8).map((a) => `${a.id}: ${a.reason}`).join('; ');
     throw new RouterError(`Every available model is out of quota or failing right now (${summary}).`, attempts);

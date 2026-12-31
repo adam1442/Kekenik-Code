@@ -178,6 +178,11 @@ export class Quota {
     return { requestsToday: used.req, tokensToday: used.tok, requestsPerDay: lim.rpd, tokensPerDay: lim.tpd, parked };
   }
 
+  /** Take a penalty back: the failure turned out not to be this model's fault. */
+  release(c: Candidate): void {
+    delete this.state.parked[this.keys(c).model];
+  }
+
   /** The user changed a key or the settings of a provider: give it another chance. */
   unpark(provider: string): void {
     for (const k of Object.keys(this.state.parked)) if (k === provider || k.startsWith(`${provider}/`)) delete this.state.parked[k];
