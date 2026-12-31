@@ -297,3 +297,15 @@ real provider and Roslyn.
 
 **Exact next step:** the last agent runs CI, then on Windows: enter a real key, Test, send a message, compare the Usage page
 with the provider's own dashboard, try Delete all AI data.
+
+## Agent 7 — review, green CI, portable build (in progress; no merge, no PR)
+
+- [ ] Review: secrets (code, logs, git history)
+- [ ] Review: writes outside the app folder; llama / xray process cleanup
+- [ ] Review: offline, failover, Persian, ghost text
+- [ ] CI: non-blocking smoke test of keyless providers
+- [ ] docs/WINDOWS_TEST_CHECKLIST.md (Persian)
+- [ ] `ci-check.yml` green (workflow_dispatch, ref=chat/ai-assistant)
+- [ ] `build-windows-portable.yml` green on the same commit; artifact checked
+
+**Exact next step:** run the review, then dispatch ci-check.
