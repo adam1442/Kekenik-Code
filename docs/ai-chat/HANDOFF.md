@@ -177,6 +177,30 @@ contracts above; the last agent runs CI.
 - [x] Editor integration: context menu, lightbulb, Problems, build, debugger exception, binding errors
 - [x] Project awareness: solution map, symbols, View ↔ ViewModel, related search; token budget; "what will be sent"
 - [x] Versioned editable system prompt, TFM / LangVersion, knowledge pack
-- [ ] Tests, 15 evaluation questions, docs, EXTENDING fix
+- [x] Tests, 15 evaluation questions, docs (EXTENDING already said DPAPI; context section added)
 
-**Exact next step:** tests of the editor entry points, review pass, docs (evaluation questions, EXTENDING fix).
+### Contracts
+No new Tauri command and **no Rust change**: files, git and settings go through the existing platform services.
+* `src/features/ai/refs/` — `parse.ts` (pure), `resolve.ts` (`RefHost`, `collect`), `host.ts` (the app), `suggest.ts`.
+* `src/features/ai/security/secrets.ts` — `isSecretPath`, `parseAiIgnore`, `redact`. **Every new way of sending text must use it.**
+* `src/features/ai/project/` — `budget.ts` (`planRequest`: the request and the preview), `awareness.ts`.
+* `src/features/ai/dotnet/` — `prompt.ts`, `target.ts` (TFM / LangVersion), `knowledge.ts`.
+* `chat/compose.ts` builds the request; `chat/ask.ts` `askAi({mode: add|fix|explain, details?, label?, path?, line?, endLine?, code?})`
+  is the entry point from any panel; `chat/entryPoints.ts` (loaded at start-up) registers actions `ai.chat.addSelection|explain|fix`,
+  the context menu, the lightbulb command `kk.ai.ask`.
+* `ChatAttachment.kind` gained folder, symbol, errors, solution, git-diff, terminal, error; `auto`, `redactions` are optional
+  (old chats load unchanged). KeyValueStore key `ai.chat.systemPrompt` = `{version, text}`. Workspace file `.aiignore`.
+* `ChatDeps.collect` / `ChatDeps.plan` and `ChatServices.host` are optional (tests leave them out).
+
+### For agent 5 (edits)
+* The model sees `«redacted»` in place of secrets. **Refuse or flag an edit that contains it**, or applying would overwrite the
+  real value. *Insert* and *New file* do not check this yet.
+* Apply still waits for `registerApplyHandler`; `insideRoot` / `findFile` in `refs/resolve.ts` resolve the untrusted `pathHint`.
+
+### Verification
+* `npx tsc --noEmit` clean; `npx vitest run src/features/ai tests/registries.golden.test.ts`: 375 passed (golden updated:
+  3 actions). Last full run had only the two failures fixed afterwards.
+* **Not** verified: the running Windows app (context menu, lightbulb, drag and drop in WebView2, terminal and git capture,
+  Roslyn symbols), the look of the new UI in a browser, `vite build` (out of memory here), a real model (EVALUATION.md).
+
+**Exact next step (next agent):** agent 5 builds edits on `registerApplyHandler`; the last agent runs CI.

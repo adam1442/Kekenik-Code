@@ -48,6 +48,9 @@ add an entry to `src-tauri/src/ai/remote/providers.json` (built in) or `data/ai/
 * Code leaves the machine only for providers the user switched on (`enabled: true`; off by default, checked again in Rust).
 * `engineAllowed` concerns only the *local* engine.
 
+**Chat context** (references, project facts, budget, redaction) is built in `src/features/ai/{refs,project,security,dotnet}`
+and does not use `ContextSource` (that one is timed for ghost text). Contracts: docs/ai-chat/HANDOFF.md.
+
 ## Adding MCP — **not implemented**
 
 An MCP server is a source of `AiTool`s (and `ContextSource`s for resources). The adapter spawns the server from Rust (stdio, same Job Object / no-window rules as `server.rs`), lists its tools, and registers each as an `AiTool` with `requiresApproval: true` and the server's JSON schema as `inputSchema`. The router and the chat task need no change; only `ToolRegistry` gets entries. Remote (HTTP) MCP servers follow the external-API rules above.
