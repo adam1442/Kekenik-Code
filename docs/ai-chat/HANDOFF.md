@@ -13,17 +13,29 @@ The whole app's Rust has **not** been compiled yet (see "Verification").
 
 **Exact next step (agent 2):** build the chat panel on `createRemoteAi()` (lazy import). Nothing is wired into the UI or `startAi` yet.
 
-## Agent 2 — network, proxy, Built-in Xray, Connection Doctor (in progress)
+## Agent 2 — network, proxy, Built-in Xray, Connection Doctor (done)
 
 Earlier agent-2 commits (16d1e9c..edcdb6a) were removed on the owner's request by a revert commit; this is a fresh implementation.
+Contracts (commands, events, `network.json`): **NETWORK.md**.
 
-- [ ] Verify: ureq SOCKS5 DNS behaviour, Xray release + SHA-256, Xray config format
-- [ ] Rust `src-tauri/src/ai/network/`: config, link/subscription/JSON parser, DPAPI profile store, Xray install + process, probe, commands
-- [ ] Routing: per-provider Auto / Always proxy / Never (TS router + Rust enforcement)
-- [ ] Settings page `AI ▸ Network` + Connection Doctor
-- [ ] Tests (parser, routing, Doctor) and docs (NETWORK.md, THIRD-PARTY, EXTENDING)
+- [x] Verified: ureq SOCKS5 remote DNS; Xray v26.12.31 SHA-256; config forms against the real binary
+- [x] Rust `src-tauri/src/ai/network/`: config, parser, DPAPI server store, Xray install + process, probe, commands
+- [x] Routing: Auto / Always proxy / Never (`remote/route.ts` + Rust enforcement)
+- [x] Settings page `AI ▸ Network` + Connection Doctor
+- [x] Tests and docs
 
-Next step: verify external facts, then write the Rust modules.
+Verification
+* `npx tsc --noEmit` clean, `npx vitest run src/features/ai` green; full run green after the golden update (page added).
+* The whole Tauri app passes `cargo check --target x86_64-pc-windows-gnu` (includes agent 1's Rust, which had not been
+  compiled inside the app before). CI uses MSVC: not the same as a real build.
+* `cargo test --lib ai::` on Linux: green, plus the real-Xray test (every sample link accepted, SOCKS round trip by name).
+* Network modules built for Windows in a temporary harness and run under **Wine**: DPAPI round trip, pinned ZIP install,
+  real `xray.exe` round trip.
+* **Not** verified: real Windows 10 (DPAPI, no console window, Job Object kill, antivirus), the page inside the running app,
+  any real server / v2rayN / subscription, download from GitHub by the app itself.
+
+**For the chat panel:** use `createRemoteAi()` as before; routing needs nothing extra. A link to the settings page
+`['AI','Network']` fits "cannot reach provider" errors.
 
 ## How to use (TypeScript)
 
@@ -90,7 +102,7 @@ Files: `data/ai/providers.json`, `data/secrets/<id>.key`, `data/ai/usage/request
 * Failover on 429 (Retry-After / reset headers), 5xx, network, timeout (60 s first byte, 90 s silence, local 240 s), empty answer,
   removed model, 401/403 (whole provider), 402. 400/413/422 move on without penalty; "tools not supported" is remembered.
   At most 8 requests per message. Backoff 30 s, 2 min, 10 min, 1 h, 6 h.
-* With `proxy` set: direct first, proxy on 403 / connection failure (kept 6 h while it works). Without: system/env proxy.
+* Network route and proxy fallback: see NETWORK.md (a legacy `proxy` entry still works).
 * A conversation stays on its model for 2 h while that model is available.
 
 ## Verification

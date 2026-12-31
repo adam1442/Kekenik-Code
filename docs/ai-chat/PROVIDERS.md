@@ -33,4 +33,4 @@ Override anything in `data/ai/providers.json`.
 
 ## Not done on purpose
 * One key per service: a second key for the same https address is refused. No account rotation.
-* SOCKS proxies: the HTTP client is built without SOCKS; only `http://` proxies.
+* Proxies: direct / system / HTTP / SOCKS5 (remote DNS) / built-in Xray, with a policy per provider — see NETWORK.md.

@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Xray-core (not bundled)
+The built-in proxy of AI > Network runs the official, unmodified [XTLS/Xray-core](https://github.com/XTLS/Xray-core) release
+v26.12.31 (`Xray-windows-64.zip`), which the user downloads or imports into `data/tools/xray/`. Xray-core is licensed under the
+[Mozilla Public License 2.0](https://github.com/XTLS/Xray-core/blob/v26.12.31/LICENSE); the archive carries its own licence
+files (including the one of Wintun, which is not used). Source: the tag of the same name in that repository.
+
 ## rayegan
 The chat provider catalog, ranking, quota / circuit-breaker rules, failover logic and proxy fallback in `src/features/ai/remote/`
 and `src-tauri/src/ai/remote/providers.json` are adapted (rewritten in TypeScript / Rust; no code is run from it) from

@@ -127,6 +127,13 @@ Terminal
 The terminal is a real console (ConPTY): PowerShell 7, Windows PowerShell, cmd, Git Bash and WSL are detected automatically.
 Pick the default in Settings > Terminal.
 
+AI network (proxy)
+------------------
+Settings > AI > Network: direct, system proxy, a manual HTTP / SOCKS5 proxy (v2rayN: 127.0.0.1:10808) or the built-in Xray.
+Built-in Xray is the official XTLS/Xray-core release (MPL-2.0, not included): it is downloaded or imported from its ZIP into
+data\tools\xray. Only AI requests use it; Windows proxy settings and the registry are not changed. Server links are stored
+encrypted in data\secrets (they must be imported again after moving the folder to another PC or Windows account).
+
 Themes
 ------
   data\themes\<theme>\theme.json   one folder per theme (colors of the IDE, editor, per-language syntax, icon variant).
