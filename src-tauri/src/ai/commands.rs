@@ -92,6 +92,15 @@ impl AiState {
         lock(&self.jobs).remove(key);
     }
 
+    /// Cancels every job whose key starts with `prefix`.
+    pub(crate) fn cancel_jobs(&self, prefix: &str) {
+        for (key, flag) in lock(&self.jobs).iter() {
+            if key.starts_with(prefix) {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
     pub(crate) fn cancel_job(&self, key: &str) {
         if let Some(f) = lock(&self.jobs).get(key) {
             f.store(true, Ordering::Release);

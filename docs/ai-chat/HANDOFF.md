@@ -255,11 +255,11 @@ real provider and Roslyn.
 
 ## Agent 6 — usage report and settings (in progress)
 
-- [ ] Core: manual caps, provider order, master switch, temperature / token defaults, conversation id in the ledger
+- [x] Core: manual caps, provider order, master switch, temperature / token defaults, conversation id in the ledger
 - [ ] Usage maths (remaining / reset / Unknown / source labels), CSV and settings export without keys, tests
-- [ ] Rust: `ai_data_delete`, `conversation` field
-- [ ] Settings pages `AI ▸ Providers`, `AI ▸ Usage`, `AI ▸ General`
-- [ ] Status bar indicator
+- [x] Rust: `ai_data_delete`, `conversation` field
+- [x] Settings pages `AI ▸ Providers`, `AI ▸ Usage`, `AI ▸ General`
+- [x] Status bar indicator
 - [ ] Persian `docs/ai-chat/README.md`
 
-**Exact next step:** implement the core (`features/ai/remote`, `features/ai/usage`).
+**Exact next step:** tests for the usage maths and exports, review, Persian README, contracts.

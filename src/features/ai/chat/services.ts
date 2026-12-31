@@ -3,7 +3,13 @@
  * `createRemoteAi` only listens while a request runs. Tests replace them with `setChatServices` before mounting.
  */
 import { platform, platformReady } from '@/app/services';
+import { useSettings } from '@/state/settings.store';
 import { createRemoteAi, type RemoteAi } from '../remote';
+import { aiEnabled, autoContext, chatDefaults, defaultMode, dotnetKnowledge, historyMode } from '../general';
+import { publishStatus } from '../usage/publish';
+import { tauriIpc } from '../providers/local/tauriBackend';
+import { networkChanged } from '../remote/route';
+import { useAiStatus } from '../usage/status';
 import { appAgent } from '../agent/appHost';
 import { planApply } from '../agent/applyBlock';
 import type { AgentDeps } from '../agent/deps';
@@ -11,7 +17,7 @@ import { registerApplyHandler } from './apply';
 import { appHost } from '../refs/host';
 import { collect, type RefHost } from '../refs/resolve';
 import { composePlan } from './compose';
-import { MemoryChatStorage, TauriChatStorage } from './storage';
+import { MemoryChatStorage, TauriChatStorage, withRetention } from './storage';
 import { createChatStore } from './store';
 import type { ChatStorage } from './types';
 
@@ -20,6 +26,10 @@ export const PROMPT_KEY = 'ai.chat.systemPrompt';
 
 export interface ChatServices {
   ai(): RemoteAi;
+  /** Drops the providers: running requests are aborted; `close` = nothing is written any more. */
+  release?(close: boolean): Promise<void>;
+  /** Deletes every file of AI data (keys, chats, usage, provider and network settings). */
+  deleteData?(): Promise<void>;
   storage: ChatStorage;
   /** Providers the user agreed to send code to. */
   consent(): Promise<string[]>;
@@ -42,12 +52,41 @@ export async function missingConsent(s: ChatServices): Promise<string[]> {
 
 function realServices(): ChatServices {
   let ai: RemoteAi | null = null;
+  // Listens to the master switch only while the providers exist.
+  let unwatch: (() => void) | null = null;
+  const values = (): Record<string, unknown> => useSettings.getState().values;
+  const release = async (close: boolean): Promise<void> => {
+    const old = ai;
+    ai = null;
+    unwatch?.();
+    unwatch = null;
+    useAiStatus.setState({ status: null });
+    if (!old) return;
+    if (close) await old.router.close();
+    await old.dispose();
+  };
   const native = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   return {
     ai() {
-      return (ai ??= createRemoteAi());
+      if (ai) return ai;
+      const created: RemoteAi = createRemoteAi(undefined, {
+        enabled: () => aiEnabled(values()),
+        defaults: () => chatDefaults(values()),
+        onRequest: (info) => publishStatus(created.router, info),
+      });
+      ai = created;
+      unwatch = useSettings.subscribe((s) => {
+        if (aiEnabled(s.values)) return;
+        chatStore().getState().stop();
+        void release(false);
+      });
+      return created;
     },
-    storage: native ? new TauriChatStorage() : new MemoryChatStorage(),
+    release,
+    async deleteData() {
+      if (native) await tauriIpc().invoke('ai_data_delete');
+    },
+    storage: withRetention(native ? new TauriChatStorage() : new MemoryChatStorage(), () => historyMode(values())),
     async consent() {
       await platformReady;
       const saved = await platform().store.get<{ providers?: unknown }>(CONSENT_KEY);
@@ -92,11 +131,24 @@ export function chatStore(): ReturnType<typeof createChatStore> {
     get agent() {
       return chatServices().agent;
     },
+    defaultMode: () => defaultMode(useSettings.getState().values),
+    autoContext: () => autoContext(useSettings.getState().values),
     plan: (history, model) => {
       const s = chatServices();
-      return composePlan({ host: s.host, savedPrompt: async () => s.savedPrompt?.(), chain: async () => s.ai().router.chain(new AbortController().signal) }, history, model);
+      return composePlan({ host: s.host, knowledge: () => dotnetKnowledge(useSettings.getState().values), savedPrompt: async () => s.savedPrompt?.(), chain: async () => s.ai().router.chain(new AbortController().signal) }, history, model);
     },
   }));
+}
+
+/** Stops everything first, so that nothing is written again after the files are gone. */
+export async function deleteAllAiData(): Promise<void> {
+  const s = chatServices();
+  await chatStore().getState().reset();
+  await s.release?.(true);
+  await s.deleteData?.();
+  await s.setConsent([]);
+  await s.savePrompt?.(null);
+  networkChanged();
 }
 
 export function setChatServices(next: ChatServices | null): void {

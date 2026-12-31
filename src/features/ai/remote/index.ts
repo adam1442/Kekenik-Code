@@ -5,7 +5,7 @@
 import { AutoRouter, type ProviderStatus, type RouterOptions } from './router';
 import { RemoteChatProvider } from './provider';
 import { TauriRemoteBackend } from './tauriBackend';
-import type { ProviderDef, RemoteBackend, UsageRecord } from './types';
+import type { ProviderDef, RemoteBackend, UsageRecord, UserConfig } from './types';
 
 export * from './types';
 export { AutoRouter, RouterError, continuationMessages, type ProviderStatus } from './router';
@@ -50,6 +50,13 @@ export function createRemoteAi(backend: RemoteBackend = new TauriRemoteBackend()
     check: (id: string, signal: AbortSignal): Promise<ProviderStatus> => router.check(id, signal),
     usage: (sinceMs: number): Promise<UsageRecord[]> => backend.readUsage(sinceMs),
     clearUsage: () => backend.clearUsage(),
+    /** Replaces the user's file (provider order, import). */
+    async saveUser(change: (user: UserConfig) => UserConfig): Promise<void> {
+      await router.invalidate();
+      const { user } = await router.getConfig();
+      await backend.saveConfig(change(user));
+      await router.invalidate();
+    },
     dispose: () => provider.dispose(),
   };
 }

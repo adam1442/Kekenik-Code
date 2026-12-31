@@ -130,6 +130,7 @@ export function ProvidersView({ onDone, onLink }: { onDone(): void; onLink(url: 
       ))}
       <div className="chat-row chat-pad">
         <Button variant="primary" disabled={!ready} onClick={onDone}>Start chatting</Button>
+        <Button onClick={() => openSettings('AI ▸ Providers')}>All provider settings</Button>
         <Button onClick={() => openSettings('AI ▸ Network')}>Network settings</Button>
       </div>
     </div>

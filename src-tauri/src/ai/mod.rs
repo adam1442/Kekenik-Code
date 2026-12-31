@@ -32,5 +32,6 @@ pub mod provision;
 pub mod remote;
 pub mod server;
 pub mod sys;
+pub mod userdata;
 pub mod workspace;
 pub mod zipsafe;

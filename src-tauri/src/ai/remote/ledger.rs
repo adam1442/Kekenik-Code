@@ -19,6 +19,9 @@ pub struct UsageRecord {
     pub provider: String,
     pub model: String,
     pub request_id: String,
+    /// Hash of the conversation, never its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
     /// ok | failed | cancelled | interrupted
     pub status: String,
     /// Failover reason code (`rate-limited`, `empty`, ...), never free text.
@@ -42,6 +45,7 @@ pub fn validate(r: &UsageRecord) -> Result<(), String> {
         && token(&r.model, 200)
         && token(&r.request_id, 64)
         && token(&r.status, 20)
+        && r.conversation.as_deref().is_none_or(|s| token(s, 16))
         && r.reason.as_deref().is_none_or(|s| token(s, 40))
         && r.rate.len() <= 16
         && r.rate.iter().all(|(k, v)| (k == "retry-after" || k.starts_with("x-ratelimit-")) && k.len() <= 64 && v.len() <= 64);
@@ -128,7 +132,7 @@ mod tests {
     use super::*;
 
     fn rec(ts: u64) -> UsageRecord {
-        UsageRecord { ts, provider: "groq".into(), model: "m".into(), request_id: "r1".into(), status: "ok".into(), reason: None, http_status: Some(200), input_tokens: Some(3), output_tokens: Some(4), input_estimated: false, output_estimated: true, ttft_ms: Some(5), duration_ms: Some(9), rate: BTreeMap::new() }
+        UsageRecord { ts, provider: "groq".into(), model: "m".into(), request_id: "r1".into(), conversation: Some("1a2b".into()), status: "ok".into(), reason: None, http_status: Some(200), input_tokens: Some(3), output_tokens: Some(4), input_estimated: false, output_estimated: true, ttft_ms: Some(5), duration_ms: Some(9), rate: BTreeMap::new() }
     }
 
     #[test]

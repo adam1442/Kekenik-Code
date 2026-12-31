@@ -44,6 +44,9 @@ export interface ChatDeps {
   plan?(history: ChatMsg[], model: string): Promise<Plan>;
   /** Without it only Ask works. */
   agent?: AgentDeps;
+  /** The general settings: mode of a new chat, and whether the active file is attached. */
+  defaultMode?(): ChatMode;
+  autoContext?(): boolean;
 }
 
 export interface ChatState {
@@ -66,6 +69,8 @@ export interface ChatState {
 
   mode: ChatMode;
   setMode(mode: ChatMode): void;
+  /** Stops and forgets every conversation in memory, after pending writes have finished (Delete all AI data). */
+  reset(): Promise<void>;
   /** The user's answer to a step that waits for approval. */
   approve(stepId: string, allow: boolean): void;
   /** Accept / reject hunks (all of a turn, a file or one hunk) or revert the turn. */
@@ -337,7 +342,14 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
     };
 
     return {
-      mode: 'ask',
+      mode: deps.defaultMode?.() ?? 'ask',
+      async reset() {
+        halt?.();
+        deleted.add(get().doc.id);
+        for (const c of get().chats) deleted.add(c.id);
+        await Promise.all([writes, reviews]);
+        set({ doc: blank(), chats: [], attachments: [], draft: '', notes: [], error: null, injected: null });
+      },
       setMode(mode) {
         set({ mode });
       },
@@ -397,7 +409,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         set({ doc });
         await save(get().workspace, doc);
       },
-      includeActive: true,
+      includeActive: deps.autoContext?.() ?? true,
       notes: [],
       injected: null,
       workspace: 'no-workspace',
@@ -428,7 +440,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
       },
       newChat() {
         halt?.();
-        set({ doc: { ...blank(), model: get().doc.model }, attachments: [], error: null, notes: [], includeActive: true });
+        set({ doc: { ...blank(), model: get().doc.model }, attachments: [], error: null, notes: [], includeActive: deps.autoContext?.() ?? true, mode: deps.defaultMode?.() ?? get().mode });
       },
       async open(id) {
         if (id === get().doc.id) return;
@@ -508,7 +520,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         const user: ChatMsg = { id: newId('m'), role: 'user', content, at: now(), ...(attachments.length ? { attachments } : {}) };
         const title = doc.messages.length || doc.titleEdited ? doc.title : titleOf(content);
         const next = { ...doc, title, messages: [...doc.messages, user] };
-        set({ attachments: [], doc: next, includeActive: true });
+        set({ attachments: [], doc: next, includeActive: deps.autoContext?.() ?? true });
         void run(next, next.model);
         return true;
       },

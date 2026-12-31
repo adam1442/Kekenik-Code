@@ -40,3 +40,20 @@ export function workspaceKey(root: string | undefined): string {
   const hex = (n: number): string => (n >>> 0).toString(16).padStart(8, '0');
   return `w-${hex(a)}${hex(b)}`;
 }
+
+/** "Keep chat history": old chats are deleted when listed; `off` writes nothing (chats live in memory). */
+export function withRetention(inner: ChatStorage, mode: () => string, now: () => number = Date.now): ChatStorage {
+  return {
+    async list(workspace) {
+      const all = await inner.list(workspace);
+      const days = Number(mode());
+      if (!(days > 0)) return all;
+      const cutoff = now() - days * 86_400_000;
+      for (const c of all) if (c.updatedAt < cutoff) await inner.remove(workspace, c.id);
+      return all.filter((c) => c.updatedAt >= cutoff);
+    },
+    load: (workspace, id) => inner.load(workspace, id),
+    save: (workspace, doc) => (mode() === 'off' ? Promise.resolve() : inner.save(workspace, doc)),
+    remove: (workspace, id) => inner.remove(workspace, id),
+  };
+}

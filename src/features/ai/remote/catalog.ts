@@ -47,9 +47,20 @@ export function parseModels(def: ProviderDef, json: unknown, exclude: string[]):
 export function limitsFor(def: ProviderDef, model: string): Limits {
   const base: Limits = { ...(def.limits ?? {}) };
   const special = def.modelLimits?.find((m) => safeRegex(m.match)?.test(model));
-  if (!special) return base;
-  const { match: _match, ...rest } = special;
-  return { ...base, ...rest };
+  const { match: _match, ...rest } = special ?? { match: '' };
+  return { ...base, ...rest, ...capsOf(def) };
+}
+
+export const LIMIT_KEYS = ['rpm', 'rph', 'rpd', 'tpm', 'tpd'] as const;
+
+/** The manual ceilings that are set (positive whole numbers). */
+export function capsOf(def: ProviderDef): Limits {
+  const out: Limits = {};
+  for (const k of LIMIT_KEYS) {
+    const v = def.cap?.[k];
+    if (typeof v === 'number' && Number.isInteger(v) && v > 0) out[k] = v;
+  }
+  return out;
 }
 
 /**
@@ -74,6 +85,7 @@ export function candidatesOf(def: ProviderDef, models: ModelInfo[], catalog: Cat
   return out;
 }
 
-export function orderChain(candidates: Candidate[], providerOrder: string[]): Candidate[] {
-  return [...candidates].sort((a, b) => a.rank - b.rank || providerOrder.indexOf(a.provider) - providerOrder.indexOf(b.provider));
+export function orderChain(candidates: Candidate[], providerOrder: string[], priority: string[] = []): Candidate[] {
+  const at = (id: string): number => { const i = priority.indexOf(id); return i < 0 ? priority.length : i; };
+  return [...candidates].sort((a, b) => at(a.provider) - at(b.provider) || a.rank - b.rank || providerOrder.indexOf(a.provider) - providerOrder.indexOf(b.provider));
 }

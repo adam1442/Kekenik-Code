@@ -16,6 +16,8 @@ import type { ChatAttachment } from './types';
 import { isSecretPath } from '../security/secrets';
 import { useGroups } from '@/features/editor/service/groupsStore';
 import { fileIndex } from '@/features/project/fileIndex';
+import { aiEnabled } from '../general';
+import { openSettings } from '@/features/settings/dialogStore';
 import { MessageView, type MessageActions } from './MessageView';
 import { ProvidersView } from './ProvidersView';
 import { chatFontSize, FONT_SIZE_KEY } from './register';
@@ -25,7 +27,19 @@ import './chat.css';
 
 type View = 'chat' | 'list' | 'providers' | 'context';
 
+/** With the master switch off the panel loads nothing else and reads nothing. */
 export default function ChatPanel() {
+  const on = useSettings((s) => aiEnabled(s.values));
+  if (on) return <Chat />;
+  return (
+    <div style={{ padding: 12 }}>
+      <p>AI features are turned off.</p>
+      <Button onClick={() => openSettings('AI ▸ General')}>Open AI settings</Button>
+    </div>
+  );
+}
+
+function Chat() {
   const store = chatStore();
   const doc = useStore(store, (s) => s.doc);
   const chats = useStore(store, (s) => s.chats);

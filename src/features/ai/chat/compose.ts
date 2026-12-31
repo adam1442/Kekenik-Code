@@ -13,6 +13,8 @@ export interface ComposeDeps {
   savedPrompt(): Promise<unknown>;
   /** Models in the order they would be tried. */
   chain(): Promise<Candidate[]>;
+  /** `false` = no knowledge notes. */
+  knowledge?(): boolean;
 }
 
 /** Budget of the pinned model, or of the one `auto` tries first. */
@@ -42,7 +44,7 @@ export async function composePlan(deps: ComposeDeps, history: ChatMsg[], model: 
   const target = targetOf(relevantProjects(deps.host?.projects() ?? [], labels));
   // The question and a little of the code decide which notes are relevant.
   const query = `${question?.content ?? ''}\n${attachments.filter((a) => !a.auto).map((a) => a.text.slice(0, 2000)).join('\n')}`;
-  const notes = selectKnowledge(query, target);
+  const notes = deps.knowledge?.() === false ? [] : selectKnowledge(query, target);
   return planRequest({
     system: activePrompt(saved).text,
     history,

@@ -26,7 +26,15 @@ export interface RouterOptions {
   modelsMs?: number;
   /** A direct attempt with a proxy behind it gives up this early: blocked connections often just hang. */
   directMs?: number;
+  /** The master switch: `false` = nothing is sent. */
+  enabled?: () => boolean;
+  /** Used when a request does not set them itself. */
+  defaults?: () => { temperature?: number; maxTokens?: number };
+  /** After each attempt was recorded (status bar). */
+  onRequest?: (info: RequestInfo) => void;
 }
+
+export interface RequestInfo { candidate: Candidate; proxied: boolean; record: UsageRecord }
 
 /** `until` = when a skipped model can be used again. */
 export interface Attempt { id: string; reason: string; until?: number }
@@ -80,6 +88,7 @@ export class AutoRouter {
   private config: RemoteConfig | null = null;
   private seq = 0;
   private revision = networkRevision();
+  private closed = false;
   readonly status = new Map<string, ProviderStatus>();
   private readonly now: () => number;
 
@@ -100,8 +109,24 @@ export class AutoRouter {
   }
 
   private save(): Promise<void> {
-    this.writes = this.writes.then(() => this.backend.saveState(this.saved)).catch(() => undefined);
+    this.writes = this.writes.then(() => (this.closed ? undefined : this.backend.saveState(this.saved))).catch(() => undefined);
     return this.writes;
+  }
+
+  /** Nothing is written any more (all AI data is being deleted, or the AI was switched off and replaced). */
+  close(): Promise<void> {
+    this.closed = true;
+    return this.writes;
+  }
+
+  /** The counters and cooldowns as they are now. */
+  async quotaState(): Promise<QuotaState> {
+    await this.load();
+    return this.saved.quota;
+  }
+
+  private assertOn(): void {
+    if (this.opts.enabled?.() === false) throw new AiError('no-provider', 'AI is turned off (Settings ▸ AI ▸ General).');
   }
 
   /** Call after the configuration or a key changed. */
@@ -200,6 +225,7 @@ export class AutoRouter {
 
   /** All candidates of the enabled providers, best first. Also fills `status`. */
   async chain(signal: AbortSignal, force = false): Promise<Candidate[]> {
+    if (this.opts.enabled?.() === false) return [];
     const cfg = await this.getConfig();
     const defs = cfg.catalog.providers;
     const found = await Promise.all(
@@ -215,7 +241,7 @@ export class AutoRouter {
         return candidatesOf(def, models, cfg.catalog);
       }),
     );
-    const chain = orderChain(found.flat(), defs.map((d) => d.id));
+    const chain = orderChain(found.flat(), defs.map((d) => d.id), cfg.user?.order);
     for (const c of chain) if (this.saved.noTools.includes(`${c.provider}/${c.model}`)) c.tools = false;
     return chain;
   }
@@ -225,6 +251,9 @@ export class AutoRouter {
   async *chat(req: ChatRequest, signal: AbortSignal): AsyncIterable<AiChunk> {
     const cancelled = () => new AiError('cancelled', 'Cancelled');
     if (signal.aborted) throw cancelled();
+    this.assertOn();
+    const d = this.opts.defaults?.() ?? {};
+    req = { ...req, temperature: req.temperature ?? d.temperature, maxTokens: req.maxTokens ?? d.maxTokens };
     let list = await this.chain(signal);
     if (signal.aborted) throw cancelled();
     const pinned = req.model && req.model !== 'auto' ? req.model : undefined;
@@ -294,14 +323,16 @@ export class AutoRouter {
       if (ticket && answered) this.quota.tokens(ticket, (input ?? 0) + (output ?? 0));
       const rate = Object.fromEntries(Object.entries(headers).filter(([k]) => k === 'retry-after' || k.startsWith('x-ratelimit-')).slice(0, 16));
       const rec: UsageRecord = {
-        ts: started, provider: c.provider, model: token(c.model, 200), requestId, status: state, reason, httpStatus: status,
+        ts: started, provider: c.provider, model: token(c.model, 200), requestId, conversation: convKey, status: state, reason, httpStatus: status,
         inputTokens: input, outputTokens: output,
         inputEstimated: input !== undefined && answer.usage.input === undefined,
         outputEstimated: output !== undefined && answer.usage.output === undefined,
         ttftMs: ttft, durationMs: this.now() - started, rate,
       };
+      if (this.closed) return;
       await this.backend.appendUsage(rec).catch(() => undefined);
       await this.save();
+      this.opts.onRequest?.({ candidate: c, proxied: route === 'proxy', record: rec });
     };
 
     let { route, fallback } = this.plan(cfg, c.def);
@@ -431,6 +462,7 @@ export class AutoRouter {
 
   /** `doctor`: asks one provider for its models now. */
   async check(providerId: string, signal: AbortSignal): Promise<ProviderStatus> {
+    this.assertOn();
     await this.invalidate(providerId);
     const cfg = await this.getConfig();
     const def = cfg.catalog.providers.find((p) => p.id === providerId);

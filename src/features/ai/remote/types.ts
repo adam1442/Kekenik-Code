@@ -22,6 +22,8 @@ export interface ProviderDef {
   /** Fixed model list (replaces discovery when there is no `discover`). */
   models?: string[];
   limits?: Limits;
+  /** The user's own ceiling: wins over `limits` and `modelLimits`. Empty / 0 = none. */
+  cap?: Limits;
   modelLimits?: (Limits & { match: string })[];
   /** When the daily quota starts again. */
   reset?: 'utc' | 'pacific';
@@ -53,6 +55,8 @@ export interface UserConfig {
   ranking?: string[];
   exclude?: string[];
   proxy?: string;
+  /** Provider ids in the order Auto tries them; unlisted ones follow by model rank. */
+  order?: string[];
 }
 
 export type SecretState = 'none' | 'set' | 'otherAddress' | 'unreadable';
@@ -112,6 +116,8 @@ export interface UsageRecord {
   provider: string;
   model: string;
   requestId: string;
+  /** Hash of the conversation (`conversationKey`), never its text. */
+  conversation?: string;
   status: 'ok' | 'failed' | 'cancelled' | 'interrupted';
   reason?: string;
   httpStatus?: number;

@@ -1,6 +1,9 @@
 import { platformReady } from '@/app/services';
 import { registerSettings, registerSettingsPage } from '@/features/settings/registry';
 import { useSettings } from '@/state/settings.store';
+import { statusBarWidgets } from '@/shell/statusBarWidgets';
+import { GENERAL_DEFS } from './general';
+import { AiStatusWidget } from './usage/StatusWidget';
 import { localAiWanted } from './providers/local/policy';
 import { LOCAL_DEFS } from './providers/local/settings';
 import { boundedWait } from './timeout';
@@ -11,6 +14,12 @@ import { boundedWait } from './timeout';
  * `smart.enabled && smart.ghostText && ai.local.enabled` — otherwise nothing runs and the model process is stopped.
  */
 registerSettings(LOCAL_DEFS);
+registerSettings(GENERAL_DEFS);
+// Renders nothing until the AI has been used.
+statusBarWidgets.register({ id: 'ai-status', title: 'AI Model and Quota', align: 'right', priority: 10, component: AiStatusWidget });
+registerSettingsPage({ path: ['AI', 'General'], title: 'General', keywords: ['ai', 'enable', 'temperature', 'tokens', 'history', 'delete', 'privacy'], load: () => import('./settings/GeneralPage') });
+registerSettingsPage({ path: ['AI', 'Providers'], title: 'Providers', keywords: ['ai', 'api key', 'models', 'groq', 'openrouter', 'gemini', 'priority', 'limits', 'import', 'export'], load: () => import('./settings/ProvidersPage'), showForm: false });
+registerSettingsPage({ path: ['AI', 'Usage'], title: 'Usage', keywords: ['ai', 'quota', 'tokens', 'requests', 'limit', '429', 'csv'], load: () => import('./settings/UsagePage'), showForm: false });
 // The page (and everything behind it) is a lazy chunk; nothing runs until it is opened.
 registerSettingsPage({ path: ['AI', 'Network'], title: 'Network', keywords: ['ai', 'proxy', 'socks5', 'v2ray', 'v2rayn', 'xray', 'vless', 'vmess', 'trojan', 'doctor', 'connection'], load: () => import('./network/NetworkPage') });
 
