@@ -103,3 +103,8 @@ Files: `data/ai/providers.json`, `data/secrets/<id>.key`, `data/ai/usage/request
 * Rust: `src/ai/remote/*` was compiled, unit-tested (12 tests) and clippy-checked on Linux in a throw-away harness with a
   stubbed `tauri`; `secrets.rs` type-checked for `x86_64-pc-windows-gnu`. **Not** verified: compilation inside the real app
   (Tauri macros, the new `AiState` methods in `commands.rs`), DPAPI at run time, chat with a real llama-server, proxy use.
+
+## Open blocker (verification session) — must be fixed before agent 2 is done
+- [ ] `buildXrayRuntimeConfig` (and any Rust copy of it) emits shapes the pinned Xray v26.12.31 refuses (`vnext` / `servers`,
+      `allowInsecure`, VLESS without TLS). Details and the accepted shapes: `docs/ai-chat/REVIEW-agent2.md`.
+      Re-check the built configs with `xray run -test` afterwards.
