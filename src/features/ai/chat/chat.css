@@ -64,3 +64,17 @@
 .chat-context-table { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 0.9em; }
 .chat-context-table td { padding: 2px 4px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .chat-context-table tr[data-state='dropped'] { color: var(--text-2); text-decoration: line-through; }
+.chat-steps { list-style: none; margin: 0 0 8px; padding: 0; font-size: 0.9em; }
+.chat-steps li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.chat-steps li > details { min-width: 0; flex: 1; }
+.chat-steps li[data-status='error'] > span:first-child, .chat-steps li[data-status='denied'] > span:first-child { color: var(--error); }
+.chat-steps pre { margin: 2px 0; max-height: 160px; overflow: auto; font-family: var(--font-mono); text-align: left; white-space: pre-wrap; }
+.chat-approval { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; border: 1px solid var(--border); border-radius: var(--r-control); }
+.chat-changes { margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.chat-file { border: 1px solid var(--border); border-radius: var(--r-control); padding: 6px; min-width: 0; }
+.chat-hunk { margin-top: 6px; }
+.chat-hunk[data-state='rejected'] .chat-diff, .chat-hunk[data-state='reverted'] .chat-diff { opacity: 0.5; }
+.chat-diff { margin: 4px 0 0; max-height: 260px; overflow: auto; direction: ltr; text-align: left; unicode-bidi: isolate; font-family: var(--font-mono); line-height: 1.5; background: var(--bg-input); }
+.chat-diff div { white-space: pre; min-width: max-content; padding: 0 4px; }
+.chat-diff div[data-kind='+'] { background: color-mix(in srgb, var(--git-add) 18%, transparent); }
+.chat-diff div[data-kind='-'] { background: color-mix(in srgb, var(--git-del) 18%, transparent); }

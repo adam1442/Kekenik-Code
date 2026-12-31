@@ -48,5 +48,7 @@ export async function guardPath(host: GuardHost, raw: unknown, write = false): P
   const target = real === rel ? rel : lexicalPath(real, host.root(), write);
   const ignored = await host.aiIgnore();
   if (ignored(rel) || ignored(target)) throw new GuardError(`${rel} is excluded by .aiignore.`);
+  // The spelling on disk, when only the letter case differs.
+  if (target.toLowerCase() === rel.toLowerCase()) return target;
   return rel;
 }

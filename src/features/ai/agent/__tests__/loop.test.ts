@@ -3,21 +3,7 @@ import { AiError, type AiChunk, type ChatRequest } from '../../types';
 import { runAgent, type AgentStep, type LoopInput } from '../loop';
 import { EditSession } from '../session';
 import { createTools, type ToolHost } from '../tools';
-
-export function fakeHost(files: Record<string, string>, over: Partial<ToolHost> = {}): ToolHost {
-  return {
-    root: () => '/w',
-    realPath: async (p) => (p.startsWith('link/') ? null : p),
-    aiIgnore: async () => () => false,
-    read: async (p) => files[p] ?? null,
-    files: async () => Object.keys(files),
-    search: async (q) => Object.entries(files).filter(([, t]) => t.includes(q)).map(([path, text]) => ({ path, line: 1, text })),
-    symbols: async () => [],
-    problems: () => [],
-    run: async () => ({ code: 0, output: 'ok' }),
-    ...over,
-  };
-}
+import { fakeHost } from './helpers';
 
 const call = (name: string, input: unknown, id = name): AiChunk => ({ type: 'tool-call', id, name, input, arguments: JSON.stringify(input) });
 const say = (text: string): AiChunk => ({ type: 'text', text });

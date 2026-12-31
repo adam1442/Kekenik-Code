@@ -8,7 +8,14 @@ import { estimateTokens } from '../context';
 import { isAbort, type AiChunk, type ChatMessage, type ChatRequest } from '../types';
 import type { Plan } from '../project/budget';
 import type { Collected } from '../refs/resolve';
-import type { ChatAttachment, ChatDoc, ChatMsg, ChatStorage, ChatSummary } from './types';
+import type { ChatAttachment, ChatDoc, ChatMode, ChatMsg, ChatStorage, ChatSummary } from './types';
+import { accept, reject, revert, summary, type ChangeSet, type Selection } from '../agent/changes';
+import type { AgentDeps } from '../agent/deps';
+import { runTurn } from '../agent/turn';
+import { redact } from '../security/secrets';
+
+export const MAX_FIX_ROUNDS = 2;
+export type ChangeAction = 'accept' | 'reject' | 'revert';
 
 export const FLUSH_MS = 60;
 const HISTORY_BUDGET = 12_000;
@@ -32,6 +39,8 @@ export interface ChatDeps {
   collect?(text: string, picked: ChatAttachment[], includeActive: boolean): Promise<Collected>;
   /** Builds the request (prompt, project facts, budget). Without it: `requestMessages`. */
   plan?(history: ChatMsg[], model: string): Promise<Plan>;
+  /** Without it only Ask works. */
+  agent?: AgentDeps;
 }
 
 export interface ChatState {
@@ -52,6 +61,16 @@ export interface ChatState {
   /** Text put into the composer from outside (a request that could not be sent). */
   injected: { text: string; id: number } | null;
 
+  mode: ChatMode;
+  setMode(mode: ChatMode): void;
+  /** The user's answer to a step that waits for approval. */
+  approve(stepId: string, allow: boolean): void;
+  /** Accept / reject hunks (all of a turn, a file or one hunk) or revert the turn. */
+  review(messageId: string, action: ChangeAction, sel?: Selection): Promise<void>;
+  /** Sends the errors that appeared after applying back to the model. */
+  fixErrors(messageId: string): Promise<void>;
+  /** A change made without a request (Apply of a whole file). */
+  propose(text: string, changes: ChangeSet): Promise<void>;
   setIncludeActive(on: boolean): void;
   /** Exactly what `send(text)` would send now. */
   preview(text: string): Promise<Plan | null>;
@@ -126,6 +145,10 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
   let ctl: AbortController | null = null;
   /** Stops the running answer and publishes what has arrived. */
   let halt: (() => void) | null = null;
+  const approvals = new Map<string, (allow: boolean) => void>();
+  /** Reviews run one after another: two clicks must not both write. */
+  let reviews: Promise<void> = Promise.resolve();
+  let fixRound = 0;
 
   return createStore<ChatState>((set, get) => {
     const fail = (what: string) => (e: unknown) => set({ error: `${what}: ${e instanceof Error ? e.message : String(e)}` });
@@ -133,7 +156,12 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
     const save = (workspace: string, doc: ChatDoc): Promise<void> => {
       writes = writes.then(async () => {
         if (deleted.has(doc.id) || !doc.messages.length) return;
-        await deps.storage.save(workspace, doc);
+        // The storage takes 8 MB; old checkpoints go first.
+        let kept = doc;
+        for (let i = 0; i < kept.messages.length - 1 && JSON.stringify(kept).length > 6_000_000; i++) {
+          if (kept.messages[i]!.changes) kept = { ...kept, messages: kept.messages.map((m, k) => (k === i ? { ...m, changes: undefined } : m)) };
+        }
+        await deps.storage.save(workspace, kept);
         if (get().workspace !== workspace) return;
         const summary = { id: doc.id, title: doc.title, updatedAt: doc.updatedAt, text: doc.messages.map((m) => m.content).join('\n').slice(0, 20_000) };
         set({ chats: [summary, ...get().chats.filter((c) => c.id !== doc.id)].sort((a, b) => b.updatedAt - a.updatedAt) });
@@ -150,6 +178,11 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         : { id: newId('m'), role: 'assistant', content: '', at: started, status: 'streaming' };
       let doc: ChatDoc = { ...history, updatedAt: started, messages: [...history.messages.filter((m) => m.id !== msg.id), msg] };
       const prior = history.messages.filter((m) => m.id !== msg.id);
+      const chosen = get().mode;
+      const mode = !resume && chosen !== 'ask' && deps.agent ? chosen : undefined;
+      const round = fixRound;
+      fixRound = 0;
+      if (mode) { msg = { ...msg, mode }; doc = { ...doc, messages: [...doc.messages.slice(0, -1), msg] }; }
 
       const my = new AbortController();
       ctl = my;
@@ -177,19 +210,25 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         return save(workspace, doc);
       };
       // Stop takes effect at once, whether or not the provider has noticed yet.
-      halt = () => { my.abort(); void finish({ status: 'cancelled' }); };
+      halt = () => {
+        my.abort();
+        approvals.clear();
+        const steps = msg.steps?.map((x) => (x.status === 'waiting' || x.status === 'running' ? { ...x, status: 'denied' as const } : x));
+        void finish({ status: 'cancelled', ...(steps ? { steps } : {}) });
+      };
       set({ doc, streaming: { chatId: doc.id, messageId: msg.id }, error: null });
       void save(workspace, doc);
 
       try {
         const ai = await deps.ai();
         if (my.signal.aborted) return;
-        const base = deps.plan ? (await deps.plan(prior, model)).messages : requestMessages(prior);
+        // Later turns are told what became of earlier proposals.
+        const told = prior.map((m) => (m.changes ? { ...m, content: `${m.content}\n\n[Changes you proposed]\n${summary(m.changes)}` } : m));
+        const base = deps.plan ? (await deps.plan(told, model)).messages : requestMessages(told);
         const messages = resume ? continuationMessages(base, resume.content) : base;
         if (my.signal.aborted) return;
         let reasoningModel: string | undefined;
-        for await (const c of ai.chat({ messages, conversationId: doc.id, model }, my.signal)) {
-          if (my.signal.aborted) break;
+        const take = async (c: AiChunk): Promise<void> => {
           if (c.type === 'text') change({ content: msg.content + c.text });
           else if (c.type === 'reasoning') change({ reasoning: ((msg.reasoning ?? '') + c.text).slice(-20_000) });
           else if (c.type === 'model') {
@@ -205,6 +244,50 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
           } else if (c.type === 'done') {
             const s = c.stats;
             await finish({ status: 'done', stats: { inputTokens: s?.tokensEvaluated, outputTokens: s?.tokensPredicted, estimated: s?.estimated, ms: now() - started } });
+          }
+        };
+        if (mode) {
+          const total = { inputTokens: 0, outputTokens: 0, estimated: false };
+          const r = await runTurn(deps.agent!, {
+            ai, mode, round, messages, signal: my.signal, model, conversationId: doc.id,
+            approve: (step) => new Promise<boolean>((resolve) => approvals.set(step.id, resolve)),
+            onStep: (step) => {
+              if (finished) return;
+              const steps = msg.steps ?? [];
+              change({ steps: steps.some((x) => x.id === step.id) ? steps.map((x) => (x.id === step.id ? step : x)) : [...steps, step] });
+              if (step.status === 'waiting') publish();
+            },
+            onText: (content) => { if (!finished) change({ content }); },
+            onChunk: (c) => {
+              // One round ended, not the turn: only its token counts are kept.
+              if (c.type !== 'done') { void take(c); return; }
+              total.inputTokens += c.stats?.tokensEvaluated ?? 0;
+              total.outputTokens += c.stats?.tokensPredicted ?? 0;
+              total.estimated ||= !!c.stats?.estimated;
+            },
+          });
+          approvals.clear();
+          const changes = r.changes;
+          if (finished) {
+            // Stopped: what was proposed so far can still be reviewed.
+            if (changes) {
+              // Patch the latest copy: the user may already have sent something else.
+              const current = get().doc.id === doc.id ? get().doc : doc;
+              const next = { ...current, messages: current.messages.map((m) => (m.id === msg.id ? { ...m, changes } : m)) };
+              if (get().doc.id === next.id) set({ doc: next });
+              await save(workspace, next);
+            }
+            return;
+          }
+          const status = r.stopped === 'cancelled' ? 'cancelled' : r.stopped === 'interrupted' ? 'error' : 'done';
+          await finish({
+            status, changes, ...(r.message ? (status === 'error' ? { error: r.message } : { notice: r.message }) : {}),
+            stats: { ...total, ms: now() - started },
+          });
+        } else {
+          for await (const c of ai.chat({ messages, conversationId: doc.id, model }, my.signal)) {
+            if (my.signal.aborted) break;
+            await take(c);
           }
         }
         await finish({ status: my.signal.aborted ? 'cancelled' : 'done' });
@@ -244,6 +327,60 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
     let sending = false;
 
     return {
+      mode: 'ask',
+      setMode(mode) {
+        set({ mode });
+      },
+      approve(stepId, allow) {
+        approvals.get(stepId)?.(allow);
+        approvals.delete(stepId);
+      },
+      review(messageId, action, sel) {
+        const workspace = get().workspace;
+        reviews = reviews.then(async () => {
+          const agent = deps.agent;
+          const open = get().doc;
+          const changes = open.messages.find((m) => m.id === messageId)?.changes;
+          if (!agent || !changes || get().streaming?.messageId === messageId) return;
+          const paths = changes.files.map((f) => f.path);
+          const before = new Set(agent.errors(paths));
+          const next = action === 'reject' ? reject(changes, sel ?? {}) : action === 'accept' ? await accept({ ...changes, newErrors: undefined }, agent.io, sel) : await revert({ ...changes, newErrors: undefined }, agent.io);
+          const put = async (value: ChangeSet): Promise<void> => {
+            const current = get().doc.id === open.id ? get().doc : open;
+            const doc = { ...current, updatedAt: now(), messages: current.messages.map((m) => (m.id === messageId ? { ...m, changes: value } : m)) };
+            if (get().doc.id === open.id) set({ doc });
+            await save(workspace, doc);
+          };
+          await put(next);
+          if (action !== 'accept') return;
+          // Not awaited by the queue: the user can go on reviewing while the language server works.
+          void agent.settle().then(() => {
+            const fresh = agent.errors(paths).filter((e) => !before.has(e));
+            const latest = get().doc.messages.find((m) => m.id === messageId)?.changes;
+            if (fresh.length && latest && get().doc.id === open.id) reviews = reviews.then(() => put({ ...latest, newErrors: fresh.slice(0, 20) }));
+          });
+        }).catch(fail('The changes could not be applied'));
+        return reviews;
+      },
+      async fixErrors(messageId) {
+        const changes = get().doc.messages.find((m) => m.id === messageId)?.changes;
+        const agent = deps.agent;
+        if (!agent || !changes?.newErrors?.length || changes.round >= MAX_FIX_ROUNDS) return;
+        for (const f of changes.files) {
+          const text = await agent.io.read(f.path).catch(() => null);
+          if (text !== null) get().attach({ id: newId('a'), kind: 'file', label: f.path, text: redact(text).text });
+        }
+        if (get().mode === 'ask') set({ mode: 'edit' });
+        fixRound = changes.round + 1;
+        if (!(await get().send(`Applying your changes introduced these errors. Fix them.\n\n${changes.newErrors.join('\n')}`))) fixRound = 0;
+      },
+      async propose(text, changes) {
+        const open = get().doc;
+        const msg: ChatMsg = { id: newId('m'), role: 'assistant', content: text, at: now(), status: 'done', mode: 'edit', changes };
+        const doc = { ...open, updatedAt: now(), messages: [...open.messages, msg] };
+        set({ doc });
+        await save(get().workspace, doc);
+      },
       includeActive: true,
       notes: [],
       injected: null,

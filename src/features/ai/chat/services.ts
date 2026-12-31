@@ -4,6 +4,10 @@
  */
 import { platform, platformReady } from '@/app/services';
 import { createRemoteAi, type RemoteAi } from '../remote';
+import { appAgent } from '../agent/appHost';
+import { planApply } from '../agent/applyBlock';
+import type { AgentDeps } from '../agent/deps';
+import { registerApplyHandler } from './apply';
 import { appHost } from '../refs/host';
 import { collect, type RefHost } from '../refs/resolve';
 import { composePlan } from './compose';
@@ -23,6 +27,8 @@ export interface ChatServices {
   openExternal(url: string): Promise<void>;
   /** The editor; absent = nothing is collected. */
   host?: RefHost;
+  /** Edit / Agent modes; absent = Ask only. */
+  agent?: AgentDeps;
   /** `{version, text}` of an edited system prompt; `null` restores the default. */
   savedPrompt?(): Promise<unknown>;
   savePrompt?(value: { version: number; text: string } | null): Promise<void>;
@@ -53,6 +59,7 @@ function realServices(): ChatServices {
     },
     openExternal: (url) => platform().system.openExternal(url),
     host: appHost,
+    agent: appAgent,
     async savedPrompt() {
       await platformReady;
       return platform().store.get(PROMPT_KEY);
@@ -82,6 +89,9 @@ export function chatStore(): ReturnType<typeof createChatStore> {
       const host = chatServices().host;
       return host ? collect(host, text, { picked, includeActive }) : { attachments: [], notes: [] };
     },
+    get agent() {
+      return chatServices().agent;
+    },
     plan: (history, model) => {
       const s = chatServices();
       return composePlan({ host: s.host, savedPrompt: async () => s.savedPrompt?.(), chain: async () => s.ai().router.chain(new AbortController().signal) }, history, model);
@@ -94,3 +104,16 @@ export function setChatServices(next: ChatServices | null): void {
   services = next;
   store = null;
 }
+
+// "Apply" on a code block: a reviewable change, never a direct write.
+registerApplyHandler(async (request) => {
+  const agent = chatServices().agent;
+  if (!agent) throw new Error('Editing is not available here.');
+  const plan = await planApply(agent, request);
+  const chat = chatStore().getState();
+  if (chat.doc.id !== request.chatId) return;
+  if (plan.kind === 'changes') return chat.propose('Review the change below before it is applied.', plan.changes);
+  for (const a of plan.attachments) chat.attach(a);
+  chat.setMode('edit');
+  if (!(await chatStore().getState().send(plan.prompt))) throw new Error('Wait for the running answer, then press Apply again.');
+});

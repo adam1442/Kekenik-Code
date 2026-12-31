@@ -3,11 +3,12 @@ import { openSettings } from '@/features/settings/dialogStore';
 import { Button } from '@/ui/Button';
 import { writeClipboard } from '@/ui/clipboard';
 import { directionOf } from './bidi';
+import { Changes, Steps, type ReviewActions } from './ChangesView';
 import { ChatMarkdown, isolate } from './ChatMarkdown';
 import { ModelPicker } from './ModelPicker';
 import type { ChatMsg } from './types';
 
-export interface MessageActions {
+export interface MessageActions extends ReviewActions {
   regenerate(id: string, model?: string): void;
   edit(id: string, text: string): void;
   continueAnswer(id: string): void;
@@ -71,7 +72,9 @@ function AssistantMessage({ m, chatId, busy, last, actions }: { m: ChatMsg; chat
           <div dir={directionOf(m.reasoning)}>{m.reasoning}</div>
         </details>
       )}
+      {!!m.steps?.length && <Steps steps={m.steps} onApprove={actions.approve} />}
       <ChatMarkdown source={m.content} streaming={live} actions={codeActions} onOpenLink={actions.openLink} />
+      {!live && m.changes && <Changes set={m.changes} messageId={m.id} busy={busy} actions={actions} />}
       {live && !m.content && <div className="chat-meta">Waiting for the model…</div>}
       {m.status === 'cancelled' && <div className="chat-meta">Stopped.</div>}
       {m.status === 'interrupted' && (

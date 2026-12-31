@@ -15,6 +15,9 @@ export interface ChatAttachment {
 
 export type MessageStatus = 'streaming' | 'done' | 'cancelled' | 'error' | 'interrupted';
 
+import type { ChangeSet } from '../agent/changes';
+import type { AgentStep } from '../agent/loop';
+
 export interface ChatMsg {
   id: string;
   role: 'user' | 'assistant';
@@ -28,6 +31,10 @@ export interface ChatMsg {
   stats?: { inputTokens?: number; outputTokens?: number; estimated?: boolean; ms: number };
   status?: MessageStatus;
   error?: string;
+  /** Edit / Agent turns: what was done and what is proposed (also the turn's checkpoint). */
+  mode?: 'edit' | 'agent';
+  steps?: AgentStep[];
+  changes?: ChangeSet;
 }
 
 export interface ChatDoc {

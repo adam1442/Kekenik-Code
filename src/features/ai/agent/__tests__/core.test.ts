@@ -1,21 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { applyEdits } from '../../edits';
-import { accept, changeFile, CONFLICT, contentWith, reject, revert, type ChangeIo, type ChangeSet, type FileOp } from '../changes';
+import { accept, changeFile, CONFLICT, contentWith, reject, revert, type ChangeSet } from '../changes';
+import { memoryIo } from './helpers';
 import { compose, diffHunks, toTextEdits } from '../diff';
 import { guardPath, lexicalPath, type GuardHost } from '../guard';
 import { parseEdits, proseOf, replaceBlock } from '../textEdits';
-
-export function memoryIo(files: Record<string, string>) {
-  const applied: FileOp[][] = [];
-  const io: ChangeIo = {
-    read: async (p) => files[p] ?? null,
-    apply: async (ops) => {
-      applied.push(ops);
-      for (const o of ops) { if (o.after === null) delete files[o.path]; else files[o.path] = o.after; }
-    },
-  };
-  return { io, files, applied };
-}
 
 const BASE = 'a\nb\nc\nd\ne\nf\ng\nh\n';
 const NEXT = 'a\nB\nc\nd\ne\nf\nG\nG2\nh\n';

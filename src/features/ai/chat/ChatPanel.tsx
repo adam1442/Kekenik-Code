@@ -36,6 +36,7 @@ export default function ChatPanel() {
   const root = useWorkspace((s) => s.root);
   const notes = useStore(store, (s) => s.notes);
   const includeActive = useStore(store, (s) => s.includeActive);
+  const mode = useStore(store, (s) => s.mode);
   const injected = useStore(store, (s) => s.injected);
   const activePath = useGroups((s) => s.groups[s.focused]?.active);
   const activeRel = activePath ? insideRoot(activePath, root) ?? activePath : undefined;
@@ -80,6 +81,9 @@ export default function ChatPanel() {
 
   const actions = useMemo<MessageActions>(() => ({
     regenerate: (id, model) => { atBottom.current = true; void store.getState().regenerate(id, model); },
+    approve: (stepId, allow) => store.getState().approve(stepId, allow),
+    review: (id, action, sel) => void store.getState().review(id, action, sel),
+    fixErrors: (id) => { atBottom.current = true; void store.getState().fixErrors(id); },
     edit: (id, text) => { atBottom.current = true; void store.getState().editAndResend(id, text); },
     continueAnswer: (id) => void store.getState().continueAnswer(id),
     openLink: setLink,
@@ -161,6 +165,7 @@ export default function ChatPanel() {
         </div>
       )}
       <Composer
+        mode={mode} onMode={chatServices().agent ? (m) => store.getState().setMode(m) : undefined}
         activeFile={activeFile} onDropActive={() => store.getState().setIncludeActive(false)}
         suggest={suggestions} dropText={dropText} onShowContext={() => show('context')} injected={injected}
         model={doc.model} streaming={!!streaming} attachments={attachments} history={history} onSend={send}

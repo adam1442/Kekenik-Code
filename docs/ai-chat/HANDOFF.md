@@ -211,8 +211,9 @@ No new Tauri command and **no Rust change**: files, git and settings go through 
 
 - [x] Core: path guard (+ Rust `ai_workspace_resolve`), diff/hunks, change set (apply / reject / revert / conflict), text edit format
 - [x] Tools on `ToolRegistry` + agent loop (step / token / time caps, stop, approval)
-- [ ] Store + UI: mode picker, live steps, diff review, Revert turn, Apply handler
-- [ ] Diagnostics follow-up (max 2 rounds), style profile, inline chat Ctrl+I
+- [x] Store + UI: mode picker, live steps, diff review, Revert turn, Apply handler
+- [x] Diagnostics follow-up (max 2 rounds), style profile
+- [ ] Inline chat Ctrl+I
 - [ ] Tests, docs
 
-**Exact next step:** app host (`agent/appHost.ts`), store integration, review UI.
+**Exact next step:** inline chat (Ctrl+I), see the panel in a browser, review, docs.

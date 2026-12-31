@@ -8,10 +8,13 @@ import { takeFocusRequest } from './register';
 import { mentionAt, type Mention } from '../refs/parse';
 import type { Suggestion } from '../refs/suggest';
 import { TAB_DRAG_MIME } from '@/features/editor/ui/dragMime';
-import type { ChatAttachment } from './types';
+import type { ChatAttachment, ChatMode } from './types';
 
 export interface ComposerProps {
   model: string;
+  mode: ChatMode;
+  /** Absent = only Ask is available. */
+  onMode?(mode: ChatMode): void;
   streaming: boolean;
   attachments: ChatAttachment[];
   /** Earlier prompts, oldest first. */
@@ -193,17 +196,17 @@ export function Composer(p: ComposerProps) {
         </div>
       )}
       <textarea
-        ref={box} className="chat-input chat-textarea" rows={2} aria-label="Message" placeholder="Ask about your code"
+        ref={box} className="chat-input chat-textarea" rows={2} aria-label="Message" placeholder={p.mode === 'ask' ? 'Ask about your code' : p.mode === 'edit' ? 'Describe the change' : 'Give the agent a task'}
         dir={text ? directionOf(text) : 'auto'} value={text}
         onChange={(e) => { at.current = null; setText(e.target.value); lookUp(e.target.value, e.target.selectionStart); }} onKeyDown={onKeyDown}
         onBlur={() => { wanted.current++; setMenu(null); }}
       />
       <div className="chat-bar">
         <IconButton icon="paperclip" title="Attach selection or current file" size="sm" onClick={attach} />
-        <select className="chat-select" aria-label="Chat mode" value="ask" onChange={() => undefined}>
+        <select className="chat-select" aria-label="Chat mode" value={p.mode} onChange={(e) => p.onMode?.(e.target.value as ChatMode)}>
           <option value="ask">Ask</option>
-          <option value="edit" disabled>Edit (coming soon)</option>
-          <option value="agent" disabled>Agent (coming soon)</option>
+          <option value="edit" disabled={!p.onMode}>Edit</option>
+          <option value="agent" disabled={!p.onMode}>Agent</option>
         </select>
         <button type="button" className="chat-model" onMouseDown={(e) => e.preventDefault()} aria-haspopup="dialog" aria-expanded={picking} title={p.model} onClick={() => setPicking(!picking)}>
           <bdi dir="ltr">{p.model === 'auto' ? 'Auto' : p.model.slice(p.model.indexOf('/') + 1)}</bdi> ▾

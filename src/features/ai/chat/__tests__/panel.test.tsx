@@ -102,7 +102,7 @@ describe('hostile answers', () => {
     await render(md('```csharp\nint a;\n```'));
     await flush();
     expect($('pre .mtk1').textContent).toBe('int a;');
-    expect(button('Apply').disabled).toBe(true);
+    expect(button('Apply').disabled).toBe(false);
     await click('Insert');
     expect(inserted).toContain('int a;');
   });

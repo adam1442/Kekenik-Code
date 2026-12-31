@@ -20,7 +20,7 @@ beforeEach(() => { host = document.body.appendChild(document.createElement('div'
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
 const props = (p: Partial<ComposerProps> = {}): ComposerProps => ({
-  model: 'auto', streaming: false, attachments: [], history: [], initialDraft: '', onDraft() {}, onSend: async () => true, onStop() {},
+  model: 'auto', mode: 'ask', streaming: false, attachments: [], history: [], initialDraft: '', onDraft() {}, onSend: async () => true, onStop() {},
   onModel() {}, onAttach() {}, onDetach() {}, onProblem() {}, ...p,
 });
 const box = () => host.querySelector('textarea')!;
