@@ -58,6 +58,8 @@ export function classify(p: ProbeResult, def: ProviderDef): PathResult {
 export interface DoctorContext {
   config: NetworkConfig;
   def: ProviderDef;
+  /** `false` = the "System proxy" mode has no proxy to try. */
+  systemProxy?: boolean;
 }
 
 export function policyOf(config: NetworkConfig, id: string): RoutePolicy {
@@ -65,10 +67,11 @@ export function policyOf(config: NetworkConfig, id: string): RoutePolicy {
 }
 
 /** Which ways may be tried. "Always proxy" is never tested directly, "Never" never through a proxy. */
-export function pathsFor({ config, def }: DoctorContext): ProbePath[] {
+export function pathsFor({ config, def, systemProxy }: DoctorContext): ProbePath[] {
   if (def.baseUrl?.startsWith('http://') || config.mode === 'direct') return ['direct'];
   const policy = policyOf(config, def.id);
-  return policy === 'proxy' ? ['proxy'] : policy === 'direct' ? ['direct'] : ['direct', 'proxy'];
+  if (policy === 'proxy') return ['proxy'];
+  return policy === 'direct' || (config.mode === 'system' && systemProxy === false) ? ['direct'] : ['direct', 'proxy'];
 }
 
 function proxyHelp(config: NetworkConfig): string {
@@ -124,12 +127,12 @@ export async function diagnose(backend: NetworkBackend, ctx: DoctorContext): Pro
 }
 
 /** All providers, a few at a time (weak PCs, and the proxy need not be flooded). */
-export async function diagnoseAll(backend: NetworkBackend, config: NetworkConfig, defs: ProviderDef[], onRow: (id: string, row: DoctorRow) => void, signal?: AbortSignal, parallel = 3): Promise<void> {
+export async function diagnoseAll(backend: NetworkBackend, ctx: Omit<DoctorContext, 'def'>, defs: ProviderDef[], onRow: (id: string, row: DoctorRow) => void, signal?: AbortSignal, parallel = 3): Promise<void> {
   const queue = [...defs];
   await Promise.all(
     Array.from({ length: Math.min(parallel, queue.length) }, async () => {
       for (let def = queue.shift(); def && !signal?.aborted; def = queue.shift()) {
-        const row = await diagnose(backend, { config, def });
+        const row = await diagnose(backend, { ...ctx, def });
         if (!signal?.aborted) onRow(def.id, row);
       }
     }),

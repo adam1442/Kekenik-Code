@@ -44,6 +44,8 @@ describe('paths and advice', () => {
     expect(pathsFor({ ...ctx, config: config({ providers: { groq: 'proxy' } }) })).toEqual(['proxy']);
     expect(pathsFor({ ...ctx, config: config({ providers: { groq: 'direct' } }) })).toEqual(['direct']);
     expect(pathsFor({ ...ctx, config: config({ mode: 'direct' }) })).toEqual(['direct']);
+    expect(pathsFor({ ...ctx, config: config({ mode: 'system' }), systemProxy: false })).toEqual(['direct']);
+    expect(pathsFor({ ...ctx, config: config({ mode: 'system' }), systemProxy: true })).toEqual(['direct', 'proxy']);
   });
 
   it.each([
@@ -80,12 +82,12 @@ describe('paths and advice', () => {
     const backend = new FakeNetwork();
     const defs = ['a', 'b', 'c', 'd', 'e'].map((id) => provider(id));
     const got: string[] = [];
-    await diagnoseAll(backend, config(), defs, (id) => got.push(id));
+    await diagnoseAll(backend, { config: config() }, defs, (id) => got.push(id));
     expect(got.sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
     const ctl = new AbortController();
     const late: string[] = [];
     backend.calls = [];
-    const run = diagnoseAll(backend, config(), defs, (id) => late.push(id), ctl.signal, 2);
+    const run = diagnoseAll(backend, { config: config() }, defs, (id) => late.push(id), ctl.signal, 2);
     ctl.abort();
     await run;
     expect(late).toEqual([]);

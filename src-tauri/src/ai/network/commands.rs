@@ -168,7 +168,12 @@ fn stop_if_stale(st: &AiState, s: &Store) {
 #[tauri::command]
 pub async fn ai_net_state(state: St<'_>) -> Result<NetStatus, String> {
     with(state, |st, f| {
-        let c = network_config(&f)?;
+        // A damaged network.json must not lock the user out of the page: show the defaults and say so.
+        // (Requests keep failing until it is saved again, so nothing silently changes its route.)
+        let (c, config_error) = match network_config(&f) {
+            Ok(c) => (c, None),
+            Err(e) => (NetworkConfig::default(), Some(format!("{e}. Choose a network mode to replace it."))),
+        };
         let loaded = {
             let _guard = lock(&st.net.store);
             store::load(&f.store)
@@ -184,7 +189,7 @@ pub async fn ai_net_state(state: St<'_>) -> Result<NetStatus, String> {
             profiles: s.profiles.iter().map(|p| p.info()).collect(),
             subscriptions: s.subscriptions.iter().map(|x| SubscriptionInfo { id: x.id.clone(), name: x.name.clone() }).collect(),
             active: s.active,
-            store_error,
+            store_error: config_error.or(store_error),
         })
     })
     .await
@@ -275,17 +280,17 @@ pub async fn ai_xray_import_file(state: St<'_>, path: String) -> Result<ImportRe
     .await
 }
 
-/// Direct (or system proxy) first, then through the manual proxy: the subscription host is often blocked.
-fn download_subscription(f: &Files, url: &str) -> Result<links::Parsed, String> {
+/// Direct (or the system proxy) first, then through the configured proxy: the subscription host is often blocked.
+fn download_subscription(st: &AiState, f: &Files, url: &str) -> Result<links::Parsed, String> {
     if !url.to_ascii_lowercase().starts_with("https://") {
         return Err("a subscription address must start with https://".into());
     }
     let c = network_config(f)?;
-    let first = probe::fetch_text(url, &Route::System, links::MAX_INPUT);
-    let text = match first {
-        Err(_) if c.mode == Mode::Manual => probe::fetch_text(url, &Route::Proxy(c.manual.url()), links::MAX_INPUT),
-        other => other,
-    }?;
+    let first = if c.mode == Mode::System { Route::System } else { Route::Direct };
+    let text = probe::fetch_text(url, &first, links::MAX_INPUT).or_else(|e| match config::proxy_of(&c, false) {
+        Ok(via) => open(st, f, &c, via, &AtomicBool::new(false)).and_then(|route| probe::fetch_text(url, &route, links::MAX_INPUT)).map_err(|_| e),
+        Err(_) => Err(e),
+    })?;
     links::parse(&text)
 }
 
@@ -301,7 +306,7 @@ pub async fn ai_xray_subscription(state: St<'_>, id: Option<String>, name: Optio
             (None, Some(url)) => url.trim().to_string(),
             (None, None) => return Err("EINVAL: ai_xray_subscription: id or url is required".into()),
         };
-        let parsed = download_subscription(&f, &url)?;
+        let parsed = download_subscription(st, &f, &url)?;
         let added = edit(st, &f.store, |s| {
             let added = s.set_subscription(name.as_deref().unwrap_or(""), &url, parsed.servers)?;
             stop_if_stale(st, s);

@@ -227,6 +227,22 @@ mod tests {
         assert!(s.profiles.is_empty() && s.active.is_none());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_file_is_encrypted_and_reads_back() {
+        let dir = std::env::temp_dir().join(format!("kk-xray-store-{}", std::process::id()));
+        let file = dir.join("xray.bin");
+        let mut s = Store::default();
+        s.set_subscription("n", "https://x.example/token123", servers()).unwrap();
+        save(&file, &s).unwrap();
+        let raw = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        assert!(!raw.contains("token123") && !raw.contains("example.com") && !raw.contains("b831381d"));
+        assert_eq!(load(&file).unwrap().profiles.len(), s.profiles.len());
+        std::fs::write(&file, b"garbage").unwrap();
+        assert!(load(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_webview_view_has_no_secrets() {
         let mut s = Store::default();

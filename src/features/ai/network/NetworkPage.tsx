@@ -68,6 +68,7 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
 
   if (!status) return <div className="st-note">{error || 'Loading…'}</div>;
   const config = status.config;
+  const context = { config, systemProxy: status.systemProxy };
 
   const save = async (next: NetworkConfig): Promise<void> => {
     setError('');
@@ -102,7 +103,7 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
 
   const testOne = async (def: ProviderDef): Promise<void> => {
     setTesting((t) => new Set(t).add(def.id));
-    const row = await diagnose(backend, { config, def });
+    const row = await diagnose(backend, { ...context, def });
     if (alive.current) done(def.id, row);
     void refresh();
   };
@@ -112,12 +113,13 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
     const ctl = (abort.current = new AbortController());
     setRows({});
     setTesting(new Set(providers.map((p) => p.id)));
-    await diagnoseAll(backend, config, providers, done, ctl.signal);
+    await diagnoseAll(backend, context, providers, done, ctl.signal);
     if (alive.current) void refresh();
   };
 
   return (
     <div className="net-page">
+      {status.config.mode !== 'xray' && status.storeError && <div className="net-error" role="alert">{status.storeError}</div>}
       {error && <div className="net-error" role="alert">{error}</div>}
 
       <fieldset className="net-modes">
@@ -151,8 +153,8 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
         <Button onClick={() => void testAll()} loading={testing.size > 0}>Test All</Button>
       </div>
       <div className="st-note">
-        Auto = direct first, the proxy only after a 403 or a failed connection. A test asks for the model list: no code or chat is sent, and a saved
-        key goes only to its own provider.
+        Auto = direct first, the proxy only after a 403 or a failed connection. A test asks for the model list (also of providers that are off): no
+        code or chat is sent, and a saved key goes only to its own provider.
       </div>
       <table className="st-table">
         <thead>
@@ -161,7 +163,7 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
         <tbody>
           {providers.map((def) => {
             const row = rows[def.id];
-            const paths = pathsFor({ config, def });
+            const paths = pathsFor({ ...context, def });
             const busy = testing.has(def.id);
             return (
               <tr key={def.id} data-provider={def.id}>
@@ -175,7 +177,7 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
                 </td>
                 <td><Result r={row?.direct} skipped={!paths.includes('direct')} /></td>
                 <td><Result r={row?.proxy} skipped={!paths.includes('proxy')} /></td>
-                <td className="net-advice">{busy ? 'Testing…' : row ? advice(row, { config, def }) : ''}</td>
+                <td className="net-advice">{busy ? 'Testing…' : row ? advice(row, { ...context, def }) : ''}</td>
                 <td><Button size="sm" aria-label={`Test ${def.name ?? def.id}`} disabled={busy} onClick={() => void testOne(def)}>Test</Button></td>
               </tr>
             );

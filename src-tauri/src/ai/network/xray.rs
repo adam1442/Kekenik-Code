@@ -440,6 +440,32 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Needs the pinned Windows archive (Windows or Wine): `KK_XRAY_ZIP=... cargo test -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn the_pinned_archive_installs_and_its_xray_runs_without_a_window() {
+        let zip = PathBuf::from(std::env::var("KK_XRAY_ZIP").expect("KK_XRAY_ZIP"));
+        let root = std::env::temp_dir().join(format!("kk-xray-real-{}", std::process::id()));
+        install_zip(&root, &zip, &AtomicBool::new(false)).unwrap();
+        let exe = installed_exe(&root).unwrap();
+        let free = json!({"protocol": "freedom", "settings": {"finalRules": [{"action": "allow"}]}});
+        let m = XrayManager::default();
+        let url = m.ensure(&exe, "p1", &free, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}: {:?}", m.log_lines()));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = format!("http://localhost:{}/", l.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let _ = s.read(&mut [0u8; 1024]);
+            let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+        });
+        let agent = ureq::AgentBuilder::new().proxy(ureq::Proxy::new(&url).unwrap()).timeout(Duration::from_secs(20)).build();
+        assert_eq!(agent.get(&target).call().map(|r| r.status()).map_err(|e| e.to_string()), Ok(204), "{:?}", m.log_lines());
+        m.stop();
+        assert!(!m.status().running);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// Needs a real Xray of the pinned tag: `KK_XRAY=/path/to/xray cargo test -- --ignored`.
     #[test]
     #[ignore]
