@@ -5,11 +5,11 @@ import { useGroups } from '@/features/editor/service/groupsStore';
 import { useWorkspace } from '@/state/workspace.store';
 import { newId } from './store';
 import type { ChatAttachment } from './types';
+import { findFile, insideRoot } from '../refs/resolve';
+import { isSecretPath } from '../security/secrets';
+import { fileIndex } from '@/features/project/fileIndex';
 
 const MAX_ATTACHMENT = 40_000;
-/** Files that usually hold credentials are never attached: the chat goes to a third party. */
-const SECRET_FILE = /(^|[\\/])(\.env(\.[\w-]+)?|secrets\.json|id_rsa|[^\\/]*\.(pfx|p12|pem|key|snk|publishsettings|pubxml\.user))$/i;
-
 const EXT: Record<string, string> = {
   csharp: 'cs', cs: 'cs', 'c#': 'cs', xaml: 'xaml', xml: 'xml', json: 'json', typescript: 'ts', ts: 'ts', javascript: 'js', js: 'js',
   python: 'py', powershell: 'ps1', ps1: 'ps1', bash: 'sh', sh: 'sh', markdown: 'md', md: 'md', sql: 'sql', yaml: 'yaml', html: 'html', css: 'css', rust: 'rs',
@@ -46,7 +46,7 @@ export function activeContext(): ChatAttachment | string {
   const { editor, path } = activeEditor();
   const model = editor?.getModel();
   if (!editor || !model || !path) return 'Open a file in the editor first.';
-  if (SECRET_FILE.test(path)) return 'This file may contain secrets and is not attached.';
+  if (isSecretPath(path)) return 'This file may contain secrets and is not attached.';
   const sel = editor.getSelection();
   const selected = sel && !sel.isEmpty() ? sel : null;
   const all = selected ? model.getValueInRange(selected) : model.getValue();
@@ -56,4 +56,14 @@ export function activeContext(): ChatAttachment | string {
     id: newId('a'), kind: selected ? 'selection' : 'file', label: cut ? `${label} (cut)` : label,
     language: model.getLanguageId(), text: cut ? all.slice(0, MAX_ATTACHMENT) : all,
   };
+}
+
+/** Opens `path:line` from an answer. Only files of the workspace; returns why nothing was opened. */
+export async function openLocation(path: string, line: number, column?: number): Promise<string | null> {
+  const root = useWorkspace.getState().root;
+  const rel = insideRoot(path, root);
+  const hit = rel === null ? undefined : findFile(rel, fileIndex.files()).path;
+  if (!root || !hit) return `${path} was not found in this workspace.`;
+  await EditorService.openFile(`${root}/${hit}`, { line, column: column ?? 1 });
+  return null;
 }

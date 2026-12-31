@@ -4,11 +4,15 @@
  */
 import { platform, platformReady } from '@/app/services';
 import { createRemoteAi, type RemoteAi } from '../remote';
+import { appHost } from '../refs/host';
+import { collect, type RefHost } from '../refs/resolve';
+import { composePlan } from './compose';
 import { MemoryChatStorage, TauriChatStorage } from './storage';
 import { createChatStore } from './store';
 import type { ChatStorage } from './types';
 
 const CONSENT_KEY = 'ai.chat.consent';
+export const PROMPT_KEY = 'ai.chat.systemPrompt';
 
 export interface ChatServices {
   ai(): RemoteAi;
@@ -17,6 +21,11 @@ export interface ChatServices {
   consent(): Promise<string[]>;
   setConsent(providers: string[]): Promise<void>;
   openExternal(url: string): Promise<void>;
+  /** The editor; absent = nothing is collected. */
+  host?: RefHost;
+  /** `{version, text}` of an edited system prompt; `null` restores the default. */
+  savedPrompt?(): Promise<unknown>;
+  savePrompt?(value: { version: number; text: string } | null): Promise<void>;
 }
 
 /** Providers that are switched on and get data off this PC, but were not accepted yet. */
@@ -43,6 +52,15 @@ function realServices(): ChatServices {
       await platform().store.set(CONSENT_KEY, { version: 1, providers });
     },
     openExternal: (url) => platform().system.openExternal(url),
+    host: appHost,
+    async savedPrompt() {
+      await platformReady;
+      return platform().store.get(PROMPT_KEY);
+    },
+    async savePrompt(value) {
+      await platformReady;
+      await (value ? platform().store.set(PROMPT_KEY, value) : platform().store.delete(PROMPT_KEY));
+    },
   };
 }
 
@@ -60,6 +78,14 @@ export function chatStore(): ReturnType<typeof createChatStore> {
       return chatServices().storage;
     },
     allowed: async () => (await missingConsent(chatServices())).length === 0,
+    collect: async (text, picked, includeActive) => {
+      const host = chatServices().host;
+      return host ? collect(host, text, { picked, includeActive }) : { attachments: [], notes: [] };
+    },
+    plan: (history, model) => {
+      const s = chatServices();
+      return composePlan({ host: s.host, savedPrompt: async () => s.savedPrompt?.(), chain: async () => s.ai().router.chain(new AbortController().signal) }, history, model);
+    },
   }));
 }
 

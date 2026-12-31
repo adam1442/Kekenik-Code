@@ -7,6 +7,7 @@ export interface MapProject {
   targetFrameworks: string[];
   langVersion?: string;
   kind: string;
+  wpf?: boolean;
   references: string[];
   packages: string[];
 }

@@ -6,6 +6,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { continuationMessages } from '../remote/router';
 import { estimateTokens } from '../context';
 import { isAbort, type AiChunk, type ChatMessage, type ChatRequest } from '../types';
+import type { Plan } from '../project/budget';
+import type { Collected } from '../refs/resolve';
 import type { ChatAttachment, ChatDoc, ChatMsg, ChatStorage, ChatSummary } from './types';
 
 export const FLUSH_MS = 60;
@@ -26,6 +28,10 @@ export interface ChatDeps {
   /** `false` = the user has not accepted sending code to the enabled providers. */
   allowed(): Promise<boolean>;
   now?(): number;
+  /** Resolves `#…` references and the active file. */
+  collect?(text: string, picked: ChatAttachment[], includeActive: boolean): Promise<Collected>;
+  /** Builds the request (prompt, project facts, budget). Without it: `requestMessages`. */
+  plan?(history: ChatMsg[], model: string): Promise<Plan>;
 }
 
 export interface ChatState {
@@ -39,7 +45,14 @@ export interface ChatState {
   draft: string;
   needsConsent: boolean;
   error: string | null;
+  /** The removable "active file" chip. */
+  includeActive: boolean;
+  /** Why something was left out of the last message. */
+  notes: string[];
 
+  setIncludeActive(on: boolean): void;
+  /** Exactly what `send(text)` would send now. */
+  preview(text: string): Promise<Plan | null>;
   setWorkspace(key: string): Promise<void>;
   refresh(): Promise<void>;
   newChat(): void;
@@ -135,7 +148,6 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         : { id: newId('m'), role: 'assistant', content: '', at: started, status: 'streaming' };
       let doc: ChatDoc = { ...history, updatedAt: started, messages: [...history.messages.filter((m) => m.id !== msg.id), msg] };
       const prior = history.messages.filter((m) => m.id !== msg.id);
-      const messages = resume ? continuationMessages(requestMessages(prior), resume.content) : requestMessages(prior);
 
       const my = new AbortController();
       ctl = my;
@@ -169,6 +181,9 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
 
       try {
         const ai = await deps.ai();
+        if (my.signal.aborted) return;
+        const base = deps.plan ? (await deps.plan(prior, model)).messages : requestMessages(prior);
+        const messages = resume ? continuationMessages(base, resume.content) : base;
         if (my.signal.aborted) return;
         let reasoningModel: string | undefined;
         for await (const c of ai.chat({ messages, conversationId: doc.id, model }, my.signal)) {
@@ -213,7 +228,22 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
       }
     }
 
+    /** The attachments of a message: what was picked, then what the text and the editor add. */
+    async function gather(content: string): Promise<{ attachments: ChatAttachment[]; notes: string[] }> {
+      const picked = get().attachments;
+      if (!deps.collect) return { attachments: picked, notes: [] };
+      try {
+        const found = await deps.collect(content, picked, get().includeActive);
+        return { attachments: [...picked, ...found.attachments.filter((a) => !picked.some((p) => p.label === a.label))], notes: found.notes };
+      } catch (e) {
+        return { attachments: picked, notes: [`The context could not be read: ${e instanceof Error ? e.message : String(e)}`] };
+      }
+    }
+    let sending = false;
+
     return {
+      includeActive: true,
+      notes: [],
       workspace: 'no-workspace',
       doc: blank(),
       chats: [],
@@ -242,7 +272,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
       },
       newChat() {
         halt?.();
-        set({ doc: { ...blank(), model: get().doc.model }, attachments: [], error: null });
+        set({ doc: { ...blank(), model: get().doc.model }, attachments: [], error: null, notes: [], includeActive: true });
       },
       async open(id) {
         if (id === get().doc.id) return;
@@ -301,14 +331,28 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
       detach(id) {
         set({ attachments: get().attachments.filter((a) => a.id !== id) });
       },
+      setIncludeActive(on) {
+        set({ includeActive: on });
+      },
+      async preview(text) {
+        if (!deps.plan) return null;
+        const { attachments } = await gather(text.trim());
+        const user: ChatMsg = { id: 'preview', role: 'user', content: text.trim(), at: now(), attachments };
+        return deps.plan([...get().doc.messages, user], get().doc.model);
+      },
       async send(text) {
         const content = text.trim();
-        if (!content || !(await guard())) return false;
-        const { doc, attachments } = get();
+        if (!content || sending || !(await guard())) return false;
+        sending = true;
+        const { doc } = get();
+        const { attachments, notes } = await gather(content).finally(() => { sending = false; });
+        // Another chat was opened while the files were read.
+        if (get().doc.id !== doc.id || get().streaming) return false;
+        set({ notes });
         const user: ChatMsg = { id: newId('m'), role: 'user', content, at: now(), ...(attachments.length ? { attachments } : {}) };
         const title = doc.messages.length || doc.titleEdited ? doc.title : titleOf(content);
         const next = { ...doc, title, messages: [...doc.messages, user] };
-        set({ attachments: [], doc: next });
+        set({ attachments: [], doc: next, includeActive: true });
         void run(next, next.model);
         return true;
       },

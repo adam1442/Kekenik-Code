@@ -55,3 +55,5 @@
 .chat-consent p { margin: 6px 0 0; }
 .chat-provider { padding: 8px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
 .chat-provider-head { display: flex; align-items: center; gap: 6px; }
+.chat-location { display: inline; padding: 0; font: inherit; unicode-bidi: isolate; }
+.chat-md code.md-code-inline:hover { text-decoration: underline dotted; }

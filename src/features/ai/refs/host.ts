@@ -18,7 +18,6 @@ import { getLive } from '@/features/terminal/xtermView';
 import { useTerminals } from '@/features/terminal/terminalStore';
 import { useWorkspace } from '@/state/workspace.store';
 import { CancellationTokenSource } from '@/core/async';
-import type { ProjectFacts } from '../dotnet/target';
 import type { MapProject } from '../project/awareness';
 import { parseAiIgnore } from '../security/secrets';
 import type { HostSymbol, RefHost } from './resolve';
@@ -28,7 +27,7 @@ const root = (): string | undefined => useWorkspace.getState().root;
 const slash = (p: string): string => p.replace(/\\/g, '/');
 const abs = (p: string): string => (/^([A-Za-z]:|[\\/])/.test(p) ? p : join(root() ?? '', p));
 
-export function activePath(): string | undefined {
+function activePath(): string | undefined {
   const g = useGroups.getState();
   return g.groups[g.focused]?.active ?? undefined;
 }
@@ -48,7 +47,7 @@ async function read(path: string): Promise<string | null> {
 }
 
 /** Every loaded project as the awareness layer and the TFM rules see it. */
-export function projectList(): (MapProject & ProjectFacts & { path: string })[] {
+export function projectList(): (MapProject & { wpf: boolean; path: string })[] {
   const base = root();
   return Object.values(useProjects.getState().models).map((m) => {
     const dir = slash(m.path).replace(/\/[^/]*$/, '');
@@ -60,17 +59,6 @@ export function projectList(): (MapProject & ProjectFacts & { path: string })[] 
       packages: m.packageRefs.map((p) => p.id),
     };
   });
-}
-
-/** The project(s) the file belongs to; all of them when that cannot be told. */
-export function projectsFor(path: string | undefined): ProjectFacts[] {
-  const all = projectList();
-  if (path) {
-    const file = normalizeKey(abs(path));
-    const owners = all.filter((p) => file.startsWith(`${normalizeKey(p.path.replace(/[\\/][^\\/]*$/, ''))}/`));
-    if (owners.length) return [owners.sort((a, b) => b.path.length - a.path.length)[0]!];
-  }
-  return all;
 }
 
 async function symbols(name: string): Promise<HostSymbol[]> {

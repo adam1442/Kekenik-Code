@@ -3,21 +3,46 @@
  * isolated identifiers and Monaco-coloured code blocks. While streaming, finished blocks are memoised and only the
  * last one is parsed again.
  */
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { loadMonaco } from '@/features/editor/monaco/loader';
 import { themeForApp } from '@/features/editor/monaco/themes';
 import { writeClipboard } from '@/ui/clipboard';
 import { Markdown } from '@/ui/markdown/Markdown';
 import { useChatApply } from './apply';
 import { directionOf, splitTechnical } from './bidi';
-import { insertAtCursor, newFileFromCode } from './editorBridge';
+import { insertAtCursor, newFileFromCode, openLocation } from './editorBridge';
+import { findLocations, type FileLocation } from '../refs/parse';
 
 const MAX_COLOURED = 50_000;
 
-export function isolate(text: string): ReactNode {
+function technical(text: string, key: string): ReactNode {
   const runs = splitTechnical(text);
   if (!runs.some((r) => r.technical)) return text;
-  return runs.map((r, i) => (r.technical ? <bdi key={i} dir="ltr" className="chat-tech">{r.text}</bdi> : r.text));
+  return runs.map((r, i) => (r.technical ? <bdi key={`${key}-${i}`} dir="ltr" className="chat-tech">{r.text}</bdi> : r.text));
+}
+
+const openFound = (l: FileLocation): void => void openLocation(l.path, l.line, l.column);
+
+/** Isolates identifiers and turns `File.cs:42` into a link. */
+export function isolate(text: string): ReactNode {
+  const found = findLocations(text);
+  if (!found.length) return technical(text, 't');
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const [i, l] of found.entries()) {
+    out.push(<Fragment key={`p${i}`}>{technical(text.slice(at, l.start), `p${i}`)}</Fragment>);
+    out.push(<button key={`l${i}`} type="button" className="chat-link chat-location" dir="ltr" onClick={() => openFound(l)}>{text.slice(l.start, l.end)}</button>);
+    at = l.end;
+  }
+  out.push(<Fragment key="rest">{technical(text.slice(at), 'rest')}</Fragment>);
+  return out;
+}
+
+/** Inline code that is a location (`Foo.cs:12`) opens it too. */
+function onInlineCode(e: MouseEvent<HTMLDivElement>): void {
+  const code = (e.target as HTMLElement).closest('code.md-code-inline');
+  const [found] = code ? findLocations(code.textContent ?? '') : [];
+  if (found) openFound(found);
 }
 
 /**
@@ -116,7 +141,7 @@ const Block = memo(function Block({ source, live, actions, onOpenLink }: { sourc
 export const ChatMarkdown = memo(function ChatMarkdown({ source, streaming, actions, onOpenLink }: { source: string; streaming: boolean; actions?: CodeActions; onOpenLink(url: string): void }) {
   const blocks = useMemo(() => splitBlocks(source), [source]);
   return (
-    <div className="chat-md">
+    <div className="chat-md" onClick={onInlineCode}>
       {blocks.map((block, i) => (
         <Block key={i} source={block} live={streaming && i === blocks.length - 1} actions={actions} onOpenLink={onOpenLink} />
       ))}
