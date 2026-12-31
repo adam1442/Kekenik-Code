@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "kekenik-code"
-version = "0.0.20"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
