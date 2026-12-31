@@ -20,3 +20,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
 FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+----------------------------------------------------------------------
+Third-party notice: Xray-core (optional, downloaded on request, not part of this application)
+(https://github.com/XTLS/Xray-core)
+
+AI > Network can download the official release `Xray-windows-64.zip` of Xray-core (a pinned tag, verified with SHA-256) into
+`data/tools/xray/`, or use a zip that you import yourself. Xray-core is licensed under the Mozilla Public License 2.0
+(https://www.mozilla.org/MPL/2.0/); its source code is available at the address above. Kekenik Code does not modify it and runs it as a
+separate program. The release archive also contains Wintun (wintun.dll, LICENSE-Wintun); the application never uses it.

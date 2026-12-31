@@ -153,3 +153,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
 FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+AI network (Settings > AI > Network)
+  Only AI requests use the proxy chosen there; Windows and the rest of the program are never changed.
+  data\ai\providers.json     provider switches, proxy policy per provider (no keys)
+  data\secrets\              API keys, Xray configs and a proxy login, each encrypted with Windows data protection for your account
+                             (copying the folder to another PC or account means entering them again)
+  data\tools\xray\          Xray, only if you download or import it (AI > Network > Built-in Xray). Delete the folder to remove it.
