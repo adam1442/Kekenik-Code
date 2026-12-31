@@ -168,3 +168,15 @@ Ids: `[A-Za-z0-9_-]{1,64}`. Refused when `data/` is not portable. Consent: KeyVa
 
 **Exact next step (next agent):** build context gathering (agent 4) / edits through `registerApplyHandler` (agent 5) on the
 contracts above; the last agent runs CI.
+
+## Agent 4 — project awareness, editor integration, .NET 11 / WPF expertise (in progress)
+
+- [ ] Security: secret files, `.aiignore`, redaction
+- [ ] Reference parser (`#file` … `#terminal`, `file.cs:10-30`, Persian / spaced paths) + resolvers
+- [ ] Composer: autocomplete, drag & drop, removable active-file chip; clickable file:line links
+- [ ] Editor integration: context menu, lightbulb, Problems, build, debugger exception, binding errors
+- [ ] Project awareness: solution map, symbols, View ↔ ViewModel, related search; token budget; "what will be sent"
+- [ ] Versioned editable system prompt, TFM / LangVersion, knowledge pack
+- [ ] Tests, 15 evaluation questions, docs, EXTENDING fix
+
+**Exact next step:** security + reference parser (pure modules with tests).
