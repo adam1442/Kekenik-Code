@@ -12,6 +12,7 @@ import { ContextView } from './ContextView';
 import { droppedRefs, suggest } from '../refs/suggest';
 import { insideRoot } from '../refs/resolve';
 import type { Mention } from '../refs/parse';
+import type { ChatAttachment } from './types';
 import { isSecretPath } from '../security/secrets';
 import { useGroups } from '@/features/editor/service/groupsStore';
 import { fileIndex } from '@/features/project/fileIndex';
@@ -37,7 +38,15 @@ export default function ChatPanel() {
   const includeActive = useStore(store, (s) => s.includeActive);
   const injected = useStore(store, (s) => s.injected);
   const activePath = useGroups((s) => s.groups[s.focused]?.active);
-  const activeFile = includeActive && activePath && !isSecretPath(activePath) ? insideRoot(activePath, root) ?? activePath : undefined;
+  const activeRel = activePath ? insideRoot(activePath, root) ?? activePath : undefined;
+  const [excluded, setExcluded] = useState<string>();
+  // The chip must not promise a file that `.aiignore` keeps back.
+  useEffect(() => {
+    let live = true;
+    void chatServices().host?.aiIgnore().then((ignored) => { if (live) setExcluded(activeRel && ignored(activeRel) ? activeRel : undefined); });
+    return () => { live = false; };
+  }, [activeRel]);
+  const activeFile = includeActive && activeRel && activeRel !== excluded && !isSecretPath(activeRel) ? activeRel : undefined;
   const fontSize = chatFontSize(useSettings((s) => s.values[FONT_SIZE_KEY]));
   const [view, setView] = useState<View>('chat');
   const [problem, setProblem] = useState('');
@@ -99,6 +108,12 @@ export default function ChatPanel() {
     return dropped.text;
   }, [root]);
 
+  const attachChecked = async (a: ChatAttachment): Promise<void> => {
+    const ignored = await chatServices().host?.aiIgnore();
+    if (ignored?.(a.label.replace(/( \(cut\))$/, '').replace(/:\d+-\d+$/, ''))) setProblem('This file is excluded by .aiignore and is not attached.');
+    else store.getState().attach(a);
+  };
+
   const show = (next: View): void => {
     setView(view === next ? 'chat' : next);
     if (next === 'list') void store.getState().refresh();
@@ -151,7 +166,7 @@ export default function ChatPanel() {
         model={doc.model} streaming={!!streaming} attachments={attachments} history={history} onSend={send}
         initialDraft={store.getState().draft} onDraft={saveDraft}
         onStop={() => store.getState().stop()} onModel={(m) => store.getState().setModel(m)}
-        onAttach={(a) => store.getState().attach(a)} onDetach={(id) => store.getState().detach(id)} onProblem={setProblem}
+        onAttach={(a) => void attachChecked(a)} onDetach={(id) => store.getState().detach(id)} onProblem={setProblem}
       />
     </div>
   );

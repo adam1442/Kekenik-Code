@@ -100,15 +100,22 @@ export function planRequest({ system, history, budget, extras = [] }: PlanInput)
     if (fits) notes.push(r.text);
   }
 
-  // Earlier turns, newest first, as long as they fit. Messages after the question (a continued answer) stay.
+  // Earlier turns, newest first, as long as they fit. A file sent again below is only named; files that do not fit are
+  // left out of their message before the message itself is given up.
+  const current = new Set(attached.map((a) => a.text));
   const earlier: ChatMessage[] = [];
   let historyTokens = 0;
   for (let i = last - 1; i >= 0; i--) {
     const m = history[i]!;
-    const body = m.role === 'user' ? [...(m.attachments ?? []).map((a) => fenceBlock(a)), m.content].join('\n\n') : m.content;
+    const files = m.role === 'user' ? m.attachments ?? [] : [];
+    const body = [...files.map((a) => (current.has(a.text) ? `(Attached \`${a.label}\`: see below.)` : fenceBlock(a))), m.content].join('\n\n');
     if (!body.trim()) continue;
-    const content = redact(body).text;
-    const t = estimateTokens(content);
+    let content = redact(body).text;
+    let t = estimateTokens(content);
+    if (files.length && used + historyTokens + t > budget) {
+      content = redact(`${files.map((a) => `(Attached \`${a.label}\` earlier.)`).join('\n')}\n\n${m.content}`).text;
+      t = estimateTokens(content);
+    }
     if (used + historyTokens + t > budget) break;
     historyTokens += t;
     earlier.unshift({ role: m.role, content });

@@ -49,7 +49,12 @@ export function Composer(p: ComposerProps) {
     const mention = p.suggest ? mentionAt(value, position) : null;
     if (!mention) { setMenu(null); return; }
     void p.suggest!(mention).then(
-      (items) => { if (ticket === wanted.current) setMenu(items.length ? { start: mention.start, end: position, items, index: 0 } : null); },
+      (items) => {
+        if (ticket !== wanted.current) return;
+        // Nothing left to complete: Enter must send.
+        const done = items.length === 1 && items[0]!.insert === value.slice(mention.start, position);
+        setMenu(items.length && !done ? { start: mention.start, end: position, items, index: 0 } : null);
+      },
       () => setMenu(null),
     );
   };

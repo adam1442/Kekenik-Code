@@ -85,12 +85,12 @@ export function redact(input: string): Redacted {
   // <add key="ClearTextPassword" value="x" />
   text = text.replace(new RegExp(String.raw`((?:key|name)\s*=\s*"[^"]*${KEY}[^"]*"\s+value\s*=\s*")([^"]+)(")`, 'gi'),
     (all, a: string, v: string, b: string) => (harmless(v) ? all : `${a}${hit()}${b}`));
-  text = text.replace(new RegExp(String.raw`(<(\w*${KEY})>)([^<\r\n]{4,})(</\2>)`, 'gi'),
+  text = text.replace(new RegExp(String.raw`(<(\w{0,60}${KEY})>)([^<\r\n]{4,})(</\2>)`, 'gi'),
     (all, open: string, _n: string, v: string, close: string) => (harmless(v) ? all : `${open}${hit()}${close}`));
   // .env / yaml style lines: API_KEY=abc123
   text = text.replace(new RegExp(String.raw`^([ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:PASSWORD|SECRET|API_?KEY|TOKEN)[ \t]*[=:][ \t]*)([^\s"'«;()]{6,})[ \t]*$`, 'gm'),
     (_all, a: string) => `${a}${hit()}`);
-  text = text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@"']+:)([^\s@/"']+)(@)/gi, (all, a: string, v: string, b: string) => (harmless(v) ? all : `${a}${hit()}${b}`));
+  text = text.replace(/(\b[a-z][a-z0-9+.-]{1,30}:\/\/[^\s:/@"']+:)([^\s@/"']+)(@)/gi, (all, a: string, v: string, b: string) => (harmless(v) ? all : `${a}${hit()}${b}`));
   text = text.replace(/(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=-]{16,})/g, (_all, a: string) => `${a}${hit()}`);
   return { text, count };
 }

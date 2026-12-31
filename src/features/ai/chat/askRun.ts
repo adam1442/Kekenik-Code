@@ -18,9 +18,19 @@ const PROMPTS = {
 /** The language the user last wrote in. */
 export const writesPersian = (messages: readonly ChatMsg[]): boolean => /[\u0600-\u06FF]/.test([...messages].reverse().find((m) => m.role === 'user')?.content ?? '');
 
+/** The first frame of a .NET stack trace that names a source file (paths may contain spaces). */
+export function stackFrame(trace: string): { path: string; line: number } | undefined {
+  const m = /\sin (.+?\.(?:cs|vb|fs|xaml)):line (\d+)/.exec(trace);
+  return m ? { path: m[1]!, line: Number(m[2]) } : undefined;
+}
+
 export async function askAttachments(host: RefHost | undefined, r: AskRequest, root: string | undefined): Promise<{ attachments: ChatAttachment[]; notes: string[] }> {
   const attachments: ChatAttachment[] = [];
   const notes: string[] = [];
+  if (!r.path && r.details) {
+    const frame = stackFrame(r.details);
+    if (frame) r = { ...r, ...frame };
+  }
   const rel = r.path ? insideRoot(r.path, root) ?? r.path.replace(/\\/g, '/') : undefined;
   const ignored = host ? await host.aiIgnore() : () => false;
   const blocked = (p: string): boolean => isSecretPath(p) || ignored(p);
@@ -64,6 +74,7 @@ export async function runAsk(r: AskRequest): Promise<void> {
   store.getState().setIncludeActive(false);
   if (!(await store.getState().send(text))) {
     // Busy or consent missing: leave it in the composer.
+    store.getState().setIncludeActive(true);
     store.setState({ draft: text, injected: { text, id: Date.now() } });
   }
 }
