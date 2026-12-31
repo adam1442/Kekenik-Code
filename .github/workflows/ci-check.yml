@@ -338,6 +338,24 @@ jobs:
         env:
           KK_AI_LIVE_NET: '1'
         run: cargo test --locked live_ -- --nocapture
+      # The built-in Xray on real Windows: the pinned archive (size + SHA-256 are checked by the installer), starting without a
+      # window, a SOCKS round trip by host name, every sample link accepted, and stop() really ending the process.
+      - name: Live tests (pinned Xray)
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = [regex]::Match((Get-Content -Raw src/ai/network/xray.rs), 'pub const URL: &str = "([^"]+)"').Groups[1].Value
+          $zip = Join-Path $env:RUNNER_TEMP 'xray.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 4 -RetryIntervalSec 10
+          $dir = Join-Path $env:RUNNER_TEMP 'xray'
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $env:KK_XRAY_ZIP = $zip
+          $env:KK_XRAY = Join-Path $dir 'xray.exe'
+          cargo test --locked --lib ai::network::xray -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-Process xray -ErrorAction SilentlyContinue) { throw 'an xray.exe process was left running' }
       # Informational until the existing warnings are cleaned up.
       - name: cargo clippy
         working-directory: src-tauri
