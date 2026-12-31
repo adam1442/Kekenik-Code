@@ -121,4 +121,25 @@ describe('edit and agent turns in the chat', () => {
     await t.store.getState().open('old');
     expect(t.last().steps![0]!.status).toBe('denied');
   });
+
+  it('keeps checkpoints: no regenerate over applied changes, no stale overwrite while streaming', async () => {
+    let release = () => {};
+    const t = setup([say(BLOCK('int x = 1;', 'int x = 2;'))]);
+    t.store.getState().setMode('edit');
+    await t.send('a');
+    const first = t.last().id;
+    await t.store.getState().review(first, 'accept');
+    await t.store.getState().regenerate(first);
+    expect(t.store.getState().error).toMatch(/Revert turn/);
+    expect(t.last().id).toBe(first);
+    // A review during a later answer survives that answer's updates.
+    const gate = new Promise<void>((r) => { release = r; });
+    const style = t.agent.host.read;
+    t.agent.host.read = async (p) => { await gate; return style(p); };
+    await t.store.getState().send('b');
+    await t.store.getState().review(first, 'revert');
+    release();
+    await t.idle();
+    expect(t.store.getState().doc.messages.find((m) => m.id === first)!.changes!.files[0]!.states).toEqual(['reverted']);
+  });
 });

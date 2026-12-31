@@ -194,9 +194,9 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
       const publish = (): void => {
         clearTimeout(timer);
         timer = undefined;
-        // The title or model may have been changed while the answer was streaming.
+        // The title or model may have been changed, or an earlier turn reviewed, while the answer was streaming.
         const open = get().doc;
-        if (open.id === doc.id) doc = { ...doc, title: open.title, titleEdited: open.titleEdited, model: open.model };
+        if (open.id === doc.id) doc = { ...doc, title: open.title, titleEdited: open.titleEdited, model: open.model, messages: open.messages.some((m) => m.id === msg.id) ? open.messages : doc.messages };
         doc = { ...doc, updatedAt: now(), messages: doc.messages.map((m) => (m.id === msg.id ? msg : m)) };
         if (open.id === doc.id) set({ doc });
       };
@@ -329,6 +329,13 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
     }
     let sending = false;
 
+    /** Dropping these messages would drop the checkpoint of changes that are in the files. */
+    const holdsApplied = (messages: ChatMsg[]): boolean => {
+      const held = messages.some((m) => m.changes?.files.some((f) => f.states.includes('accepted')));
+      if (held) set({ error: 'A later turn has applied changes. Use "Revert turn" first, or send a new message.' });
+      return held;
+    };
+
     return {
       mode: 'ask',
       setMode(mode) {
@@ -357,11 +364,17 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
           await put(next);
           if (action !== 'accept') return;
           // Not awaited by the queue: the user can go on reviewing while the language server works.
-          void agent.settle().then(() => {
-            const fresh = agent.errors(paths).filter((e) => !before.has(e));
+          void (async () => {
+            let fresh: string[] = [];
+            // Twice: a slow machine takes a while to analyse.
+            for (let i = 0; i < 2 && !fresh.length; i++) {
+              await agent.settle();
+              fresh = agent.errors(paths).filter((e) => !before.has(e));
+            }
             const latest = get().doc.messages.find((m) => m.id === messageId)?.changes;
-            if (fresh.length && latest && get().doc.id === open.id) reviews = reviews.then(() => put({ ...latest, newErrors: fresh.slice(0, 20) }));
-          });
+            const applied = latest?.files.some((f) => f.states.includes('accepted'));
+            if (fresh.length && latest && applied && get().doc.id === open.id) reviews = reviews.then(() => put({ ...latest, newErrors: fresh.slice(0, 20) }));
+          })();
         }).catch(fail('The changes could not be applied'));
         return reviews;
       },
@@ -506,7 +519,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         if (!(await guard())) return;
         const { doc } = get();
         const at = doc.messages.findIndex((m) => m.id === messageId && m.role === 'assistant');
-        if (at < 0) return;
+        if (at < 0 || holdsApplied(doc.messages.slice(at))) return;
         const next = { ...doc, messages: doc.messages.slice(0, at) };
         set({ doc: next });
         void run(next, model ?? next.model);
@@ -517,6 +530,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         const { doc } = get();
         const at = doc.messages.findIndex((m) => m.id === messageId && m.role === 'user');
         if (at < 0) return;
+        if (holdsApplied(doc.messages.slice(at + 1))) return;
         const old = doc.messages[at]!;
         // New references in the edited text are read; what was attached before stays.
         let attachments = old.attachments ?? [];

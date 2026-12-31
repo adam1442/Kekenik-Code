@@ -6,7 +6,7 @@ import { useWorkspace } from '@/state/workspace.store';
 import { newId } from './store';
 import type { ChatAttachment } from './types';
 import { findFile, insideRoot } from '../refs/resolve';
-import { isSecretPath } from '../security/secrets';
+import { isSecretPath, REDACTED } from '../security/secrets';
 import { fileIndex } from '@/features/project/fileIndex';
 
 const MAX_ATTACHMENT = 40_000;
@@ -21,7 +21,10 @@ function activeEditor() {
 }
 
 /** Returns an explanation when nothing was inserted. */
+const HIDDEN = `This code contains ${REDACTED}, which stands for a hidden secret. Writing it would destroy the real value.`;
+
 export function insertAtCursor(code: string): string | null {
+  if (code.includes(REDACTED)) return HIDDEN;
   const { editor } = activeEditor();
   const range = editor?.getSelection();
   if (!editor || !range) return 'Open a file in the editor first.';
@@ -33,6 +36,7 @@ export function insertAtCursor(code: string): string | null {
 }
 
 export async function newFileFromCode(code: string, language: string): Promise<void> {
+  if (code.includes(REDACTED)) throw new Error(HIDDEN);
   const root = useWorkspace.getState().root;
   const name = `NewFile.${EXT[language.toLowerCase()] ?? 'txt'}`;
   const path = await platform().dialog.saveAs({ defaultPath: root ? `${root}/${name}` : name });
