@@ -13,6 +13,18 @@ The whole app's Rust has **not** been compiled yet (see "Verification").
 
 **Exact next step (agent 2):** build the chat panel on `createRemoteAi()` (lazy import). Nothing is wired into the UI or `startAi` yet.
 
+## Agent 2 — network, proxy, Built-in Xray, Connection Doctor (in progress)
+
+Earlier agent-2 commits (16d1e9c..edcdb6a) were removed on the owner's request by a revert commit; this is a fresh implementation.
+
+- [ ] Verify: ureq SOCKS5 DNS behaviour, Xray release + SHA-256, Xray config format
+- [ ] Rust `src-tauri/src/ai/network/`: config, link/subscription/JSON parser, DPAPI profile store, Xray install + process, probe, commands
+- [ ] Routing: per-provider Auto / Always proxy / Never (TS router + Rust enforcement)
+- [ ] Settings page `AI ▸ Network` + Connection Doctor
+- [ ] Tests (parser, routing, Doctor) and docs (NETWORK.md, THIRD-PARTY, EXTENDING)
+
+Next step: verify external facts, then write the Rust modules.
+
 ## How to use (TypeScript)
 
 ```ts
