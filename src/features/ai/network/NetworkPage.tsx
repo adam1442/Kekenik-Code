@@ -37,6 +37,8 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
   const [error, setError] = useState('');
   const abort = useRef<AbortController | null>(null);
   const alive = useRef(true);
+  /** Bumped by every settings change: a result measured before it is dropped. */
+  const generation = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -76,6 +78,7 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
       await backend.saveConfig(next);
       networkChanged();
       // Old results belong to the old route.
+      generation.current++;
       abort.current?.abort();
       setRows({});
       setTesting(new Set());
@@ -102,9 +105,10 @@ export default function NetworkPage({ backend: given }: { backend?: NetworkBacke
   };
 
   const testOne = async (def: ProviderDef): Promise<void> => {
+    const measured = generation.current;
     setTesting((t) => new Set(t).add(def.id));
     const row = await diagnose(backend, { ...context, def });
-    if (alive.current) done(def.id, row);
+    if (alive.current && measured === generation.current) done(def.id, row);
     void refresh();
   };
 
