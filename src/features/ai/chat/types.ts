@@ -1,0 +1,57 @@
+/** Data of the chat panel. `ChatDoc` is what `data/ai/chats/<workspace>/<id>.json` contains. */
+
+export interface ChatAttachment {
+  id: string;
+  kind: 'file' | 'selection';
+  /** Shown on the chip and told to the model, e.g. `src/App.cs:10-20`. */
+  label: string;
+  language?: string;
+  text: string;
+}
+
+export type MessageStatus = 'streaming' | 'done' | 'cancelled' | 'error' | 'interrupted';
+
+export interface ChatMsg {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  at: number;
+  attachments?: ChatAttachment[];
+  reasoning?: string;
+  model?: { provider: string; model: string; label: string };
+  /** Failover warning. */
+  notice?: string;
+  stats?: { inputTokens?: number; outputTokens?: number; estimated?: boolean; ms: number };
+  status?: MessageStatus;
+  error?: string;
+}
+
+export interface ChatDoc {
+  version: 1;
+  id: string;
+  title: string;
+  /** Renamed by the user: never retitled automatically. */
+  titleEdited?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  /** `auto` or `provider/model`. */
+  model: string;
+  messages: ChatMsg[];
+}
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+  updatedAt: number;
+  /** Message text, for searching. */
+  text: string;
+}
+
+export interface ChatStorage {
+  list(workspace: string): Promise<ChatSummary[]>;
+  load(workspace: string, id: string): Promise<ChatDoc | null>;
+  save(workspace: string, doc: ChatDoc): Promise<void>;
+  remove(workspace: string, id: string): Promise<void>;
+}
+
+export type ChatMode = 'ask' | 'edit' | 'agent';

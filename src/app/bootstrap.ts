@@ -4,6 +4,7 @@ import '@/features/updates/register';
 import '@/features/explorer/register';
 import '@/features/git/register';
 import '@/features/terminal/register';
+import '@/features/ai/chat/register'; // AI chat: tool window + actions only; everything else is lazy
 import '@/features/run/register';
 import '@/features/debug/register';
 import '@/features/problems/register';

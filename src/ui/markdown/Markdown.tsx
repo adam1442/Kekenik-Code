@@ -18,12 +18,28 @@ export interface MarkdownProps {
   className?: string;
   /** Test hook / override of the 256 KiB cap. */
   maxBytes?: number;
+  /** Direction of one paragraph, list item, cell ... from its visible text. Default: `dir="auto"`. */
+  dirOf?(text: string): 'rtl' | 'ltr';
+  /** How a plain text run is shown, e.g. to isolate identifiers. Never receives code. */
+  renderText?(text: string): ReactNode;
+  /** Replaces the built-in code block. */
+  renderCode?(code: string, lang: string, info: string): ReactNode;
+  /** Never load images (for untrusted answers: an image URL can leak data). The alt text and address are shown. */
+  noImages?: boolean;
 }
 
 interface RenderContext {
   idPrefix: string;
   resolveImage?(path: string): string | undefined;
   openLink(target: ReturnType<typeof classifyLink>, event: React.MouseEvent): void;
+  dirOf?: MarkdownProps['dirOf'];
+  renderText?: MarkdownProps['renderText'];
+  renderCode?: MarkdownProps['renderCode'];
+  noImages?: boolean;
+}
+
+function dirFor(ctx: RenderContext, tokens: readonly Token[] | undefined): 'rtl' | 'ltr' | 'auto' {
+  return ctx.dirOf ? ctx.dirOf(plainText(tokens)) : 'auto';
 }
 
 const TRUNCATION_NOTICE = 'This document is too large to display completely; the rest was cut off.';
@@ -79,7 +95,7 @@ function renderInlineToken(token: Token, ctx: RenderContext): ReactNode {
     case 'text':
     case 'escape': {
       const t = token as Tokens.Text;
-      return t.tokens && t.tokens.length > 0 ? renderInline(t.tokens, ctx) : t.text;
+      return t.tokens && t.tokens.length > 0 ? renderInline(t.tokens, ctx) : ctx.renderText ? ctx.renderText(t.text) : t.text;
     }
     case 'strong':
       return <strong>{renderInline((token as Tokens.Strong).tokens, ctx)}</strong>;
@@ -88,7 +104,7 @@ function renderInlineToken(token: Token, ctx: RenderContext): ReactNode {
     case 'del':
       return <del>{renderInline((token as Tokens.Del).tokens, ctx)}</del>;
     case 'codespan':
-      return <code className="md-code-inline">{(token as Tokens.Codespan).text}</code>;
+      return <code className="md-code-inline" dir="ltr">{(token as Tokens.Codespan).text}</code>;
     case 'br':
       return <br />;
     case 'html':
@@ -112,6 +128,10 @@ function renderInlineToken(token: Token, ctx: RenderContext): ReactNode {
       );
     }
     case 'image':
+      if (ctx.noImages) {
+        const img = token as Tokens.Image;
+        return <span className="md-img-missing">[{img.text || 'image'}: <bdi dir="ltr">{img.href}</bdi>]</span>;
+      }
       return <MarkdownImage image={token as Tokens.Image} ctx={ctx} />;
     default:
       return 'raw' in token ? String(token.raw) : null;
@@ -152,7 +172,7 @@ function renderBlocks(tokens: readonly Token[], ctx: RenderContext, depth: numbe
 }
 
 function renderBlock(token: Token, ctx: RenderContext, depth: number): ReactNode {
-  if (depth > MAX_NESTING_DEPTH) return <p className="md-p" dir="auto">{token.raw.slice(0, 200)}</p>;
+  if (depth > MAX_NESTING_DEPTH) return <p className="md-p" dir={ctx.dirOf?.(token.raw) ?? 'auto'}>{token.raw.slice(0, 200)}</p>;
   switch (token.type) {
     case 'space':
       return null;
@@ -161,37 +181,38 @@ function renderBlock(token: Token, ctx: RenderContext, depth: number): ReactNode
       const level = Math.min(6, Math.max(1, heading.depth));
       const Tag = `h${level}` as 'h1';
       return (
-        <Tag className="md-h" dir="auto" id={`${ctx.idPrefix}${slugify(plainText(heading.tokens))}`}>
+        <Tag className="md-h" dir={dirFor(ctx, heading.tokens)} id={`${ctx.idPrefix}${slugify(plainText(heading.tokens))}`}>
           {renderInline(heading.tokens, ctx)}
         </Tag>
       );
     }
     case 'paragraph':
-      return <p className="md-p" dir="auto">{renderInline((token as Tokens.Paragraph).tokens, ctx)}</p>;
+      return <p className="md-p" dir={dirFor(ctx, (token as Tokens.Paragraph).tokens)}>{renderInline((token as Tokens.Paragraph).tokens, ctx)}</p>;
     case 'text': {
       const t = token as Tokens.Text;
-      return <p className="md-p" dir="auto">{t.tokens ? renderInline(t.tokens, ctx) : t.text}</p>;
+      return <p className="md-p" dir={ctx.dirOf?.(t.text) ?? 'auto'}>{t.tokens ? renderInline(t.tokens, ctx) : ctx.renderText ? ctx.renderText(t.text) : t.text}</p>;
     }
     case 'code': {
       const code = token as Tokens.Code;
-      return <CodeBlock code={code.text} lang={(code.lang ?? '').split(/\s/, 1)[0]} />;
+      const lang = (code.lang ?? '').split(/\s/, 1)[0];
+      return ctx.renderCode ? ctx.renderCode(code.text, lang, code.lang ?? '') : <CodeBlock code={code.text} lang={lang} />;
     }
     case 'blockquote':
-      return <blockquote className="md-quote" dir="auto">{renderBlocks((token as Tokens.Blockquote).tokens, ctx, depth + 1)}</blockquote>;
+      return <blockquote className="md-quote" dir={ctx.dirOf?.((token as Tokens.Blockquote).text) ?? 'auto'}>{renderBlocks((token as Tokens.Blockquote).tokens, ctx, depth + 1)}</blockquote>;
     case 'hr':
       return <hr className="md-hr" />;
     case 'list': {
       const list = token as Tokens.List;
       const items = list.items.map((item, i) => (
-        <li key={i} className="md-li" dir="auto" data-task={item.task || undefined}>
+        <li key={i} className="md-li" dir={ctx.dirOf?.(item.text) ?? 'auto'} data-task={item.task || undefined}>
           {item.task && <input type="checkbox" className="md-task" checked={Boolean(item.checked)} readOnly disabled aria-label={item.checked ? 'done' : 'not done'} />}
           {renderBlocks(item.tokens, ctx, depth + 1)}
         </li>
       ));
       return list.ordered ? (
-        <ol className="md-list" dir="auto" start={typeof list.start === 'number' ? list.start : undefined}>{items}</ol>
+        <ol className="md-list" dir={ctx.dirOf?.(list.raw) ?? 'auto'} start={typeof list.start === 'number' ? list.start : undefined}>{items}</ol>
       ) : (
-        <ul className="md-list" dir="auto">{items}</ul>
+        <ul className="md-list" dir={ctx.dirOf?.(list.raw) ?? 'auto'}>{items}</ul>
       );
     }
     case 'table': {
@@ -199,11 +220,11 @@ function renderBlock(token: Token, ctx: RenderContext, depth: number): ReactNode
       const align = (i: number): 'left' | 'right' | 'center' | undefined => table.align[i] ?? undefined;
       return (
         <div className="md-table-wrap">
-          <table className="md-table">
+          <table className="md-table" dir={ctx.dirOf?.(table.raw)}>
             <thead>
               <tr>
                 {table.header.map((cell, i) => (
-                  <th key={i} dir="auto" style={{ textAlign: align(i) }}>{renderInline(cell.tokens, ctx)}</th>
+                  <th key={i} dir={dirFor(ctx, cell.tokens)} style={{ textAlign: align(i) }}>{renderInline(cell.tokens, ctx)}</th>
                 ))}
               </tr>
             </thead>
@@ -211,7 +232,7 @@ function renderBlock(token: Token, ctx: RenderContext, depth: number): ReactNode
               {table.rows.map((row, r) => (
                 <tr key={r}>
                   {row.map((cell, i) => (
-                    <td key={i} dir="auto" style={{ textAlign: align(i) }}>{renderInline(cell.tokens, ctx)}</td>
+                    <td key={i} dir={dirFor(ctx, cell.tokens)} style={{ textAlign: align(i) }}>{renderInline(cell.tokens, ctx)}</td>
                   ))}
                 </tr>
               ))}
@@ -226,11 +247,11 @@ function renderBlock(token: Token, ctx: RenderContext, depth: number): ReactNode
     case 'def':
       return null;
     default:
-      return 'raw' in token && token.raw.trim() !== '' ? <p className="md-p" dir="auto">{token.raw}</p> : null;
+      return 'raw' in token && token.raw.trim() !== '' ? <p className="md-p" dir={ctx.dirOf?.(token.raw) ?? 'auto'}>{token.raw}</p> : null;
   }
 }
 
-export const Markdown = memo(function Markdown({ source, resolveImage, onOpenLink, className, maxBytes }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ source, resolveImage, onOpenLink, className, maxBytes, dirOf, renderText, renderCode, noImages }: MarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
   const instance = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const idPrefix = `md-${instance}-`;
@@ -251,7 +272,7 @@ export const Markdown = memo(function Markdown({ source, resolveImage, onOpenLin
     [idPrefix, onOpenLink],
   );
 
-  const ctx = useMemo<RenderContext>(() => ({ idPrefix, resolveImage, openLink }), [idPrefix, resolveImage, openLink]);
+  const ctx = useMemo<RenderContext>(() => ({ idPrefix, resolveImage, openLink, dirOf, renderText, renderCode, noImages }), [idPrefix, resolveImage, openLink, dirOf, renderText, renderCode, noImages]);
   return (
     <div ref={root} className={`md${className ? ` ${className}` : ''}`}>
       {renderBlocks(tokens, ctx, 0)}
