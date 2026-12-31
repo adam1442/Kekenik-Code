@@ -16,11 +16,16 @@ The whole app's Rust has **not** been compiled yet (see "Verification").
 - [x] Audit existing `src/features/ai/` & `src-tauri/src/ai/`, pin official `XTLS/Xray-core` (`v26.12.31`, `Xray-windows-64.zip`, SHA-256 verified)
 - [x] TS core (`src/features/ai/network/`): Xray URI/subscription/JSON parser & log sanitizer, smart routing rules (`Auto` / `Always proxy` / `Never`, Direct → Proxy fallback), Connection Doctor classifier & fix guidance, `AutoRouter` integration
 - [ ] Rust core (`src-tauri/src/ai/network/`): `NetworkConfig` + DPAPI manual proxy auth, pure-Rust RFC 1928/1929 SOCKS5h remote-DNS bridge for `ureq`, pinned Xray manifest + download + manual ZIP import, Xray URI/JSON parser + config generator (loopback `127.0.0.1:<free_port>` only), DPAPI profile store, Job-Object/no-window `XrayManager` (start/stop/latency test/sanitized logs, never touches system proxy or registry), Connection Doctor probes, Tauri commands
-- [ ] Lazy Settings page `AI ▸ Network` (`src/features/ai/network/AiNetworkPage.tsx`) with Direct / System / Manual HTTP & SOCKS5 (`127.0.0.1:10808` default) / Built-in Xray, per-provider routing policy table, and Connection Doctor table (per-provider & Test All)
+- [ ] **(claimed by a third agent-2 session, in progress — do not duplicate)** Lazy Settings page `AI ▸ Network` (`src/features/ai/network/AiNetworkPage.tsx`) with Direct / System / Manual HTTP & SOCKS5 (`127.0.0.1:10808` default) / Built-in Xray, per-provider routing policy table, and Connection Doctor table (per-provider & Test All)
 - [ ] Tests: parser (all schemes + malformed/unsupported), routing decisions + fallback, Doctor modes, UI component + lazy-load verification (`tsc --noEmit` & `vitest run` green)
 - [ ] Docs: finalize `HANDOFF.md` contracts, update `PROVIDERS.md` (SOCKS5 remote DNS)
 
-**Exact next step:** implement TypeScript core (`src/features/ai/network/types.ts`, `xrayParser.ts`, `routing.ts`, `doctor.ts`) and integrate smart routing into `src/features/ai/remote/`.
+**Third session (UI + adapter), claimed:** `AiNetworkPage.tsx`, `register.ts` (settings page, top-level `AI`), `tauriNetworkBackend.ts`
+(implements `NetworkBackend` over the commands in `docs/ai-chat/NETWORK.md`, runs the Doctor with `ai_net_probe` + `classifyProbe`),
+`doctorRunner.ts`, UI tests, `NETWORK.md`, EXTENDING.md (DPAPI replaces Credential Manager), THIRD-PARTY.md (Xray-core), README-portable.
+**Rust is NOT claimed** (`src-tauri/src/ai/network/`, Cargo `socks-proxy` + Cargo.lock): the first session owns it. Command names for it: `docs/ai-chat/NETWORK.md`.
+
+**(historic) next step was:** implement TypeScript core (`src/features/ai/network/types.ts`, `xrayParser.ts`, `routing.ts`, `doctor.ts`) and integrate smart routing into `src/features/ai/remote/`.
 
 ## How to use (TypeScript)
 
