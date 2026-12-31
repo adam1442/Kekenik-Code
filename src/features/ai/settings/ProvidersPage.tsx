@@ -248,7 +248,7 @@ export default function ProvidersPage() {
       ) : <div className="st-note">Switch on a provider first.</div>}
       {!saved.length && ids.length > 1 && <div className="st-note">Now: the best ranked model comes first, whatever its provider. Reorder to put providers first.</div>}
       <h3>Providers</h3>
-      {defs.map((d) => <Provider key={d.id} def={d} off={off} secret={data.cfg.secrets[d.id] ?? 'none'} accepted={data.accepted.includes(d.id)} onChange={load} open={open} />)}
+      {defs.map((d) => <Provider key={`${d.id}:${JSON.stringify([d.cap, d.params])}`} def={d} off={off} secret={data.cfg.secrets[d.id] ?? 'none'} accepted={data.accepted.includes(d.id)} onChange={load} open={open} />)}
       <h3>Your own server (OpenAI compatible)</h3>
       <AddProvider taken={defs.map((d) => d.id)} onAdd={(p) => void run(() => chatServices().ai().setProvider(p))} />
     </div>

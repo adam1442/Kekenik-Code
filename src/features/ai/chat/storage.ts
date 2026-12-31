@@ -41,19 +41,34 @@ export function workspaceKey(root: string | undefined): string {
   return `w-${hex(a)}${hex(b)}`;
 }
 
-/** "Keep chat history": old chats are deleted when listed; `off` writes nothing (chats live in memory). */
+/** "Keep chat history": old chats are deleted when listed; `off` keeps new and changed chats in memory only. */
 export function withRetention(inner: ChatStorage, mode: () => string, now: () => number = Date.now): ChatStorage {
+  const memory = new Map<string, { workspace: string; doc: ChatDoc }>();
+  const key = (workspace: string, id: string): string => `${workspace}/${id}`;
   return {
     async list(workspace) {
-      const all = await inner.list(workspace);
       const days = Number(mode());
-      if (!(days > 0)) return all;
-      const cutoff = now() - days * 86_400_000;
-      for (const c of all) if (c.updatedAt < cutoff) await inner.remove(workspace, c.id);
-      return all.filter((c) => c.updatedAt >= cutoff);
+      const cutoff = days > 0 ? now() - days * 86_400_000 : 0;
+      const kept: ChatSummary[] = [];
+      for (const c of await inner.list(workspace)) {
+        if (c.updatedAt < cutoff) await inner.remove(workspace, c.id);
+        else if (!memory.has(key(workspace, c.id))) kept.push(c);
+      }
+      for (const m of memory.values()) {
+        if (m.workspace === workspace) kept.push({ id: m.doc.id, title: m.doc.title, updatedAt: m.doc.updatedAt, text: m.doc.messages.map((x) => x.content).join('\n').slice(0, 20_000) });
+      }
+      return kept.sort((a, b) => b.updatedAt - a.updatedAt);
     },
-    load: (workspace, id) => inner.load(workspace, id),
-    save: (workspace, doc) => (mode() === 'off' ? Promise.resolve() : inner.save(workspace, doc)),
-    remove: (workspace, id) => inner.remove(workspace, id),
+    load: async (workspace, id) => memory.get(key(workspace, id))?.doc ?? inner.load(workspace, id),
+    async save(workspace, doc) {
+      if (mode() === 'off') return void memory.set(key(workspace, doc.id), { workspace, doc });
+      memory.delete(key(workspace, doc.id));
+      await inner.save(workspace, doc);
+    },
+    async remove(workspace, id) {
+      memory.delete(key(workspace, id));
+      await inner.remove(workspace, id);
+    },
+    forget: () => memory.clear(),
   };
 }

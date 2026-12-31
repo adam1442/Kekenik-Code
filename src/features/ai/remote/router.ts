@@ -119,6 +119,13 @@ export class AutoRouter {
     return this.writes;
   }
 
+  /** The priority changed: open conversations follow it instead of staying on their model. */
+  async forgetSticky(): Promise<void> {
+    await this.load();
+    this.saved.sticky = {};
+    await this.save();
+  }
+
   /** The counters and cooldowns as they are now. */
   async quotaState(): Promise<QuotaState> {
     await this.load();
@@ -330,7 +337,8 @@ export class AutoRouter {
         ttftMs: ttft, durationMs: this.now() - started, rate,
       };
       if (this.closed) return;
-      await this.backend.appendUsage(rec).catch(() => undefined);
+      // Queued with the state writes, so that `close()` also waits for it.
+      this.writes = this.writes.then(() => this.backend.appendUsage(rec)).catch(() => undefined);
       await this.save();
       this.opts.onRequest?.({ candidate: c, proxied: route === 'proxy', record: rec });
     };

@@ -79,6 +79,8 @@ function realServices(): ChatServices {
         if (aiEnabled(s.values)) return;
         chatStore().getState().stop();
         void release(false);
+        // Off means no process: the chat's local model and the built-in proxy stop now, not after their idle time.
+        if (native) for (const command of ['ai_stop', 'ai_xray_stop']) void tauriIpc().invoke(command).catch(() => undefined);
       });
       return created;
     },
@@ -144,6 +146,7 @@ export function chatStore(): ReturnType<typeof createChatStore> {
 export async function deleteAllAiData(): Promise<void> {
   const s = chatServices();
   await chatStore().getState().reset();
+  s.storage.forget?.();
   await s.release?.(true);
   await s.deleteData?.();
   await s.setConsent([]);

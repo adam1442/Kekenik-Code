@@ -56,6 +56,7 @@ export function createRemoteAi(backend: RemoteBackend = new TauriRemoteBackend()
       const { user } = await router.getConfig();
       await backend.saveConfig(change(user));
       await router.invalidate();
+      await router.forgetSticky();
     },
     dispose: () => provider.dispose(),
   };

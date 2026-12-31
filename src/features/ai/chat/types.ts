@@ -63,6 +63,8 @@ export interface ChatStorage {
   load(workspace: string, id: string): Promise<ChatDoc | null>;
   save(workspace: string, doc: ChatDoc): Promise<void>;
   remove(workspace: string, id: string): Promise<void>;
+  /** Drops what is only held in memory. */
+  forget?(): void;
 }
 
 export type ChatMode = 'ask' | 'edit' | 'agent';

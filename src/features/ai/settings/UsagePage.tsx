@@ -37,7 +37,7 @@ function Table({ label, head, rows, empty }: { label: string; head: string[]; ro
       {rows.length === 0 ? <div className="st-note">{empty}</div> : (
         <div className="ai-scroll">
           <table className="ai-table" aria-label={label}>
-            <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+            <thead><tr>{head.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
             <tbody>{rows.map((r) => <tr key={r.key} className={r.near ? 'ai-near' : ''}>{r.cells.map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
           </table>
         </div>
@@ -124,7 +124,7 @@ export default function UsagePage() {
       />
       <Table
         label="Requests and tokens" empty="No requests yet."
-        head={['Provider / model', 'Requests today', 'Last hour', 'Last minute', 'Tokens today', 'Last hour', 'Last minute', 'Success', 'First token', 'Duration', '429', 'Failovers']}
+        head={['Provider / model', 'Requests today', 'Requests / last hour', 'Requests / last minute', 'Tokens today', 'Tokens / last hour', 'Tokens / last minute', 'Success', 'First token', 'Duration', '429', 'Failovers']}
         rows={activity(records, defs, now).map((a) => ({
           key: `${a.provider}/${a.model}`,
           cells: [
