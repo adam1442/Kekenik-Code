@@ -8,8 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
+use std::error::Error as StdError;
+
 use super::super::localhttp::SseParser;
 use super::super::net;
+use super::super::network::config::ProxyEndpoint;
 
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 const MAX_ERROR_BODY: u64 = 64 * 1024;
@@ -17,11 +20,12 @@ const MAX_STREAM: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
-    /// No proxy at all.
+    /// No proxy at all (never uses env or Windows proxy).
     Direct,
     /// Environment variables or the Windows Internet Settings proxy.
     System,
-    Proxy(String),
+    /// Explicit HTTP CONNECT or SOCKS5 proxy (`ureq 2.12.1` sends hostnames as ATYP 0x03 = remote DNS for SOCKS5).
+    Proxy(ProxyEndpoint),
 }
 
 pub struct Request {
@@ -30,6 +34,8 @@ pub struct Request {
     pub body: Option<String>,
     pub key: Option<String>,
     pub route: Route,
+    pub connect_timeout: Option<Duration>,
+    pub read_timeout: Option<Duration>,
 }
 
 #[derive(Debug)]
@@ -43,26 +49,71 @@ pub enum Event {
     Error(String),
 }
 
-fn agent(route: &Route) -> Result<ureq::Agent, String> {
+/// Builds a `ureq::Proxy` from a URL string (`http://`, `socks5://`, or `socks5h://`).
+/// In `ureq 2.12.1`, `socks5://` sends `TargetAddr::Domain` (ATYP 0x03, remote DNS).
+pub(crate) fn ureq_proxy_from_url(url: &str) -> Result<ureq::Proxy, String> {
+    let normalized = if url.to_ascii_lowercase().starts_with("socks5h://") {
+        format!("socks5://{}", &url[9..])
+    } else {
+        url.to_string()
+    };
+    ureq::Proxy::new(&normalized).map_err(|e| format!("invalid proxy: {}", e.kind()))
+}
+
+pub(crate) fn ureq_proxy_from_endpoint(ep: &ProxyEndpoint) -> Result<ureq::Proxy, String> {
+    match ep {
+        ProxyEndpoint::Http(url) => ureq_proxy_from_url(url),
+        ProxyEndpoint::Socks5 { host, port, username, password } => {
+            let host_fmt = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.as_str() };
+            let url = match (username, password) {
+                (Some(u), Some(p)) => format!("socks5://{u}:{p}@{host_fmt}:{port}"),
+                (Some(u), None) => format!("socks5://{u}:@{host_fmt}:{port}"),
+                _ => format!("socks5://{host_fmt}:{port}"),
+            };
+            ureq_proxy_from_url(&url)
+        }
+    }
+}
+
+fn agent(route: &Route, connect_timeout: Duration, read_timeout: Duration) -> Result<ureq::Agent, String> {
     let mut b = ureq::AgentBuilder::new()
         .redirects(0) // never carry the Authorization header to another address
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(90))
+        .timeout_connect(connect_timeout)
+        .timeout_read(read_timeout)
         .user_agent(concat!("KekenikCode/", env!("CARGO_PKG_VERSION")));
     match route {
         Route::Direct => {}
-        Route::Proxy(url) => b = b.proxy(ureq::Proxy::new(url).map_err(|e| format!("invalid proxy: {e}"))?),
+        Route::Proxy(ep) => b = b.proxy(ureq_proxy_from_endpoint(ep)?),
         Route::System => {
             if net::env_proxy() {
                 b = b.try_proxy_from_env(true);
             } else if let Some(url) = net::windows_proxy("https") {
-                if let Ok(p) = ureq::Proxy::new(&url) {
+                if let Ok(p) = ureq_proxy_from_url(&url) {
                     b = b.proxy(p);
                 }
             }
         }
     }
     Ok(b.build())
+}
+
+fn classify_transport_err(t: &ureq::Error) -> String {
+    match t.kind() {
+        ureq::ErrorKind::Dns => "[dns] DNS resolution failed".into(),
+        ureq::ErrorKind::ProxyUnauthorized => "[network] proxy authentication failed".into(),
+        ureq::ErrorKind::ProxyConnect => "[network] proxy connection failed".into(),
+        ureq::ErrorKind::Io => {
+            let is_to = StdError::source(t)
+                .and_then(|s| s.downcast_ref::<std::io::Error>())
+                .is_some_and(|ioe| matches!(ioe.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock));
+            if is_to {
+                "[timeout] connection timed out".into()
+            } else {
+                format!("[network] {}", t.kind())
+            }
+        }
+        _ => format!("[network] {}", t.kind()),
+    }
 }
 
 /// Only the headers the router needs; never anything from the request.
@@ -83,7 +134,9 @@ fn read_capped(resp: ureq::Response, max: u64) -> Result<String, String> {
 
 fn worker(req: Request, tx: SyncSender<Event>) {
     // A send error means the request was cancelled: just return and drop the connection.
-    let agent = match agent(&req.route) {
+    let ct = req.connect_timeout.unwrap_or_else(|| Duration::from_secs(15));
+    let rt = req.read_timeout.unwrap_or_else(|| Duration::from_secs(90));
+    let agent = match agent(&req.route, ct, rt) {
         Ok(a) => a,
         Err(m) => {
             let _ = tx.send(Event::Error(m));
@@ -101,7 +154,7 @@ fn worker(req: Request, tx: SyncSender<Event>) {
     let resp = match sent {
         Ok(r) | Err(ureq::Error::Status(_, r)) => r,
         Err(ureq::Error::Transport(t)) => {
-            let _ = tx.send(Event::Error(format!("network error: {}", t.kind())));
+            let _ = tx.send(Event::Error(classify_transport_err(&ureq::Error::Transport(t))));
             return;
         }
     };
@@ -206,7 +259,11 @@ mod tests {
 
     fn collect(url: String, key: Option<String>) -> Vec<Event> {
         let mut out = Vec::new();
-        assert!(run(Request { url, body: Some("{}".into()), key, route: Route::Direct }, &AtomicBool::new(false), &mut |e| out.push(e)));
+        assert!(run(
+            Request { url, body: Some("{}".into()), key, route: Route::Direct, connect_timeout: None, read_timeout: None },
+            &AtomicBool::new(false),
+            &mut |e| out.push(e)
+        ));
         out
     }
 
@@ -238,7 +295,11 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", l.local_addr().unwrap());
         let t = std::time::Instant::now();
-        assert!(!run(Request { url, body: None, key: None, route: Route::Direct }, &AtomicBool::new(true), &mut |_| {}));
+        assert!(!run(
+            Request { url, body: None, key: None, route: Route::Direct, connect_timeout: None, read_timeout: None },
+            &AtomicBool::new(true),
+            &mut |_| {}
+        ));
         assert!(t.elapsed() < Duration::from_secs(2));
     }
 }

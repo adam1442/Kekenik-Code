@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "_comment": "Pinned official XTLS/Xray-core Windows x64 release for Built-in Xray (AI traffic only). Never use 'latest'.",
+  "name": "Xray-core",
+  "tag": "v26.12.31",
+  "license": "MPL-2.0",
+  "licenseUrl": "https://github.com/XTLS/Xray-core/blob/main/LICENSE",
+  "platform": "win-x64",
+  "asset": {
+    "file": "Xray-windows-64.zip",
+    "url": "https://github.com/XTLS/Xray-core/releases/download/v26.12.31/Xray-windows-64.zip",
+    "size": 17187063,
+    "sha256": "541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3"
+  },
+  "exe": "xray.exe",
+  "requiredFiles": [
+    "xray.exe"
+  ]
+}

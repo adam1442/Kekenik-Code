@@ -208,8 +208,9 @@ describe('Xray share link parser', () => {
       ['vless://not-a-uuid@example.com:443', /invalid UUID/i],
       ['vless://11111111-2222-3333-4444-555555555555@example.com:99999', /invalid host or port/i],
       [`vless://${UUID}@example.com:443?security=reality`, /missing the required "pbk"/i],
+      [`vless://${UUID}@example.com:443?security=none`, /rejects unencrypted VLESS/i],
       [`vless://${UUID}@example.com:443?security=xtls`, /Unsupported VLESS security/i],
-      [`vless://${UUID}@example.com:443?type=quic`, /Unsupported VLESS transport/i],
+      [`vless://${UUID}@example.com:443?security=tls&type=quic`, /Unsupported VLESS transport/i],
       ['vmess://!!!not_base64!!!', /not valid base64/i],
       [`vmess://${b64('{broken json')}`, /not valid JSON/i],
       [`vmess://${b64(JSON.stringify({ add: 'a.com', port: 443, id: 'bad' }))}`, /invalid UUID/i],
@@ -287,21 +288,45 @@ describe('Subscriptions and JSON config import', () => {
     });
 
     // Hardened runtime config ALWAYS binds 127.0.0.1 only (never inherits 0.0.0.0 from imported JSON)
-    const runtime = buildXrayRuntimeConfig(parsed.profiles[0], 45123);
+    // and uses Xray v26.12.31 flat outbound settings (no vnext, no allowInsecure).
+    const wsReality = parseXrayLink(`vless://${UUID}@edge.example.com:443?security=reality&sni=www.cloudflare.com&fp=chrome&pbk=${PBK}&sid=a1b2&type=ws&host=cdn.example.com&path=%2Fws&allowInsecure=1`);
+    expect('profile' in wsReality).toBe(true);
+    if (!('profile' in wsReality)) return;
+    const runtime = buildXrayRuntimeConfig(wsReality.profile, 45123);
     expect(runtime.inbounds).toEqual([
       expect.objectContaining({ listen: '127.0.0.1', port: 45123, protocol: 'http' }),
     ]);
     expect(JSON.stringify(runtime)).not.toContain('0.0.0.0');
+    expect(JSON.stringify(runtime)).not.toContain('vnext');
+    expect(JSON.stringify(runtime)).not.toContain('allowInsecure');
     expect(runtime.outbounds).toEqual([
       expect.objectContaining({
         protocol: 'vless',
+        settings: expect.objectContaining({ address: 'edge.example.com', port: 443, id: UUID, encryption: 'none' }),
         streamSettings: expect.objectContaining({
-          network: 'grpc',
+          network: 'ws',
           security: 'reality',
-          realitySettings: expect.objectContaining({ publicKey: PBK, shortId: '1234' }),
+          wsSettings: expect.objectContaining({ host: 'cdn.example.com', path: '/ws' }),
+          realitySettings: expect.objectContaining({ publicKey: PBK, shortId: 'a1b2' }),
         }),
       }),
     ]);
+
+    // Flat Xray v26 JSON outbound is also accepted on import
+    const flatV26 = parseXrayJson(
+      JSON.stringify({
+        outbounds: [
+          {
+            tag: 'v26-node',
+            protocol: 'vless',
+            settings: { address: 'v26.example.com', port: 443, id: UUID, encryption: 'none' },
+            streamSettings: { network: 'ws', security: 'tls', wsSettings: { host: 'cdn.v26.example.com', path: '/ws' }, tlsSettings: { serverName: 'v26.example.com' } },
+          },
+        ],
+      }),
+    );
+    expect(flatV26.errors).toEqual([]);
+    expect(flatV26.profiles[0]).toMatchObject({ name: 'v26-node', host: 'v26.example.com', port: 443, transport: 'ws', security: 'tls', hostHeader: 'cdn.v26.example.com' });
 
     expect(parseXrayJson('{not json').errors[0]).toMatch(/Invalid JSON/i);
     expect(parseXrayJson(JSON.stringify({ outbounds: [{ protocol: 'freedom' }] })).errors[0]).toMatch(/helper outbounds/i);

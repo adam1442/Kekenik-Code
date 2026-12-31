@@ -50,6 +50,18 @@ impl AiDirs {
         self.logs.join("llama-server.log")
     }
 
+    pub fn xray_root(&self) -> PathBuf {
+        self.data.join("tools").join("xray")
+    }
+
+    pub fn xray_cache(&self) -> PathBuf {
+        self.data.join("cache").join("xray")
+    }
+
+    pub fn secrets(&self) -> PathBuf {
+        self.data.join("secrets")
+    }
+
     /// `Err` with the reason when downloading / running the engine is not allowed.
     pub fn gate(&self) -> Result<(), String> {
         if !self.portable {

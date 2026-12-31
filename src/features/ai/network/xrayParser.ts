@@ -165,6 +165,16 @@ function validateUuid(raw: string | undefined, label: string): string | null {
   return null;
 }
 
+function isPublicNonLocalHost(host: string): boolean {
+  const h = host.trim().toLowerCase();
+  if (h === 'localhost' || h === '::1' || h === '[::1]') return false;
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return false;
+  const m172 = /^172\.(\d{1,3})\./.exec(h);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return false;
+  if (/^f[cd][0-9a-f]{2}:/i.test(h) || /^fe[89ab][0-9a-f]:/i.test(h)) return false;
+  return true;
+}
+
 export function parseVlessLink(raw: string): { profile: ParsedXrayProfile } | { error: string } {
   const body = raw.slice('vless://'.length);
   const hashIdx = body.indexOf('#');
@@ -184,7 +194,12 @@ export function parseVlessLink(raw: string): { profile: ParsedXrayProfile } | { 
   if (uuidErr) return { error: uuidErr };
 
   const security = parseSecurity(query.security, 'none');
-  if (!security) return { error: `Unsupported VLESS security "${query.security}". Supported: none, tls, reality.` };
+  if (!security) return { error: `Unsupported VLESS security "${query.security}". Supported: tls, reality.` };
+
+  const encryption = query.encryption || 'none';
+  if (security === 'none' && encryption.toLowerCase() === 'none' && isPublicNonLocalHost(hp.host)) {
+    return { error: 'Xray v26 rejects unencrypted VLESS (security=none, encryption=none) to public servers; use security=tls or security=reality.' };
+  }
 
   const transport = parseTransport(query.type, 'tcp');
   if (!transport) return { error: `Unsupported VLESS transport "${query.type}". Supported: tcp, ws, grpc, httpupgrade, xhttp, kcp.` };
@@ -200,7 +215,7 @@ export function parseVlessLink(raw: string): { profile: ParsedXrayProfile } | { 
     host: hp.host,
     port: hp.port,
     uuid,
-    encryption: query.encryption || 'none',
+    encryption,
     flow: query.flow || undefined,
     transport,
     security,
@@ -212,6 +227,7 @@ export function parseVlessLink(raw: string): { profile: ParsedXrayProfile } | { 
     sni: query.sni || (security !== 'none' ? hp.host : undefined),
     fingerprint: query.fp || undefined,
     alpn: parseAlpn(query.alpn),
+    // Note: allowInsecure is parsed for awareness but intentionally NOT emitted in Xray v26 runtime configs (removed in v26; TLS certs are always verified).
     allowInsecure: parseBool(query.allowinsecure),
     realityPbk: security === 'reality' ? query.pbk : undefined,
     realitySid: security === 'reality' ? query.sid || '' : undefined,
@@ -537,13 +553,15 @@ function parseJsonOutbound(obj: Record<string, unknown>, index: number): { profi
   };
 
   if (proto === 'vless' || proto === 'vmess') {
+    // Support both Xray v26 flat settings ({ address, port, id }) and legacy vnext ([{ address, port, users: [...] }])
     const vnext = Array.isArray(settings.vnext) ? (settings.vnext[0] as Record<string, unknown> | undefined) : undefined;
-    if (!vnext) return { error: `Outbound #${index + 1} (${proto}) is missing settings.vnext[0].` };
-    const host = typeof vnext.address === 'string' ? cleanHost(vnext.address) : null;
-    const port = parsePort(vnext.port);
+    const src = vnext ?? settings;
+    const users = Array.isArray(vnext?.users) ? (vnext.users[0] as Record<string, unknown> | undefined) : undefined;
+    const userSrc = users ?? settings;
+    const host = typeof src.address === 'string' ? cleanHost(src.address) : null;
+    const port = parsePort(src.port);
     if (!host || !port) return { error: `Outbound #${index + 1} (${proto}) has an invalid address or port.` };
-    const users = Array.isArray(vnext.users) ? (vnext.users[0] as Record<string, unknown> | undefined) : undefined;
-    const uuid = typeof users?.id === 'string' ? users.id.trim() : '';
+    const uuid = typeof userSrc.id === 'string' ? userSrc.id.trim() : '';
     const uuidErr = validateUuid(uuid, `Outbound #${index + 1} (${proto})`);
     if (uuidErr) return { error: uuidErr };
 
@@ -559,14 +577,14 @@ function parseJsonOutbound(obj: Record<string, unknown>, index: number): { profi
         host,
         port,
         uuid,
-        encryption: proto === 'vless' ? (typeof users?.encryption === 'string' ? users.encryption : 'none') : undefined,
-        flow: proto === 'vless' && typeof users?.flow === 'string' && users.flow ? users.flow : undefined,
-        alterId: proto === 'vmess' ? (typeof users?.alterId === 'number' ? users.alterId : 0) : undefined,
-        cipher: proto === 'vmess' ? (typeof users?.security === 'string' ? users.security : 'auto') : undefined,
+        encryption: proto === 'vless' ? (typeof userSrc.encryption === 'string' ? userSrc.encryption : 'none') : undefined,
+        flow: proto === 'vless' && typeof userSrc.flow === 'string' && userSrc.flow ? userSrc.flow : undefined,
+        alterId: proto === 'vmess' ? (typeof userSrc.alterId === 'number' ? userSrc.alterId : 0) : undefined,
+        cipher: proto === 'vmess' ? (typeof userSrc.security === 'string' ? userSrc.security : 'auto') : undefined,
         transport,
         security,
         path: typeof ws?.path === 'string' ? ws.path : undefined,
-        hostHeader: typeof wsHeaders?.Host === 'string' ? wsHeaders.Host : typeof wsHeaders?.host === 'string' ? wsHeaders.host : undefined,
+        hostHeader: typeof ws?.host === 'string' ? ws.host : typeof wsHeaders?.Host === 'string' ? wsHeaders.Host : typeof wsHeaders?.host === 'string' ? wsHeaders.host : undefined,
         serviceName: typeof grpc?.serviceName === 'string' ? grpc.serviceName : undefined,
         grpcMode: transport === 'grpc' ? (grpc?.multiMode === true ? 'multi' : 'gun') : undefined,
         sni: typeof tls?.serverName === 'string'
@@ -590,15 +608,16 @@ function parseJsonOutbound(obj: Record<string, unknown>, index: number): { profi
   }
 
   if (proto === 'trojan' || proto === 'shadowsocks') {
+    // Support both Xray v26 flat settings ({ address, port, password }) and legacy servers ([{ ... }])
     const servers = Array.isArray(settings.servers) ? (settings.servers[0] as Record<string, unknown> | undefined) : undefined;
-    if (!servers) return { error: `Outbound #${index + 1} (${proto}) is missing settings.servers[0].` };
-    const host = typeof servers.address === 'string' ? cleanHost(servers.address) : null;
-    const port = parsePort(servers.port);
-    const password = typeof servers.password === 'string' ? servers.password : '';
+    const src = servers ?? settings;
+    const host = typeof src.address === 'string' ? cleanHost(src.address) : null;
+    const port = parsePort(src.port);
+    const password = typeof src.password === 'string' ? src.password : '';
     if (!host || !port) return { error: `Outbound #${index + 1} (${proto}) has an invalid address or port.` };
     if (!password) return { error: `Outbound #${index + 1} (${proto}) has an empty password.` };
     if (proto === 'shadowsocks') {
-      const method = typeof servers.method === 'string' ? servers.method.trim().toLowerCase() : '';
+      const method = typeof src.method === 'string' ? src.method.trim().toLowerCase() : '';
       if (!SUPPORTED_SS_CIPHERS.has(method)) {
         return { error: `Outbound #${index + 1} (shadowsocks) uses unsupported cipher "${method}".` };
       }
@@ -629,7 +648,7 @@ function parseJsonOutbound(obj: Record<string, unknown>, index: number): { profi
         transport,
         security,
         path: typeof ws?.path === 'string' ? ws.path : undefined,
-        hostHeader: typeof wsHeaders?.Host === 'string' ? wsHeaders.Host : typeof wsHeaders?.host === 'string' ? wsHeaders.host : undefined,
+        hostHeader: typeof ws?.host === 'string' ? ws.host : typeof wsHeaders?.Host === 'string' ? wsHeaders.Host : typeof wsHeaders?.host === 'string' ? wsHeaders.host : undefined,
         serviceName: typeof grpc?.serviceName === 'string' ? grpc.serviceName : undefined,
         grpcMode: transport === 'grpc' ? (grpc?.multiMode === true ? 'multi' : 'gun') : undefined,
         sni: typeof tls?.serverName === 'string'
@@ -711,9 +730,10 @@ export function buildXrayRuntimeConfig(profile: ParsedXrayProfile, localHttpPort
   };
 
   if (profile.transport === 'ws') {
+    // Use `wsSettings.host` (Xray v26; `wsSettings.headers.Host` is deprecated).
     streamSettings.wsSettings = {
       path: profile.path || '/',
-      ...(profile.hostHeader ? { headers: { Host: profile.hostHeader } } : {}),
+      ...(profile.hostHeader ? { host: profile.hostHeader } : {}),
     };
   } else if (profile.transport === 'grpc') {
     streamSettings.grpcSettings = {
@@ -742,11 +762,11 @@ export function buildXrayRuntimeConfig(profile: ParsedXrayProfile, localHttpPort
   }
 
   if (profile.security === 'tls') {
+    // Do not emit `allowInsecure` (removed in Xray v26.12.31; certificates are always verified).
     streamSettings.tlsSettings = {
       serverName: profile.sni || profile.host,
       ...(profile.fingerprint ? { fingerprint: profile.fingerprint } : {}),
       ...(profile.alpn?.length ? { alpn: profile.alpn } : {}),
-      ...(profile.allowInsecure ? { allowInsecure: true } : {}),
     };
   } else if (profile.security === 'reality') {
     streamSettings.realitySettings = {
@@ -759,25 +779,18 @@ export function buildXrayRuntimeConfig(profile: ParsedXrayProfile, localHttpPort
     };
   }
 
+  // Xray v26.12.31 requires flat outbound `settings` (legacy `vnext` / `servers` were removed).
   let outbound: Record<string, unknown>;
   if (profile.protocol === 'vless') {
     outbound = {
       tag: 'proxy',
       protocol: 'vless',
       settings: {
-        vnext: [
-          {
-            address: profile.host,
-            port: profile.port,
-            users: [
-              {
-                id: profile.uuid,
-                encryption: profile.encryption || 'none',
-                ...(profile.flow ? { flow: profile.flow } : {}),
-              },
-            ],
-          },
-        ],
+        address: profile.host,
+        port: profile.port,
+        id: profile.uuid,
+        encryption: profile.encryption || 'none',
+        ...(profile.flow ? { flow: profile.flow } : {}),
       },
       streamSettings,
     };
@@ -786,19 +799,10 @@ export function buildXrayRuntimeConfig(profile: ParsedXrayProfile, localHttpPort
       tag: 'proxy',
       protocol: 'vmess',
       settings: {
-        vnext: [
-          {
-            address: profile.host,
-            port: profile.port,
-            users: [
-              {
-                id: profile.uuid,
-                alterId: profile.alterId ?? 0,
-                security: profile.cipher || 'auto',
-              },
-            ],
-          },
-        ],
+        address: profile.host,
+        port: profile.port,
+        id: profile.uuid,
+        security: profile.cipher || 'auto',
       },
       streamSettings,
     };
@@ -807,13 +811,9 @@ export function buildXrayRuntimeConfig(profile: ParsedXrayProfile, localHttpPort
       tag: 'proxy',
       protocol: 'trojan',
       settings: {
-        servers: [
-          {
-            address: profile.host,
-            port: profile.port,
-            password: profile.password,
-          },
-        ],
+        address: profile.host,
+        port: profile.port,
+        password: profile.password,
       },
       streamSettings,
     };
@@ -822,14 +822,10 @@ export function buildXrayRuntimeConfig(profile: ParsedXrayProfile, localHttpPort
       tag: 'proxy',
       protocol: 'shadowsocks',
       settings: {
-        servers: [
-          {
-            address: profile.host,
-            port: profile.port,
-            method: profile.cipher || 'aes-256-gcm',
-            password: profile.password,
-          },
-        ],
+        address: profile.host,
+        port: profile.port,
+        method: profile.cipher || 'aes-256-gcm',
+        password: profile.password,
       },
       streamSettings,
     };
