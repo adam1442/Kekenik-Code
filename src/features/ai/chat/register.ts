@@ -27,6 +27,9 @@ export function zoomChat(step: number): void {
 }
 
 let focusRequested = false;
+export function requestFocus(): void {
+  focusRequested = true;
+}
 /** `true` once after the shortcut or "New AI Chat" opened the panel. */
 export function takeFocusRequest(): boolean {
   const was = focusRequested;

@@ -6,6 +6,7 @@ import { ConsoleView } from '../run/ConsoleView';
 import { BuildService, type BuildRequest } from './buildService';
 import { getBuildRaw, useBuild } from './buildStore';
 import { formatDiagnosticSuffix, projectNameOf, type BuildDiagnostic } from './msbuildParser';
+import { askAi } from '../ai/chat/ask';
 import { IssueRow, locationOf } from './IssueRow';
 import { groupBy, useCollapsedGroups } from './groupRows';
 import '../dotnet/tools.css';
@@ -52,7 +53,7 @@ export default function BuildPanel() {
       const d = r.d;
       return (
         <div style={{ paddingLeft: 22, height: '100%' }}>
-          <IssueRow severity={d.severity} message={`${d.message}${formatDiagnosticSuffix(d)}`} code={d.code} location={locationOf(d.file, d.line, d.column)} tooltip={`${d.file ?? ''}${d.line ? `(${d.line},${d.column ?? 1})` : ''}\n${d.code} ${d.message}`} onOpen={() => BuildService.open(d)} />
+          <IssueRow severity={d.severity} message={`${d.message}${formatDiagnosticSuffix(d)}`} code={d.code} location={locationOf(d.file, d.line, d.column)} tooltip={`${d.file ?? ''}${d.line ? `(${d.line},${d.column ?? 1})` : ''}\n${d.code} ${d.message}`} onOpen={() => BuildService.open(d)} onAsk={(mode) => askAi({ mode, path: d.file, line: d.line, endLine: d.endLine, label: d.code || 'Build error', details: `${d.severity} ${d.code} ${d.message}${d.project ? ` [${d.project}]` : ''}` })} />
         </div>
       );
     },

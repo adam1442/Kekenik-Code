@@ -8,6 +8,7 @@ import { EditorService } from '@/features/editor/service/EditorService';
 import { useGroups } from '@/features/editor/service/groupsStore';
 import { BuildService } from '../build/buildService';
 import { groupBy, useCollapsedGroups } from '../build/groupRows';
+import { askAi } from '../ai/chat/ask';
 import { IssueRow, locationOf } from '../build/IssueRow';
 import type { DiagSeverity } from '../build/msbuildParser';
 import { countProblems, type Problem } from './model';
@@ -64,7 +65,7 @@ export default function ProblemsPanel() {
       return (
         <div style={{ paddingLeft: 22, height: '100%', display: 'flex', alignItems: 'center' }}>
           <div style={{ flex: 1, minWidth: 0, height: '100%' }}>
-            <IssueRow severity={p.severity} message={p.message} code={p.code} location={`${p.source === 'lsp' ? '' : `${p.source === 'profiler' ? 'Profiler' : p.source} · `}${locationOf(p.path, p.line, p.column)}`} onOpen={() => open(p)} />
+            <IssueRow severity={p.severity} message={p.message} code={p.code} location={`${p.source === 'lsp' ? '' : `${p.source === 'profiler' ? 'Profiler' : p.source} · `}${locationOf(p.path, p.line, p.column)}`} onOpen={() => open(p)} onAsk={(mode) => askAi({ mode, path: p.path, line: p.line, endLine: p.endLine, label: p.code || 'Problem', details: `${p.severity} ${p.code} ${p.message}`.trim() })} />
           </div>
           {p.source === 'profiler' ? (
             <>

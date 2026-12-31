@@ -14,10 +14,12 @@ export interface IssueRowProps {
   location?: string;
   tooltip?: string;
   onOpen?(): void;
+  /** Adds the AI entries to the context menu. */
+  onAsk?(mode: 'add' | 'fix' | 'explain'): void;
 }
 
 /** One diagnostic line: severity icon, message, code, `file:line` — shared by Build and Problems. */
-export const IssueRow = memo(function IssueRow({ severity, message, code, location, tooltip, onOpen }: IssueRowProps) {
+export const IssueRow = memo(function IssueRow({ severity, message, code, location, tooltip, onOpen, onAsk }: IssueRowProps) {
   return (
     <div
       className="kc-row"
@@ -27,6 +29,14 @@ export const IssueRow = memo(function IssueRow({ severity, message, code, locati
       onContextMenu={(e) =>
         showContextMenu(e, [
           { id: 'open', label: '&Jump to Source', icon: 'locate', disabled: !onOpen, run: () => onOpen?.() },
+          ...(onAsk
+            ? [
+                menuSeparator('ai'),
+                { id: 'ai-fix', label: 'Fix with AI', run: () => onAsk('fix') },
+                { id: 'ai-explain', label: 'Explain with AI', run: () => onAsk('explain') },
+                { id: 'ai-add', label: 'Add to AI Chat', run: () => onAsk('add') },
+              ]
+            : []),
           menuSeparator('s1'),
           { id: 'cm', label: 'Copy &Message', icon: 'copy', run: () => void writeClipboard(message) },
           { id: 'cc', label: 'Copy &Code', disabled: !code, run: () => void writeClipboard(code ?? '') },

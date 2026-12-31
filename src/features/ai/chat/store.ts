@@ -49,6 +49,8 @@ export interface ChatState {
   includeActive: boolean;
   /** Why something was left out of the last message. */
   notes: string[];
+  /** Text put into the composer from outside (a request that could not be sent). */
+  injected: { text: string; id: number } | null;
 
   setIncludeActive(on: boolean): void;
   /** Exactly what `send(text)` would send now. */
@@ -244,6 +246,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
     return {
       includeActive: true,
       notes: [],
+      injected: null,
       workspace: 'no-workspace',
       doc: blank(),
       chats: [],

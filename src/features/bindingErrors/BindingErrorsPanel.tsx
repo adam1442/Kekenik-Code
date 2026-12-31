@@ -5,6 +5,7 @@ import { Input } from '@/ui/Input';
 import { Select } from '@/ui/Select';
 import { UiIcon } from '@/ui/icons/UiIcon';
 import { menuSeparator, showContextMenu } from '@/ui/menuStore';
+import { askAi } from '../ai/chat/ask';
 import { copyGroup, createViewModelProperty, goToConverter, goToViewModel, openCandidate } from './actions';
 import { explain, KIND_TITLE, titleOf } from './explanations';
 import { candidatesFor, type XamlCandidate } from './linker';
@@ -57,6 +58,15 @@ export default function BindingErrorsPanel() {
     return () => { live = false; };
   }, [current?.key, version === -1]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const askAboutBinding = async (g: BindingGroup, mode: 'add' | 'fix' | 'explain'): Promise<void> => {
+    const [at] = await candidatesFor(g, 1).catch(() => []);
+    const details = [
+      `WPF binding error: ${g.message}`, `Path: ${g.path}`, `Source type: ${g.dataItemType || 'unknown'}`,
+      `Target: ${g.targetElement}${g.targetName ? ` "${g.targetName}"` : ''}.${g.targetProperty}`,
+      g.converter ? `Converter: ${g.converter}` : '', g.inner ? `Inner: ${g.inner}` : '',
+    ].filter(Boolean).join('\n');
+    askAi({ mode, path: at?.file, line: at?.line, label: `Binding ${g.path}`, details });
+  };
   const best = cands?.find((c) => c.confidence !== 'Low') ?? cands?.[0];
   const menu = (g: BindingGroup) => (e: ReactMouseEvent): void => {
     setSel(g.key);
@@ -65,6 +75,10 @@ export default function BindingErrorsPanel() {
       { id: 'vm', label: 'Go to ViewModel Type', disabled: !g.dataItemType, run: () => void goToViewModel(g) },
       { id: 'conv', label: 'Open Converter Source', disabled: !g.converter, run: () => void goToConverter(g) },
       menuSeparator('a'),
+      { id: 'ai-fix', label: 'Fix with AI', run: () => void askAboutBinding(g, 'fix') },
+      { id: 'ai-explain', label: 'Explain with AI', run: () => void askAboutBinding(g, 'explain') },
+      { id: 'ai-add', label: 'Add to AI Chat', run: () => void askAboutBinding(g, 'add') },
+      menuSeparator('b'),
       { id: 'copy', label: 'Copy', run: () => copyGroup(g) },
       isIgnored(g.key) ? { id: 'unignore', label: 'Stop Ignoring This Pattern', run: () => unignorePattern(g.key) } : { id: 'ignore', label: 'Ignore This Pattern', run: () => ignorePattern(g.key) },
     ]);
@@ -140,6 +154,8 @@ export default function BindingErrorsPanel() {
                 <button className="kc-chip" disabled={!current.dataItemType} onClick={() => void goToViewModel(current)}>Go to ViewModel type</button>
                 <button className="kc-chip" disabled={current.kind !== 'path-not-found' || !best} onClick={() => best && void createViewModelProperty(best)}>Create property in ViewModel</button>
                 <button className="kc-chip" disabled={!current.converter} onClick={() => void goToConverter(current)}>Open converter</button>
+                <button className="kc-chip" onClick={() => void askAboutBinding(current, 'fix')}>Fix with AI</button>
+                <button className="kc-chip" onClick={() => void askAboutBinding(current, 'explain')}>Explain with AI</button>
                 <button className="kc-chip" onClick={() => copyGroup(current)}>Copy</button>
                 <button className="kc-chip" onClick={() => (isIgnored(current.key) ? unignorePattern(current.key) : ignorePattern(current.key))}>{isIgnored(current.key) ? 'Stop ignoring' : 'Ignore this pattern'}</button>
               </div>

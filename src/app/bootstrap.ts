@@ -5,6 +5,7 @@ import '@/features/explorer/register';
 import '@/features/git/register';
 import '@/features/terminal/register';
 import '@/features/ai/chat/register';
+import '@/features/ai/chat/entryPoints';
 import '@/features/run/register';
 import '@/features/debug/register';
 import '@/features/problems/register';

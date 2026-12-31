@@ -35,6 +35,7 @@ export default function ChatPanel() {
   const root = useWorkspace((s) => s.root);
   const notes = useStore(store, (s) => s.notes);
   const includeActive = useStore(store, (s) => s.includeActive);
+  const injected = useStore(store, (s) => s.injected);
   const activePath = useGroups((s) => s.groups[s.focused]?.active);
   const activeFile = includeActive && activePath && !isSecretPath(activePath) ? insideRoot(activePath, root) ?? activePath : undefined;
   const fontSize = chatFontSize(useSettings((s) => s.values[FONT_SIZE_KEY]));
@@ -146,7 +147,7 @@ export default function ChatPanel() {
       )}
       <Composer
         activeFile={activeFile} onDropActive={() => store.getState().setIncludeActive(false)}
-        suggest={suggestions} dropText={dropText} onShowContext={() => show('context')}
+        suggest={suggestions} dropText={dropText} onShowContext={() => show('context')} injected={injected}
         model={doc.model} streaming={!!streaming} attachments={attachments} history={history} onSend={send}
         initialDraft={store.getState().draft} onDraft={saveDraft}
         onStop={() => store.getState().stop()} onModel={(m) => store.getState().setModel(m)}

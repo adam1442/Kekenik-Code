@@ -31,6 +31,7 @@ export interface ComposerProps {
   /** Text to add for dropped paths. */
   dropText?(paths: string[]): string;
   onShowContext?(): void;
+  injected?: { text: string; id: number } | null;
 }
 
 export function Composer(p: ComposerProps) {
@@ -77,6 +78,9 @@ export function Composer(p: ComposerProps) {
     const add = p.dropText?.(paths);
     if (add) setText((now) => `${now}${now && !/\s$/.test(now) ? ' ' : ''}${add} `);
   };
+
+  const injected = p.injected;
+  useEffect(() => { if (injected) { setText(injected.text); box.current?.focus(); } }, [injected]);
 
   const onDraft = p.onDraft;
   useEffect(() => { onDraft(text); }, [text, onDraft]);

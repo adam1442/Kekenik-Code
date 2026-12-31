@@ -1,6 +1,21 @@
 {
   "actions": [
     {
+      "id": "ai.chat.addSelection",
+      "title": "Add to AI Chat",
+      "category": "AI"
+    },
+    {
+      "id": "ai.chat.explain",
+      "title": "Explain with AI",
+      "category": "AI"
+    },
+    {
+      "id": "ai.chat.fix",
+      "title": "Fix with AI",
+      "category": "AI"
+    },
+    {
       "id": "ai.chat.new",
       "title": "New AI Chat",
       "category": "AI"
@@ -15934,7 +15949,7 @@
     "externalTools",
     "generated"
   ],
-  "editorMenuContributorCount": 7,
+  "editorMenuContributorCount": 8,
   "codeLensContributors": [
     "git",
     "implementations",
