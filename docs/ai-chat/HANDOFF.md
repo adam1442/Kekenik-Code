@@ -161,7 +161,8 @@ Ids: `[A-Za-z0-9_-]{1,64}`. Refused when `data/` is not portable. Consent: KeyVa
 ### Verification
 * `npx tsc --noEmit` clean; full `npx vitest run` green (golden registries updated: 2 actions, 1 tool window, 1 setting).
 * Looked at in headless Chromium (web preview, fake AI): RTL layout, real Monaco colours, picker, providers page.
-* Rust: `ai/chats.rs` compiled and its 2 tests passed on Linux in a throw-away harness with stand-ins for Tauri and `AiState`. The command registration inside the app has not been compiled by this agent yet.
+* Rust: the whole app library compiles on Linux with the four `ai_chat_*` commands registered, and `cargo test --lib ai::chats`
+  (2 tests) passes. The Windows cross-check did not fit in this sandbox's 2 GB, so the Windows build is **not** verified here.
 * **Not** verified: the running Windows app (commands, DPAPI, WebView2), a real provider, Save As / Insert against a real
   editor (mocked in tests), floating panel window.
 
