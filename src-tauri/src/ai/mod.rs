@@ -11,6 +11,7 @@
 //! * `localhttp` `infill` — loopback HTTP client (cancellable streaming), request bodies / answer parsing
 //! * `failure`     — readable start-up failures
 //! * `commands`    — the Tauri surface (`ai_*`)
+//! * `remote`      — chat providers: catalog, DPAPI keys, HTTP/SSE transport, usage ledger (decisions live in `src/features/ai/remote`)
 //!
 //! Everything except `commands` is free of Tauri types and unit-tested.
 #![allow(dead_code)]
@@ -25,6 +26,7 @@ pub mod localhttp;
 pub mod manifest;
 pub mod net;
 pub mod provision;
+pub mod remote;
 pub mod server;
 pub mod sys;
 pub mod zipsafe;

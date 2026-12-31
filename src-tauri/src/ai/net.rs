@@ -77,7 +77,7 @@ pub fn parse_proxy_server(value: &str, scheme: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn windows_proxy(scheme: &str) -> Option<String> {
+pub(crate) fn windows_proxy(scheme: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("reg")
         .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"])
@@ -95,11 +95,11 @@ fn windows_proxy(scheme: &str) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn windows_proxy(_scheme: &str) -> Option<String> {
+pub(crate) fn windows_proxy(_scheme: &str) -> Option<String> {
     None
 }
 
-fn env_proxy() -> bool {
+pub(crate) fn env_proxy() -> bool {
     ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"].iter().any(|k| std::env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false))
 }
 

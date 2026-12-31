@@ -69,6 +69,46 @@ impl AiState {
 
 type St<'a> = State<'a, Arc<AiState>>;
 
+impl AiState {
+    pub(crate) fn dirs(&self) -> &AiDirs {
+        &self.dirs
+    }
+
+    /// A cancel flag under `key`, registered with the other jobs so that application exit cancels it too.
+    pub(crate) fn begin_job(&self, key: &str) -> Result<Arc<AtomicBool>, String> {
+        let mut jobs = lock(&self.jobs);
+        if jobs.contains_key(key) {
+            return Err(format!("EINVAL: job {key:?} is already running"));
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        jobs.insert(key.to_string(), flag.clone());
+        Ok(flag)
+    }
+
+    pub(crate) fn end_job(&self, key: &str) {
+        lock(&self.jobs).remove(key);
+    }
+
+    pub(crate) fn cancel_job(&self, key: &str) {
+        if let Some(f) = lock(&self.jobs).get(key) {
+            f.store(true, Ordering::Release);
+        }
+    }
+
+    /// Starts the local model server on demand (same process as inline completion) and returns its loopback port and key.
+    pub(crate) fn ensure_local(&self, req: &StartRequest, cancel: &AtomicBool) -> Result<Conn, String> {
+        let (cfg, launch, _) = prepare(self, req)?;
+        let conn = self.server.ensure(&cfg, &launch, cancel)?;
+        self.server.touch();
+        Ok(conn)
+    }
+
+    /// Keeps the idle timer from stopping the server during a long local answer.
+    pub(crate) fn touch_local(&self) {
+        self.server.touch();
+    }
+}
+
 // ------------------------------------------------------------------------------------------
 // Status / catalog
 // ------------------------------------------------------------------------------------------
