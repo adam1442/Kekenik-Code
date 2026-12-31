@@ -1,7 +1,7 @@
 # Extending the AI layer
 
 The AI layer (`src/features/ai/`) is built so that fix-error, chat, file editing, other model APIs and MCP can be added **without changing the core**
-(registry, router, context builder, ghost-text source). `inlineCompletion` is served by the local llama.cpp provider; `chat` by the automatic router over remote and local chat models (`remote/`, not yet wired to a UI).
+(registry, router, context builder, ghost-text source). `inlineCompletion` is served by the local llama.cpp provider; `chat` by the automatic router over remote and local chat models (`remote/`), used by the AI Chat tool window (`chat/`, see docs/ai-chat/CHAT.md).
 
 ## The pieces
 

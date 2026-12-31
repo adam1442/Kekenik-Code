@@ -114,14 +114,56 @@ Files: `data/ai/providers.json`, `data/secrets/<id>.key`, `data/ai/usage/request
   stubbed `tauri`; `secrets.rs` type-checked for `x86_64-pc-windows-gnu`. **Not** verified: compilation inside the real app
   (Tauri macros, the new `AiState` methods in `commands.rs`), DPAPI at run time, chat with a real llama-server, proxy use.
 
-## Agent 3 — chat panel (in progress)
+## Agent 3 — chat panel (done; user-facing behaviour in CHAT.md)
 
-- [ ] Rust: `ai_chat_list|load|save|delete` (data/ai/chats/<workspace>/, atomic)
-- [ ] Chat logic: store, streaming, cancel, regenerate, edit/resend, continue, history, export
-- [ ] Persian: per-block direction, LTR isolation, font size, ZWNJ
-- [ ] Panel UI: tool window, shortcut, palette, composer, model/mode pickers, consent + providers, chat list
-- [ ] Code blocks: Monaco colours, Copy / Insert / New file / Apply (contract for agent 5)
-- [ ] Tests: Persian/mixed, streaming, cancel, history, hostile HTML, lazy load
-- [ ] Docs
+- [x] Rust: `ai_chat_list|load|save|delete` (data/ai/chats/<workspace>/, atomic)
+- [x] Chat logic: store, streaming, cancel, regenerate, edit/resend, continue, history, export
+- [x] Persian: per-block direction, LTR isolation, font size, ZWNJ
+- [x] Panel UI: tool window, shortcut, palette, composer, model/mode pickers, consent + providers, chat list
+- [x] Code blocks: Monaco colours, Copy / Insert / New file / Apply (contract below)
+- [x] Tests: Persian/mixed, streaming, cancel, history, hostile HTML, consent, lazy load
+- [x] Docs
 
-**Exact next step:** write `src/features/ai/chat/` and `src-tauri/src/ai/chats.rs`.
+### Code map (`src/features/ai/chat/`)
+`register.ts` is the only always-loaded file (tool window `ai-chat`, actions `ai.chat.toggle` Ctrl+Alt+I and `ai.chat.new`,
+setting `ai.chat.fontSize`). `store.ts` is UI-free (`createChatStore(deps)`), `services.ts` creates the real dependencies and
+`setChatServices()` replaces them in tests. `bidi.ts` direction rules. `ui/markdown/Markdown.tsx` gained optional hooks
+(`dirOf`, `renderText`, `renderCode(code, lang, info)`, `noImages`); other callers are unchanged.
+
+### Apply contract (for agent 5) — `chat/apply.ts`
+```ts
+const d = registerApplyHandler(async ({ code, language, pathHint, chatId, messageId }) => { /* preview diff, then apply */ });
+```
+Without a handler the button is disabled. `pathHint` is the second word of the fence line and is **untrusted model output**:
+resolve it inside the workspace only, never write without the user's confirmation, apply as one undo step
+(`AiWorkspaceEdit`). A thrown error is shown in the panel. Register it from a module the panel or your feature loads.
+
+### For later agents
+* Modes: the selector in `Composer.tsx` has `edit` / `agent` disabled; `ChatMode` is in `types.ts`.
+* Context: attachments are `ChatDoc.messages[].attachments` (`ChatAttachment`); only the active selection / file can be added
+  now. `requestMessages()` in `store.ts` builds the request (system prompt + latest history within ~12k tokens).
+* Tools: `tool-call` chunks are ignored by the store (no `tools` are sent in Ask mode).
+
+### Schema `data/ai/chats/<w-hash | no-workspace>/<chatId>.json`
+`{version:1, id, title, titleEdited?, createdAt, updatedAt, model:'auto'|'provider/model', messages:[{id, role, content, at,
+attachments?, reasoning?, model?, notice?, stats?, status?, error?}]}`. The folder name is a hash of the workspace root.
+
+| command | arguments → result |
+|---|---|
+| `ai_chat_list` | `{workspace}` → `[{id, title, updatedAt, text}]` (damaged files skipped) |
+| `ai_chat_load` | `{workspace, id}` → doc or null |
+| `ai_chat_save` | `{workspace, id, chat}` (object, ≤ 8 MB) |
+| `ai_chat_delete` | `{workspace, id}` |
+
+Ids: `[A-Za-z0-9_-]{1,64}`. Refused when `data/` is not portable. Consent: KeyValueStore key `ai.chat.consent`
+`{version:1, providers:[id]}`; nothing is sent while an enabled non-`local` provider is missing from it.
+
+### Verification
+* `npx tsc --noEmit` clean; full `npx vitest run` green (golden registries updated: 2 actions, 1 tool window, 1 setting).
+* Looked at in headless Chromium (web preview, fake AI): RTL layout, real Monaco colours, picker, providers page.
+* Rust: `ai/chats.rs` compiled and its 2 tests passed on Linux in a throw-away harness with stand-ins for Tauri and `AiState`. The command registration inside the app has not been compiled by this agent yet.
+* **Not** verified: the running Windows app (commands, DPAPI, WebView2), a real provider, Save As / Insert against a real
+  editor (mocked in tests), floating panel window.
+
+**Exact next step (next agent):** build context gathering (agent 4) / edits through `registerApplyHandler` (agent 5) on the
+contracts above; the last agent runs CI.

@@ -26,3 +26,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
 FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Vazirmatn (bundled font)
+`src/assets/fonts/vazirmatn-arabic-wght-normal.woff2` (Arabic subset of the variable font, from the @fontsource package) is used
+for Persian text, offline. Copyright 2015 The Vazirmatn Project Authors (https://github.com/rastikerdar/vazirmatn), licensed
+under the [SIL Open Font License 1.1](https://openfontlicense.org); the licence text is in
+`docs/licenses/Vazirmatn-OFL.txt`.

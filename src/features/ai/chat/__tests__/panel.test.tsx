@@ -170,6 +170,11 @@ describe('the panel', () => {
     await key(box, 'Enter');
     expect(chat).not.toHaveBeenCalled();
     expect(box.value).toBe('secret code');
+    // Leaving the page and trying again brings it back instead of doing nothing.
+    await click('Providers and privacy');
+    expect($('.chat-messages')).not.toBeNull();
+    await key(box, 'Enter');
+    expect(host.textContent).toContain('Your code is sent to third parties');
     expect(button('Start chatting').disabled).toBe(true);
     // Hiding the panel does not lose what was typed.
     await act(async () => root.unmount());

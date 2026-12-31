@@ -70,7 +70,11 @@ export default function ChatPanel() {
   const send = useCallback(async (text: string) => {
     atBottom.current = true;
     setProblem('');
-    return store.getState().send(text);
+    const sent = await store.getState().send(text);
+    // From the chat list or the providers page: show the answer, or why nothing was sent.
+    if (sent) setView('chat');
+    else if (store.getState().needsConsent) setView('providers');
+    return sent;
   }, [store]);
 
   const show = (next: View): void => {
