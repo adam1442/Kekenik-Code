@@ -15220,6 +15220,26 @@
     },
     {
       "path": [
+        "AI",
+        "Network"
+      ],
+      "title": "Network",
+      "keywords": [
+        "ai",
+        "proxy",
+        "socks5",
+        "v2ray",
+        "v2rayn",
+        "xray",
+        "vless",
+        "vmess",
+        "trojan",
+        "doctor",
+        "connection"
+      ]
+    },
+    {
+      "path": [
         "Appearance & Behavior",
         "Memory & Performance"
       ],
