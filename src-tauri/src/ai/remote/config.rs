@@ -141,6 +141,20 @@ pub fn target(merged: &Value, id: &str) -> Result<Target, String> {
     check_url(&url)
 }
 
+/// One key per service: another provider that reaches the same `https` address and already has a key. A second account of one
+/// service (to get around its limits) is not supported.
+pub fn key_holder<'a>(merged: &'a Value, id: &str, origin: &str, has_key: impl Fn(&str) -> bool) -> Option<&'a str> {
+    if !origin.starts_with("https://") {
+        return None; // local servers
+    }
+    merged
+        .get("providers")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(|p| p.get("id").and_then(Value::as_str))
+        .find(|other| *other != id && has_key(other) && target(merged, other).is_ok_and(|t| t.origin == origin))
+}
+
 /// The user's proxy (`http://host:port`). SOCKS needs an HTTP client feature that is not built in.
 pub fn proxy_url(merged: &Value) -> Result<Option<String>, String> {
     let p = merged.get("proxy").and_then(Value::as_str).unwrap_or("").trim();
@@ -193,6 +207,14 @@ mod tests {
         assert!(target(&bad, "cloudflare").is_err());
         let ok = merge(&b, &json!({"providers": [{"id": "cloudflare", "params": {"account_id": "abc123"}}]}));
         assert!(target(&ok, "cloudflare").unwrap().base_url.ends_with("/accounts/abc123/ai/v1"));
+    }
+
+    #[test]
+    fn a_second_key_for_the_same_service_is_detected() {
+        let m = merge(&builtin().unwrap(), &json!({"providers": [{"id": "groq2", "baseUrl": "https://api.groq.com/openai/v1"}]}));
+        assert_eq!(key_holder(&m, "groq2", "https://api.groq.com", |o| o == "groq"), Some("groq"));
+        assert_eq!(key_holder(&m, "groq", "https://api.groq.com", |o| o == "groq"), None);
+        assert_eq!(key_holder(&m, "groq2", "https://api.groq.com", |_| false), None);
     }
 
     #[test]

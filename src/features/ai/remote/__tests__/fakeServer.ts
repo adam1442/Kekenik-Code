@@ -65,7 +65,7 @@ export class FetchBackend implements RemoteBackend {
   async *request(req: TransportRequest, signal: AbortSignal): AsyncIterable<TransportEvent> {
     this.requests++;
     try {
-      const res = await fetch(`${this.base(req.providerId)}/${req.kind === 'chat' ? 'chat/completions' : 'models'}`, { method: req.body ? 'POST' : 'GET', body: req.body && JSON.stringify(req.body), signal });
+      const res = await fetch(`${this.base(req.providerId)}/${req.kind === 'chat' ? 'chat/completions' : 'models'}`, { method: req.body ? 'POST' : 'GET', headers: req.body ? { 'content-type': 'application/json' } : {}, body: req.body && JSON.stringify(req.body), signal });
       yield { kind: 'response', status: res.status, headers: Object.fromEntries(res.headers) };
       if (res.status !== 200 || !res.headers.get('content-type')?.startsWith('text/event-stream')) {
         yield { kind: 'body', text: await res.text() };

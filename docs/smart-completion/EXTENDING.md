@@ -1,7 +1,7 @@
 # Extending the AI layer
 
 The AI layer (`src/features/ai/`) is built so that fix-error, chat, file editing, other model APIs and MCP can be added **without changing the core**
-(registry, router, context builder, ghost-text source). Today only `inlineCompletion` is served, by the local llama.cpp provider.
+(registry, router, context builder, ghost-text source). `inlineCompletion` is served by the local llama.cpp provider; `chat` by the automatic router over remote and local chat models (`remote/`, not yet wired to a UI).
 
 ## The pieces
 
@@ -35,14 +35,18 @@ Implement `ContextSource.collect(req, signal)` and `contextSources.register(...)
 * Show the answer; if it changes code, produce an `AiWorkspaceEdit`, show `describeEdit()` + a diff preview, apply through the editor as one undo step, keep `invertEdits()` for the undo/“revert” button.
 * Nothing in `smartcomplete/` needs to change; ghost text only consumes `inlineCompletion`.
 
-## Adding an external API (OpenAI-compatible, Anthropic, …) — **not implemented**
+## External APIs (OpenAI-compatible) — implemented in `src/features/ai/remote/`
 
-It is one more `AiProvider` with `capabilities = {'chat'}` (and `'fim'` if the API has one). Rules that must hold:
+Contracts: docs/ai-chat/HANDOFF.md; provider facts: docs/ai-chat/PROVIDERS.md. A new OpenAI-compatible service needs no code:
+add an entry to `src-tauri/src/ai/remote/providers.json` (built in) or `data/ai/providers.json` (user). Another API shape
+(Anthropic …) would be another `AiProvider`. The rules that hold:
 
-* **All HTTP goes through Rust.** The webview CSP does not allow network access and must stay closed. Add a command next to `ai_infill` (`src-tauri/src/ai/`) that streams events like `ai://infill`; do not call `fetch` from TypeScript.
-* **API keys never live in settings, localStorage or the repo.** Settings files under `data/settings` are plain JSON that users copy and share. Put the key in the OS credential store from Rust (Windows Credential Manager via `CredRead`/`CredWrite`; add `Win32_Security_Credentials` to the `windows-sys` features) and expose only `ai_secret_set(name, value)` / `ai_secret_exists(name)` — **never a getter**. The Rust command that calls the API reads the secret itself. If the Credential Manager is unavailable, refuse to save the key (do not fall back to a file). Show the key as `••••` in the UI and never log request headers.
-* Make it explicit in the UI that code leaves the machine, off by default, and require the user to turn it on per provider.
-* Respect `engineAllowed` only for the *local* engine; remote providers are separate and need their own consent flag.
+* **All HTTP goes through Rust** (`ai_http_start`, events `ai://remote`). The webview CSP stays closed.
+* **API keys** are encrypted with Windows DPAPI in `data/secrets/` (this replaces the earlier idea of the Credential Manager:
+  nothing may be stored outside the program folder). `ai_secret_set` / `ai_secret_delete` only — **never a getter**; a key is bound
+  to the server address it was entered for; no plain-text fallback; request headers are never logged.
+* Code leaves the machine only for providers the user switched on (`enabled: true`; off by default, checked again in Rust).
+* `engineAllowed` concerns only the *local* engine.
 
 ## Adding MCP — **not implemented**
 

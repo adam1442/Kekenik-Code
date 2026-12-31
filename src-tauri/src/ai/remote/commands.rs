@@ -88,6 +88,9 @@ pub async fn ai_secret_set(state: St<'_>, provider_id: String, key: String) -> R
         let f = files(&st)?;
         let (catalog, _) = merged(&f)?;
         let origin = config::target(&catalog, &provider_id)?.origin;
+        if let Some(other) = config::key_holder(&catalog, &provider_id, &origin, |o| secrets::state(&f.secrets, o, &origin) == "set") {
+            return Err(format!("there is already a key for this service (provider {other:?}); one key per service"));
+        }
         secrets::set(&f.secrets, &provider_id, &origin, &key)
     })
     .await

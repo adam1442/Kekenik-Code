@@ -42,7 +42,7 @@ pub fn validate(r: &UsageRecord) -> Result<(), String> {
         && token(&r.model, 200)
         && token(&r.request_id, 64)
         && token(&r.status, 20)
-        && r.reason.as_deref().map_or(true, |s| token(s, 40))
+        && r.reason.as_deref().is_none_or(|s| token(s, 40))
         && r.rate.len() <= 16
         && r.rate.iter().all(|(k, v)| (k == "retry-after" || k.starts_with("x-ratelimit-")) && k.len() <= 64 && v.len() <= 64);
     if ok {

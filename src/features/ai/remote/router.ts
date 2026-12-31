@@ -237,7 +237,7 @@ export class AutoRouter {
     let sent = 0;
     for (let i = 0; i < list.length; i++) {
       const c = list[i]!;
-      if (sent >= (this.opts.maxAttempts ?? 6)) break;
+      if (sent >= (this.opts.maxAttempts ?? 8)) break;
       if (signal.aborted) throw cancelled();
       const id = `${c.provider}/${c.model}`;
       const check = this.quota.check(c, estimate);
