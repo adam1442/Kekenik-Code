@@ -105,15 +105,16 @@ export default function UsagePage() {
 
       <Table
         label="Remaining quota" empty="No provider is switched on."
-        head={['Provider', 'Model', 'Window', 'Used', 'Limit', 'Remaining', 'Resets', 'Source']}
+        head={['Provider', 'Model', 'Window', 'Remaining', 'Source', 'Resets', 'Used', 'Limit']}
         rows={quota.map((r) => ({
           key: `${r.provider}/${r.model ?? ''}/${r.window}`, near: nearLimit(r),
           cells: [
-            name(r.provider), r.model ?? 'all / each model', r.window, num(r.used),
-            <>{num(r.limit)} {r.limitFrom && <span className="st-note">({r.limitFrom})</span>}</>,
+            name(r.provider), r.model ?? 'all / each model', r.window,
             <>{nearLimit(r) ? '⚠ ' : ''}{num(r.remaining)}</>,
-            r.resetAt === undefined && r.used === 0 ? '—' : when(r.resetAt, now),
             <Tag source={r.source} />,
+            r.resetAt === undefined && r.used === 0 ? '—' : when(r.resetAt, now),
+            num(r.used),
+            <>{num(r.limit)} {r.limitFrom && <span className="st-note">({r.limitFrom})</span>}</>,
           ],
         }))}
       />

@@ -10,8 +10,8 @@ use super::commands::AiState;
 use crate::util::blocking;
 
 /// Paths below `data/`. `secrets` holds only AI keys and proxy servers.
-const DIRS: [&[&str]; 3] = [&["ai", "chats"], &["ai", "usage"], &["secrets"]];
-const FILES: [&[&str]; 4] = [&["ai", "providers.json"], &["ai", "providers.tmp"], &["ai", "network.json"], &["ai", "network.tmp"]];
+static DIRS: [&[&str]; 3] = [&["ai", "chats"], &["ai", "usage"], &["secrets"]];
+static FILES: [&[&str]; 4] = [&["ai", "providers.json"], &["ai", "providers.tmp"], &["ai", "network.json"], &["ai", "network.tmp"]];
 
 /// Everything is attempted; the first failure is reported.
 pub fn delete_all(data: &Path) -> Result<(), String> {
