@@ -4,8 +4,8 @@ Open with the chat icon on the right stripe, **Ctrl+Alt+I**, or *Find Action ▸
 
 ## First use
 Code leaves the computer. The panel lists every provider with its privacy policy; a provider is used only after you tick it.
-Enter keys there (stored encrypted, never shown again). Your own OpenAI-compatible servers are added in
-`data/ai/providers.json` (see HANDOFF.md) and still need the tick.
+Enter keys there (stored encrypted, never shown again). Everything else (your own OpenAI-compatible servers, priority,
+limits, import / export, usage, the master switch, deleting all data) is under Settings ▸ AI — see README.md.
 
 ## Writing
 * **Enter** sends, **Shift+Enter** new line, **Esc** or Stop cancels, **↑ / ↓** earlier prompts of this chat.

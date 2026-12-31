@@ -285,4 +285,15 @@ real provider and Roslyn.
 * Header quota rows are dropped once their reset has passed (or after 1 h without a reset header).
 * The Connection Doctor (user started) still works with the master switch off.
 
-@@VERIFY@@
+### Verification
+* `npx tsc --noEmit` clean; `npx vitest run` green (243 files, 5731 tests passed, 324 skipped). Golden registries: +1 status bar widget,
+  +7 settings, +3 settings pages (additions only).
+* `cargo check --lib --target x86_64-pc-windows-gnu` of the **whole app** passes (includes `ai_data_delete` and the new
+  ledger field; 4 warnings, none in AI code). `ledger.rs` and `delete_all` tests (3) and clippy pass on Linux in a throw-away
+  harness. CI uses MSVC, so this is not the same as the real build.
+* Headless Chromium, web preview, fake data: the three pages and the status bar were looked at.
+* **Not** verified: the running Windows app (the new command, drag in WebView2, CSV / settings file download, file import),
+  real providers and their real rate-limit headers, stopping llama-server / Xray from the master switch.
+
+**Exact next step:** the last agent runs CI, then on Windows: enter a real key, Test, send a message, compare the Usage page
+with the provider's own dashboard, try Delete all AI data.
