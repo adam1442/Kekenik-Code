@@ -298,14 +298,23 @@ real provider and Roslyn.
 **Exact next step:** the last agent runs CI, then on Windows: enter a real key, Test, send a message, compare the Usage page
 with the provider's own dashboard, try Delete all AI data.
 
-## Agent 7 — review, green CI, portable build (in progress; no merge, no PR)
+## Agent 7 — review, green CI, portable build (no merge, no PR)
 
-- [ ] Review: secrets (code, logs, git history)
-- [ ] Review: writes outside the app folder; llama / xray process cleanup
-- [ ] Review: offline, failover, Persian, ghost text
-- [ ] CI: non-blocking smoke test of keyless providers
-- [ ] docs/WINDOWS_TEST_CHECKLIST.md (Persian)
-- [ ] `ci-check.yml` green (workflow_dispatch, ref=chat/ai-assistant)
+- [x] Review: secrets (code, logs, git history of the branch)
+- [x] Review: writes outside the app folder; llama / xray process cleanup
+- [x] Review: offline (one fix), failover, Persian, ghost text
+- [x] CI: non-blocking smoke test of keyless providers (`scripts/ai-keyless-smoke.mjs`)
+- [x] `docs/WINDOWS_TEST_CHECKLIST.md` (Persian)
+- [ ] `ci-check.yml` green on the final commit (first run, 933eb30: all jobs green)
 - [ ] `build-windows-portable.yml` green on the same commit; artifact checked
 
-**Exact next step:** run the review, then dispatch ci-check.
+### Review results (code reading and automated tests; nothing was run by hand on Windows)
+* No real key or token in the branch history (only fake test values). Logs carry provider ids only; no key getter.
+* AI files are all below `data/` (temp-dir use is in tests only); llama-server's TEMP is redirected; the Xray config goes on stdin.
+* llama-server and Xray: killed on exit, by the kill-on-close Job Object and by the idle stop.
+* Fixed: with the internet down every tried model was parked, with growing backoff. Now, if two or more providers are all
+  unreachable, nothing stays parked and the message says to check the connection. A single configured provider still backs off.
+* CSP unchanged, no network call from the webview. Ghost text sources unchanged by the branch; their tests pass.
+* `npx tsc --noEmit` clean; `npx vitest run`: 243 files / 5732 tests passed, 1 file / 324 tests skipped (environment-gated).
+
+**Exact next step:** the owner tests the portable build with the checklist. No merge or PR without an explicit request.
