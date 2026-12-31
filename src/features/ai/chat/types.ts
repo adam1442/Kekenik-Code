@@ -2,11 +2,15 @@
 
 export interface ChatAttachment {
   id: string;
-  kind: 'file' | 'selection';
+  kind: 'file' | 'selection' | 'folder' | 'symbol' | 'errors' | 'solution' | 'git-diff' | 'terminal' | 'error';
   /** Shown on the chip and told to the model, e.g. `src/App.cs:10-20`. */
   label: string;
   language?: string;
   text: string;
+  /** Added by the panel (active file, related files), not picked by the user. */
+  auto?: boolean;
+  /** Secret values already replaced in `text`. */
+  redactions?: number;
 }
 
 export type MessageStatus = 'streaming' | 'done' | 'cancelled' | 'error' | 'interrupted';
