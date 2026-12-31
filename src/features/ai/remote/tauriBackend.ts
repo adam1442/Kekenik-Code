@@ -1,4 +1,6 @@
 /** The Rust side (`ai_remote_*`, `ai_http_*`, `ai_usage_*`, `ai_secret_*`). No listener exists while no request is running. */
+import { proxyUsable } from '../network/doctorRunner';
+import type { NetworkSnapshot } from '../network/types';
 import { tauriIpc, type Ipc } from '../providers/local/tauriBackend';
 import type { RemoteBackend, RemoteConfig, TransportEvent, TransportRequest, UsageRecord, UserConfig } from './types';
 
@@ -7,7 +9,17 @@ type Wire = { requestId: string; kind: string; status?: number | null; headers?:
 let seq = 0;
 
 export class TauriRemoteBackend implements RemoteBackend {
+  private proxyCache: { at: number; value: boolean } | null = null;
+
   constructor(private readonly ipc: Ipc = tauriIpc()) {}
+
+  /** Can a request use a proxy right now (AI ▸ Network)? Cached for 15 s: the answer is asked before every request. */
+  async hasActiveProxy(): Promise<boolean> {
+    if (this.proxyCache && Date.now() - this.proxyCache.at < 15_000) return this.proxyCache.value;
+    const value = proxyUsable(await this.ipc.invoke<NetworkSnapshot>('ai_net_snapshot'));
+    this.proxyCache = { at: Date.now(), value };
+    return value;
+  }
 
   config(): Promise<RemoteConfig> { return this.ipc.invoke('ai_remote_config'); }
   saveConfig(config: UserConfig): Promise<void> { return this.ipc.invoke('ai_remote_save_config', { config }); }

@@ -1,5 +1,7 @@
 import { platformReady } from '@/app/services';
-import { registerSettings } from '@/features/settings/registry';
+import { registerAction } from '@/actions/registry';
+import { useSettingsDialog } from '@/features/settings/dialogStore';
+import { registerSettings, registerSettingsPage } from '@/features/settings/registry';
 import { useSettings } from '@/state/settings.store';
 import { localAiWanted } from './providers/local/policy';
 import { LOCAL_DEFS } from './providers/local/settings';
@@ -11,6 +13,18 @@ import { boundedWait } from './timeout';
  * `smart.enabled && smart.ghostText && ai.local.enabled` — otherwise nothing runs and the model process is stopped.
  */
 registerSettings(LOCAL_DEFS);
+
+/** AI ▸ Network: the page is a lazy chunk; registering it costs nothing at start-up (no process, timer or listener). */
+registerSettingsPage({
+  path: ['AI', 'Network'],
+  title: 'Network',
+  keywords: ['ai', 'proxy', 'socks5', 'http', 'v2ray', 'v2rayn', 'xray', 'vless', 'vmess', 'trojan', 'shadowsocks', 'subscription', 'doctor', 'connection', '403', 'vpn', 'reality'],
+  load: () => import('./network/AiNetworkPage'),
+});
+registerAction({
+  id: 'ai.network.open', title: 'AI Network Settings…', category: 'Tools', aliases: ['proxy', 'v2ray', 'xray', 'connection doctor', 'ai proxy'],
+  run: () => useSettingsDialog.getState().show(['AI', 'Network']),
+});
 
 const wanted = localAiWanted;
 
