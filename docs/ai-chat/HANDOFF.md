@@ -252,3 +252,14 @@ Pure: `guard` · `diff` · `changes` · `textEdits` · `session` (per-turn overl
 
 **Exact next step:** the last agent runs CI (Windows build), then tries Edit, Agent, Apply and Ctrl+I in the app with a
 real provider and Roslyn.
+
+## Agent 6 — usage report and settings (in progress)
+
+- [ ] Core: manual caps, provider order, master switch, temperature / token defaults, conversation id in the ledger
+- [ ] Usage maths (remaining / reset / Unknown / source labels), CSV and settings export without keys, tests
+- [ ] Rust: `ai_data_delete`, `conversation` field
+- [ ] Settings pages `AI ▸ Providers`, `AI ▸ Usage`, `AI ▸ General`
+- [ ] Status bar indicator
+- [ ] Persian `docs/ai-chat/README.md`
+
+**Exact next step:** implement the core (`features/ai/remote`, `features/ai/usage`).
