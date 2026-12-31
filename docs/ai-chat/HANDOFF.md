@@ -7,8 +7,9 @@ Rust is **not compiled** until that CI run (no toolchain in the sandbox).
 
 - [x] Study rayegan, verify provider facts against current docs
 - [x] Rust: catalog (`providers.json`), overrides, URL rules, DPAPI secrets, ledger, HTTP/SSE transport, commands (uncompiled)
-- [ ] TS: config/discovery/ranking, quotas + circuit breaker, router, stream parsing, AiProvider
-- [ ] Tests with a fake HTTP server
+- [x] TS: config/discovery/ranking, quotas + circuit breaker, router, stream parsing, AiProvider (`src/features/ai/remote/`)
+- [x] Tests with a fake HTTP server (router.test.ts)
+
 - [ ] Docs: contracts, PROVIDERS.md, THIRD-PARTY.md, EXTENDING.md
 
-**Exact next step:** write `src/features/ai/remote/*.ts`.
+**Exact next step:** review fixes, service/tauri backend tests, docs.

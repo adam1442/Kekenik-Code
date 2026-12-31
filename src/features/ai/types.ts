@@ -21,10 +21,25 @@ export interface AiStats {
   startupMs?: number;
   generateMs?: number;
   endpoint?: string;
+  /** Chat providers: who answered. */
+  provider?: string;
+  model?: string;
+  /** `true` when a token count is a local estimate because the API reported none. */
+  estimated?: boolean;
+  finishReason?: string;
 }
 
 /** One piece of a streamed answer. `done` is always the last chunk of a successful stream. */
-export type AiChunk = { type: 'text'; text: string } | { type: 'tool-call'; name: string; input: unknown } | { type: 'done'; stats?: AiStats };
+export type AiChunk =
+  | { type: 'text'; text: string }
+  | { type: 'tool-call'; name: string; input: unknown; id?: string; arguments?: string }
+  /** Thinking of a reasoning model; not part of the answer. */
+  | { type: 'reasoning'; text: string }
+  /** Sent before the output of every answering model. `changed` = not the model that answered this conversation before / the first choice. */
+  | { type: 'model'; provider: string; model: string; label: string; changed: boolean; previous?: string; reason?: string }
+  /** The stream broke after text had been shown. The partial text stays; nothing is retried automatically. Last chunk, no `done`. */
+  | { type: 'interrupted'; message: string; next?: { provider: string; model: string } }
+  | { type: 'done'; stats?: AiStats };
 
 export interface FimRequest {
   /** Text before the caret (already trimmed to the model's budget by the caller). */
@@ -43,6 +58,10 @@ export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   name?: string;
+  /** On an assistant message: the calls it made (`arguments` is the JSON text). */
+  toolCalls?: { id: string; name: string; arguments: string }[];
+  /** On a `tool` message: the call it answers. */
+  toolCallId?: string;
 }
 
 export interface ToolSpec {
@@ -56,6 +75,10 @@ export interface ChatRequest {
   maxTokens?: number;
   temperature?: number;
   tools?: ToolSpec[];
+  /** Keeps a conversation on one model. */
+  conversationId?: string;
+  /** `provider/model` pins one model (no failover); absent or `auto` = automatic. */
+  model?: string;
 }
 
 export interface AiProvider {
