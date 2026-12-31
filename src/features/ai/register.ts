@@ -1,5 +1,5 @@
 import { platformReady } from '@/app/services';
-import { registerSettings } from '@/features/settings/registry';
+import { registerSettings, registerSettingsPage } from '@/features/settings/registry';
 import { useSettings } from '@/state/settings.store';
 import { localAiWanted } from './providers/local/policy';
 import { LOCAL_DEFS } from './providers/local/settings';
@@ -11,6 +11,8 @@ import { boundedWait } from './timeout';
  * `smart.enabled && smart.ghostText && ai.local.enabled` — otherwise nothing runs and the model process is stopped.
  */
 registerSettings(LOCAL_DEFS);
+// The page (and everything behind it) is a lazy chunk; nothing runs until it is opened.
+registerSettingsPage({ path: ['AI', 'Network'], title: 'Network', keywords: ['ai', 'proxy', 'socks5', 'v2ray', 'v2rayn', 'xray', 'vless', 'vmess', 'trojan', 'doctor', 'connection'], load: () => import('./network/NetworkPage') });
 
 const wanted = localAiWanted;
 

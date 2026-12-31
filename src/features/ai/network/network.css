@@ -1,0 +1,22 @@
+/* Colours come from the theme only. */
+.net-page, .net-xray { display: grid; gap: var(--space-2); min-width: 0; }
+.net-page h3 { margin: 0; font-size: var(--fs-ui); }
+.net-modes { display: grid; gap: var(--space-1); border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--space-2); margin: 0; }
+.net-modes label { display: grid; grid-template-columns: auto 9em minmax(0, 1fr); gap: var(--space-2); align-items: baseline; }
+.net-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.net-page input:not([type='radio']), .net-page select, .net-page textarea {
+  background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); padding: 3px 6px; font: inherit;
+}
+.net-page select option { background: var(--bg-input); color: var(--text); }
+.net-page textarea { resize: vertical; font-family: var(--font-mono); font-size: var(--fs-small); }
+.net-port { width: 6em; }
+.net-grow { flex: 1; min-width: 14em; }
+.net-xray { border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--space-2); }
+.net-servers { max-height: 260px; overflow: auto; }
+.net-actions { white-space: nowrap; text-align: right; }
+.net-log { max-height: 160px; overflow: auto; margin: 0; font-family: var(--font-mono); font-size: var(--fs-small); color: var(--text-2); white-space: pre-wrap; }
+.net-result { white-space: nowrap; }
+.net-ok { color: var(--accent); }
+.net-warn { color: var(--warn); }
+.net-error { color: var(--error); }
+.net-advice { max-width: 22em; overflow-wrap: anywhere; }
