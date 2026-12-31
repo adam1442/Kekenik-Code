@@ -635,3 +635,39 @@ Do the whole list on Windows 10; repeat 14–15 and 24–25 on a 4 GB VM. Mark �
 | 7 | With an out-of-date picture: add lines above, edit the tag of an element, delete another; click each on the picture. | The first two jump to the right text, the deleted one does nothing. Ctrl+Z still works as usual. | |
 | 8 | Refresh mode *While typing* on a slow view: type continuously, then stop. | Typing stays smooth; a softer picture while typing, a sharp one about 2 s after stopping. | |
 | 9 | `{Binding Nope, ElementName=…}` in a view; also check some of your real views. | A “Binding error” warning; no flood of warnings from themes or third-party controls. | |
+
+## Smart Completion — final review round (relay agent 5) ⏭ unverified on a real desktop
+
+Use the preview artifact `KekenikCode-preview-windows-x64` of the CI run named in the PR. Nothing in this table has been run on Windows by the author.
+Weak-PC target: Windows 10, 2 cores, 4 GB. Write the numbers in the Result column.
+
+| # | Step | Expected | Result |
+|---|------|----------|--------|
+| 1 | Settings ▸ Editor ▸ Smart Completion. Toggle *Enable* off, on, off, on, quickly (10 times). Watch Task Manager (details tab). | No error; when off there is no `llama-server.exe`; the WebView2 memory returns to about the value before. | |
+| 2 | Turn the master switch off while a project is being indexed (large solution, *Index the project* on). | Indexing stops at once; CPU returns to idle; turning it on again re-indexes. | |
+| 3 | Close the project / open another while the index builds. | No freeze; no error; the new project is indexed. | |
+| 4 | Install the engine, cancel at ~30 %, close the program, reopen, press Resume. | Continues from the partial file; the SHA-256 check passes; engine installed. | |
+| 5 | Same for a model, and unplug the network cable during the download. | A clear message after the retries; *Resume* works when the network is back. | |
+| 6 | Fill the drive (or use a small VHD) and start a model download. | *Not enough disk space* before the download; if the disk fills during it, a *disk full* message and the partial file stays. | |
+| 7 | Put a truncated `.gguf` into `data\models\`, press Refresh, **Use**, **Test connection**. | The page says the file is not a valid model; the program keeps working; completion from Roslyn is unaffected. | |
+| 8 | Delete a few bytes in the middle of a downloaded model, press **Verify**. | *does not match the expected SHA-256*; the file is kept (it is yours) and is not usable as verified. | |
+| 9 | Move the whole program folder to `D:\برنامه من\Kekenik Code` (a path with spaces and Persian letters). Install the engine, import a model, start it, **Test connection**. | Everything works; files appear under that folder only. | |
+| 10 | Copy the program to a folder you cannot write to (for example `C:\Program Files\…`). | The page says why; no install/import/open-folder button works; nothing is created under `%APPDATA%\…\models`. | |
+| 11 | Select a model, start typing so that it generates, and switch to another model while it is generating. | No error dialog; the old process ends; suggestions resume with the new model (never text of the old one). | |
+| 12 | Delete the model that is running. | The process stops first, then the file is deleted. | |
+| 13 | Open 3 C# tabs and one XAML tab; type in each, switch tabs while ghost text is shown. | Ghost text follows the active tab; `Tab` indents when no ghost text is shown; no ghost text in XAML. | |
+| 14 | Type fast in a 5000-line `.cs` file with the feature on. | No stutter while typing; suggestions appear after you pause. Compare with the feature off. | |
+| 15 | With the feature on, type `x.` in a class: Roslyn list, `Tab`/`Enter` accept; type `foreach` + `Tab`, a postfix `.if`, a snippet. | Same behaviour as with the feature off; the ghost text does not appear while the list or a snippet is active. | |
+| 16 | Kill the program from Task Manager while a model runs. | `llama-server.exe` disappears too (job object). | |
+| 17 | Task Manager ▸ details ▸ command line of `llama-server.exe`. | It listens on 127.0.0.1 only (`--host 127.0.0.1`); `netstat -ano` shows no other address. The command line contains **no** `--api-key` (the key is passed as the `LLAMA_API_KEY` environment variable); a request without the key is answered `401`. | |
+| 18 | Power Save Mode on/off with *In Power Save Mode* = *stop the process*. | The process disappears when Power Save starts and returns on the next suggestion. | |
+| 19 | Measure: first suggestion after a cold start, later suggestions (ms), model RAM in Task Manager vs the value shown. | Write the numbers down: ___ s / ___ ms / ___ MB vs ___ MB. | |
+| 20 | Switch *Inline (ghost text) suggestions* off and on quickly (10 times) while typing in a C# tab, with a model in use. | No error; after the last *off* there is no `llama-server.exe` within the idle limit of a few seconds and no ghost text; after *on* ghost text works again (also from layer 1 patterns). | |
+| 21 | Unplug the network and press *Install engine*: look at the message; then block `github.com` redirects to plain `http` (corporate proxy that rewrites to `http://`). | A clear message; a redirect to plain `http` is refused ("refusing a redirect from https to plain http"); the partial file is kept. | |
+| 22 | Rename a non-code file to `junk.gguf` and put it into `data\models\`; Refresh. Then take a real `.gguf` of another family (a chat model) and press *Use* with the wrong *Prompt format*; *Test connection*. | The junk file is refused with a readable header message. The chat model may answer with nonsense: the test reports a failure or no suggestion appears; the document never receives control characters or `<|…|>` tokens; typing stays smooth; Roslyn completion is unaffected. | |
+| 23 | Paste a file containing thousands of nested `$"{` (or a 5 MB single-line base64 literal) into a `.cs` tab and type at the end of it. | No freeze, no error toast; no ghost text there; other tabs and the Roslyn list still work. | |
+| 24 | Put the program in `D:\تست کد\Kekenik Code 1` (spaces + Persian letters), install the engine and the 0.5B model, *Test connection*. | Works; if the engine cannot open the model, the error names the path (see decision 11 of the final review in HANDOFF). | |
+| 25 | With *Smart Completion* on, accept Roslyn list items with `Tab`, `Enter`, a click and a commit character (e.g. `(`), once each, including an item that has no finishing logic (a plain keyword). Then look at *Smart Completion ▸ learned data* (accept counters). | Each acceptance is counted exactly once; with ranking off nothing is counted and the server command of the item (auto-import, …) still runs. | |
+| 26 | Settings: *Smart Completion* on, *Inline (ghost text)* **off**, *Local model* on. Open the model panel and press *Use* on another model; watch Task Manager. | No `llama-server.exe` starts by itself; only the manual *Start* button starts it. Turning ghost text off while a *Use* is in progress does not start it either. | |
+| 27 | Open the model panel and close it quickly, 20 times, while a download / server event is pending. Then check handles / the number of `ai://` listeners (DevTools). | No listener or callback of a closed panel stays alive; nothing throws. | |
+| 28 | Pick the recommended model, context 4096, on a PC with about 950 MB free RAM. | The panel shows the *start requirement* (about 1026 MiB) and warns; *Start* is refused with the same number. The *measured* RSS after a successful test is shown separately and is not the requirement. | |

@@ -2,6 +2,7 @@
 //!
 //! Module map: see docs/PROGRESS.md "Handoff to AGENT 09B".
 
+mod ai;
 mod commands;
 mod dialog;
 pub mod events;
@@ -84,6 +85,9 @@ pub fn run() {
                 }
                 if let Some(r) = handle.try_state::<Arc<lsp_install::Provisioner>>() {
                     r.cancel_all();
+                }
+                if let Some(r) = handle.try_state::<Arc<ai::commands::AiState>>() {
+                    r.shutdown_blocking();
                 }
                 if let Some(r) = handle.try_state::<Arc<pty::PtyRegistry>>() {
                     r.shutdown_blocking();

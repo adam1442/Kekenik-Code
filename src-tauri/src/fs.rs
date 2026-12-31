@@ -620,6 +620,7 @@ fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
                 }
                 set_state(&mut order, &mut index, to_frontend(&p), &|cur| match cur {
                     None => Some(Some(ChangeState::Modified)),
+                    Some(ChangeState::Deleted) => Some(Some(ChangeState::Modified)), // written again after the delete: it exists
                     Some(_) => None,
                 })
             }
@@ -646,8 +647,11 @@ fn coalesce(batch: Vec<Raw>) -> Vec<FsChange> {
                 let new = to_frontend(&p);
                 match pending_from.pop_front() {
                     Some(old) => set_state(&mut order, &mut index, new, &|_| Some(Some(ChangeState::Renamed(old.clone())))),
+                    // `Deleted` then a rename onto the same name: the file was replaced (what ReplaceFileW / "save through a
+                    // temporary file" produces), it is not gone.
                     None => set_state(&mut order, &mut index, new, &|cur| match cur {
                         None => Some(Some(ChangeState::Created)),
+                        Some(ChangeState::Deleted) => Some(Some(ChangeState::Modified)),
                         Some(_) => None,
                     }),
                 }
@@ -890,6 +894,17 @@ mod tests {
         assert_eq!(summary(vec![Raw::RenameBoth(pb("/w/a.cs"), pb("/w/b.cs"))]), vec![row("renamed", "/w/b.cs", Some("/w/a.cs"))]);
         assert_eq!(summary(vec![Raw::Remove(pb("/w/a.cs"))]), vec![row("deleted", "/w/a.cs", None)]);
         assert!(summary(vec![Raw::Create(pb("/w/a.cs")), Raw::Remove(pb("/w/a.cs"))]).is_empty());
+    }
+
+    /// A save through a temporary file removes the target and renames the temporary over it: the file still exists.
+    #[test]
+    fn a_rename_over_a_removed_file_is_not_a_delete() {
+        let got = summary(vec![Raw::Remove(pb("/w/a.cs")), Raw::RenameTo(pb("/w/a.cs"))]);
+        assert_eq!(got, vec![row("modified", "/w/a.cs", None)]);
+        let got = summary(vec![Raw::Remove(pb("/w/a.cs")), Raw::Modify(pb("/w/a.cs"))]);
+        assert_eq!(got, vec![row("modified", "/w/a.cs", None)]);
+        let got = summary(vec![Raw::Remove(pb("/w/a.cs")), Raw::Create(pb("/w/a.cs"))]);
+        assert_eq!(got, vec![row("modified", "/w/a.cs", None)]);
     }
 
     fn scratch_dir(name: &str) -> PathBuf {

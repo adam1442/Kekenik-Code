@@ -10,6 +10,7 @@ import { COMPLEX_EDIT_COMMAND, parseComplexEdit } from '@/features/editor/intell
 import { intel } from '@/features/editor/intelligence/settings';
 import { isMemberAccessPrefix } from '@/features/editor/intelligence/memberAccess';
 import { trackCompletionClosers } from '@/features/editor/intelligence/attach';
+import { isRankInstalled, smartAcceptedHook, smartRankHook } from '@/features/smartcomplete/hook';
 
 interface ItemDefaults {
   commitCharacters?: string[];
@@ -20,6 +21,8 @@ interface ItemDefaults {
 type RangeLike = M.IRange | { insert: M.IRange; replace: M.IRange };
 const singleLine = (r: M.IRange): boolean => r.startLineNumber === r.endLineNumber;
 const ACCEPT_CMD = 'kk.lsp.completionAccepted';
+/** Items without finishing logic: Smart Completion's ranking habits learn from them while ranking is on (the server command is kept). */
+const PLAIN_ACCEPT_CMD = 'kk.lsp.completionAcceptedPlain';
 
 /**
  * LSP completion → Monaco. Accepting an item is *one* pipeline (Enter, Tab, click and commit characters all end in Monaco's
@@ -71,7 +74,13 @@ export const completionAdapter: Adapter = ({ monaco, client, languages, settings
     ed.trigger('kk.completion', 'closeParameterHints', {});
   };
 
+  const plainAccepted = monaco.editor.registerCommand(PLAIN_ACCEPT_CMD, (_a, item: M.languages.CompletionItem, serverCommand?: Command) => {
+    smartAcceptedHook(item);
+    if (serverCommand) void runLspCommand(monaco, client, serverCommand);
+  });
+
   const accepted = monaco.editor.registerCommand(ACCEPT_CMD, (_a, item: M.languages.CompletionItem) => {
+    smartAcceptedHook(item); // before anything can bail out: one acceptance = one report
     const st = states.get(item);
     const ed = st && editorFor(st.model);
     if (!st || !ed) return;
@@ -198,9 +207,14 @@ export const completionAdapter: Adapter = ({ monaco, client, languages, settings
           });
           applyProvisional(monaco, states.get(item)!, item);
         }
+        else if (isRankInstalled()) {
+          // no finishing logic → route the acceptance through our command so it is still seen exactly once; the server command is kept
+          const server = it.command && it.command.command !== COMPLEX_EDIT_COMMAND ? it.command : undefined;
+          item.command = { id: PLAIN_ACCEPT_CMD, title: server?.title ?? 'Completion accepted', arguments: [item, server] };
+        }
         suggestions.push(item);
       }
-      return { suggestions, incomplete: list.isIncomplete };
+      return { suggestions: smartRankHook(model, position, suggestions), incomplete: list.isIncomplete };
     },
     async resolveCompletionItem(item) {
       if (states.has(item)) {
@@ -210,5 +224,5 @@ export const completionAdapter: Adapter = ({ monaco, client, languages, settings
       return item; // items without finishing logic: documentation only comes from the list
     },
   };
-  return combine(cmd, accepted, monaco.languages.registerCompletionItemProvider([...languages], provider));
+  return combine(cmd, accepted, plainAccepted, monaco.languages.registerCompletionItemProvider([...languages], provider));
 };

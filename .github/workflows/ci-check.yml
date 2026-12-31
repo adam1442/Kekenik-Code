@@ -328,11 +328,34 @@ jobs:
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --locked
+      # Real engine + model (pinned in src-tauri/src/ai/catalog.json): the Rust live tests download with resume, verify and unpack the
+      # engine, then drive a real llama-server.exe through ServerManager (API key, streaming /infill, cancel, stop kills the process).
+      - name: Fetch the pinned engine and the smallest model for the live tests
+        shell: pwsh
+        run: ./scripts/ai-engine-smoke.ps1 -PrepareOnly
+      - name: Live tests (download + resume + install, real llama-server)
+        working-directory: src-tauri
+        env:
+          KK_AI_LIVE_NET: '1'
+        run: cargo test --locked live_ -- --nocapture
       # Informational until the existing warnings are cleaned up.
       - name: cargo clippy
         working-directory: src-tauri
         continue-on-error: true
         run: cargo clippy --locked --all-targets
+
+  # The pinned llama.cpp engine + the smallest catalog model, exactly as the application provisions them: SHA-256 against the
+  # catalog, unpack, run, 127.0.0.1 + API key, /infill. (The Rust unit tests of src-tauri/src/ai run in the `rust` job above.)
+  ai-engine-smoke:
+    name: ai engine smoke (windows)
+    needs: lint-workflows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download, verify, start and query the pinned engine
+        shell: pwsh
+        run: ./scripts/ai-engine-smoke.ps1
 
   desktop-preview:
     needs: lint-workflows

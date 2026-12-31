@@ -8,6 +8,7 @@ vi.mock('../../monaco/persianAwareness', () => ({ persianAwareness: { attach: ()
 import type { FsChange } from '@/platform/types';
 import { disposeDoc, getDoc, getDocState, listDocs, openDoc } from '../documents';
 import { startExternalWatch } from '../externalChanges';
+import { saveDoc } from '../saveService';
 import { h, tick, type FakeModel } from './fakes';
 
 const P = '/w/A.cs';
@@ -97,6 +98,33 @@ describe('atomic saves by other tools (H-01)', () => {
     await open();
     await h.platform.fs.rename(P, '/w/B.cs');
     await send(renamed(P, '/w/B.cs'));
+    expect(getDocState(P)?.external).toBe('deleted');
+  });
+
+  it('does not trust a late “deleted” event for a file that is on disk (save through a temporary file)', async () => {
+    const model = await open();
+    model.setValue('mine');
+    expect(await saveDoc(P)).toBe(true);
+    expect(getDocState(P)).toMatchObject({ external: 'none', dirty: false });
+    // The watcher reports the remove half of the atomic replace after the save is complete.
+    await send({ type: 'deleted', path: P });
+    expect(getDocState(P)?.external).toBe('none');
+    expect(model.getValue()).toBe('mine');
+    expect(h.text(P)).toBe('mine');
+  });
+
+  it('keeps a dirty buffer unflagged when “deleted” arrives for a file that is still there', async () => {
+    const model = await open();
+    model.setValue('typing');
+    await send({ type: 'deleted', path: P });
+    expect(getDocState(P)?.external).toBe('none');
+    expect(model.getValue()).toBe('typing');
+  });
+
+  it('still reports a file that is really gone', async () => {
+    await open();
+    await h.platform.fs.remove(P);
+    await send({ type: 'deleted', path: P });
     expect(getDocState(P)?.external).toBe('deleted');
   });
 });

@@ -3,6 +3,7 @@ import { coreToken, fromLspRange, guard, textDocument, toLspPos, toLspRange } fr
 import { combine, type Adapter } from './context';
 import type { TextEdit } from '../types';
 import { keepInScope, onTypeScope, type LineEdit } from '@/features/editor/intelligence/onType';
+import { filterProtectedEdits } from '@/features/smartcomplete/hook';
 import { intel } from '@/features/editor/intelligence/settings';
 import { smartTypingFor } from '@/features/editor/intelligence/profiles';
 
@@ -53,7 +54,7 @@ export const formattingAdapter: Adapter = ({ monaco, client, languages, settings
             lastOnTypeKey = key;
           }
           const edits = convert(await guard(client.request<TextEdit[] | null>('textDocument/onTypeFormatting', { textDocument: textDocument(model), position: toLspPos(position), ch, options: fmtOptions(options) }, coreToken(token)), null, 'onTypeFormatting'));
-          return scope && edits ? keepInScope(edits, scope, (e) => !e.text.trim() && !model.getValueInRange(e.range).trim()) : edits;
+          return filterProtectedEdits(model, scope && edits ? keepInScope(edits, scope, (e) => !e.text.trim() && !model.getValueInRange(e.range).trim()) : edits);
         },
       }),
     );

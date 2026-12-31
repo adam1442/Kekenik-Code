@@ -46,7 +46,10 @@ export function isIdPart(c: number): boolean {
 }
 
 /** End offset (exclusive) of the interpolation hole that starts right after a `{` at `i`. */
-function skipHole(src: string, i: number): number {
+/** Strings nest holes nest strings …; beyond this depth the rest of the file is treated as one unterminated string (no stack overflow). */
+const MAX_NEST = 32;
+
+function skipHole(src: string, i: number, nest: number): number {
   let depth = 1;
   const n = src.length;
   while (i < n) {
@@ -56,7 +59,7 @@ function skipHole(src: string, i: number): number {
       depth--;
       if (depth === 0) return i + 1;
     } else if (c === 34 || c === 36 || c === 64) {
-      const e = skipString(src, i);
+      const e = skipString(src, i, nest + 1);
       if (e > i) {
         i = e;
         continue;
@@ -81,7 +84,7 @@ function skipChar(src: string, i: number): number {
 }
 
 /** If a string literal starts at `i` (`"`, `$"`, `@"`, `$@"`, `@$"`, `"""`, `$$"""`) returns its end, otherwise `i`. */
-export function skipString(src: string, i: number): number {
+export function skipString(src: string, i: number, nest = 0): number {
   const n = src.length;
   let j = i;
   let dollars = 0;
@@ -94,6 +97,7 @@ export function skipString(src: string, i: number): number {
     j++;
   }
   if (src.charCodeAt(j) !== 34) return i;
+  if (nest > MAX_NEST) return n;
   let q = 0;
   while (src.charCodeAt(j + q) === 34) q++;
   // `@""""` is a verbatim string holding one quote, not the start of a raw string (those take no `@`).
@@ -127,7 +131,7 @@ export function skipString(src: string, i: number): number {
         j += 2;
         continue;
       }
-      j = skipHole(src, j + 1);
+      j = skipHole(src, j + 1, nest);
       continue;
     }
     j++;

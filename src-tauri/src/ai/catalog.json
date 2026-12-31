@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "_comment": "Pinned engine + model catalog for the local AI layer. Data, not code: every value (tag, revision, size, SHA-256) was read from the official source (GitHub release asset digest / Hugging Face LFS metadata) and re-checked by downloading. Never use 'latest' or 'main' here. See docs/smart-completion/EXTENDING.md for how to add an entry.",
+  "engine": {
+    "name": "llama.cpp",
+    "tag": "b13806",
+    "license": "MIT",
+    "licenseUrl": "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE",
+    "platform": "win-x64",
+    "asset": {
+      "file": "llama-b13806-bin-win-cpu-x64.zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13806/llama-b13806-bin-win-cpu-x64.zip",
+      "size": 27823113,
+      "sha256": "baa4d5c83fb4b662f4e43669a765e1bae1710135e3878d05269ef86d77e086fd"
+    },
+    "serverExe": "llama-server.exe",
+    "requiredFiles": [
+      "llama-server.exe",
+      "llama-server-impl.dll",
+      "llama.dll",
+      "llama-common.dll",
+      "ggml.dll",
+      "ggml-base.dll",
+      "ggml-cpu-x64.dll"
+    ]
+  },
+  "models": [
+    {
+      "id": "qwen2.5-coder-0.5b-q8_0",
+      "label": "Qwen2.5-Coder 0.5B (Q8_0)",
+      "family": "qwen2.5-coder",
+      "quant": "Q8_0",
+      "repo": "ggml-org/Qwen2.5-Coder-0.5B-Q8_0-GGUF",
+      "revision": "5788aee90e725673490be18f553d234feaa8303d",
+      "file": "qwen2.5-coder-0.5b-q8_0.gguf",
+      "url": "https://huggingface.co/ggml-org/Qwen2.5-Coder-0.5B-Q8_0-GGUF/resolve/5788aee90e725673490be18f553d234feaa8303d/qwen2.5-coder-0.5b-q8_0.gguf",
+      "size": 531068128,
+      "sha256": "d0f8cd6c49bab52a0abdbe47948518b1f4d9b1a8a2a6825099cea31cea10ac56",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "enabled": true,
+      "recommended": true,
+      "defaultContext": 4096,
+      "fim": {
+        "mode": "infill",
+        "verified": "infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
+        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
+      },
+      "note": "Fastest. Tested by the project owner on the target machine."
+    },
+    {
+      "id": "qwen2.5-coder-1.5b-q4_k_m",
+      "label": "Qwen2.5-Coder 1.5B (Q4_K_M)",
+      "family": "qwen2.5-coder",
+      "quant": "Q4_K_M",
+      "repo": "tensorblock/Qwen2.5-Coder-1.5B-GGUF",
+      "revision": "f513fa231ace3a530793e1a5449db2de003ac756",
+      "file": "Qwen2.5-Coder-1.5B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/tensorblock/Qwen2.5-Coder-1.5B-GGUF/resolve/f513fa231ace3a530793e1a5449db2de003ac756/Qwen2.5-Coder-1.5B-Q4_K_M.gguf",
+      "size": 986048512,
+      "sha256": "3ccaae0f0c8b3d1d51e1338a9bc2dad6d6d93bfd89269624df4ba9a1b918f6f8",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "enabled": true,
+      "recommended": false,
+      "defaultContext": 4096,
+      "fim": {
+        "mode": "infill",
+        "verified": "infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
+        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
+      },
+      "note": "Better quality than 0.5B, roughly 2-3x slower. The repository's current head only keeps Q2_K/Q3_K_M; this entry is pinned to the last revision that still has the full quantization set."
+    },
+    {
+      "id": "qwen2.5-coder-1.5b-q6_k",
+      "label": "Qwen2.5-Coder 1.5B (Q6_K)",
+      "family": "qwen2.5-coder",
+      "quant": "Q6_K",
+      "repo": "tensorblock/Qwen2.5-Coder-1.5B-GGUF",
+      "revision": "f513fa231ace3a530793e1a5449db2de003ac756",
+      "file": "Qwen2.5-Coder-1.5B-Q6_K.gguf",
+      "url": "https://huggingface.co/tensorblock/Qwen2.5-Coder-1.5B-GGUF/resolve/f513fa231ace3a530793e1a5449db2de003ac756/Qwen2.5-Coder-1.5B-Q6_K.gguf",
+      "size": 1272739840,
+      "sha256": "1d18a10b09541dd66bdcc2ff9a050b63c4ea8f1be761ec999f23742c3edac0cb",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "enabled": true,
+      "recommended": false,
+      "defaultContext": 4096,
+      "fim": {
+        "mode": "infill",
+        "verified": "downloaded, SHA-256 re-checked, infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
+        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
+      },
+      "note": "Higher precision than Q4_K_M, larger and slower."
+    },
+    {
+      "id": "deepseek-coder-1.3b-base-q4_k_m",
+      "label": "DeepSeek-Coder 1.3B base (Q4_K_M)",
+      "family": "deepseek-coder",
+      "quant": "Q4_K_M",
+      "repo": "TheBloke/deepseek-coder-1.3b-base-GGUF",
+      "revision": "ec89dd32c0a17bd56d27eccca7d6e4195c0f615d",
+      "file": "deepseek-coder-1.3b-base.Q4_K_M.gguf",
+      "url": "https://huggingface.co/TheBloke/deepseek-coder-1.3b-base-GGUF/resolve/ec89dd32c0a17bd56d27eccca7d6e4195c0f615d/deepseek-coder-1.3b-base.Q4_K_M.gguf",
+      "size": 873582624,
+      "sha256": "2ad96fe419b897dab9da8c8d0503047dd3ad9b30b7c11f65e0d69bba821e3a9c",
+      "license": "DeepSeek License (use restrictions apply; commercial use allowed)",
+      "licenseUrl": "https://huggingface.co/deepseek-ai/deepseek-coder-1.3b-base/blob/main/LICENSE",
+      "enabled": true,
+      "recommended": false,
+      "defaultContext": 4096,
+      "fim": {
+        "mode": "infill",
+        "verified": "infill works on llama.cpp b13806, but the model has no end-of-middle token: the answer runs on into the suffix, so the client trims it (trimToSuffix)",
+        "template": { "prefix": "<｜fim▁begin｜>", "suffix": "<｜fim▁hole｜>", "middle": "<｜fim▁end｜>", "order": "prefix-hole-suffix-end", "stop": ["<|EOT|>", "<｜end▁of▁sentence｜>"] }
+      },
+      "note": "Run-on output is trimmed against the text after the cursor."
+    },
+    {
+      "id": "refact-1.6b-fim-q4_k_m",
+      "label": "Refact 1.6B FIM (Q4_K_M)",
+      "family": "refact",
+      "quant": "Q4_K_M",
+      "repo": "tensorblock/Refact-1_6B-fim-GGUF",
+      "revision": "86595b48323b756a482f7b90b9ddc68960f2feb2",
+      "file": "Refact-1_6B-fim-Q4_K_M.gguf",
+      "url": "https://huggingface.co/tensorblock/Refact-1_6B-fim-GGUF/resolve/86595b48323b756a482f7b90b9ddc68960f2feb2/Refact-1_6B-fim-Q4_K_M.gguf",
+      "size": 968338272,
+      "sha256": "c9c72df5570778f63a73db038be08c2715969e982519299d02d52a9ee87c5dc2",
+      "license": "BigScience OpenRAIL-M (use restrictions apply)",
+      "licenseUrl": "https://huggingface.co/tensorblock/Refact-1_6B-fim-GGUF",
+      "enabled": true,
+      "recommended": false,
+      "defaultContext": 4096,
+      "fim": {
+        "mode": "infill",
+        "verified": "infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
+        "template": { "prefix": "<fim_prefix>", "suffix": "<fim_suffix>", "middle": "<fim_middle>", "stop": ["<|endoftext|>", "<empty_output>"] }
+      },
+      "note": "The repository's current head only keeps Q2_K/Q3_K_M; this entry is pinned to the last revision that still has Q4_K_M."
+    }
+  ]
+}

@@ -40,6 +40,11 @@ export function loadMonaco(): Promise<MonacoNS> {
       getWorker: () => new EditorWorker(),
     };
     await import('./core');
+    // Ghost text (Smart Completion) needs Monaco's inline-completions contribution, which the slim core leaves out (D15). It must exist
+    // before the first editor is created, so it is loaded here — only while the feature is switched on (defaults: on).
+    const { useSettings } = await import('@/state/settings.store');
+    const v = useSettings.getState().values;
+    if (v['smart.enabled'] !== false && v['smart.ghostText'] !== false) await import('@/features/smartcomplete/ghost/monacoContribution');
     const monaco = (await import('monaco-editor/editor/editor.api.js')) as MonacoNS;
     // Dynamic: these modules import Monaco statically (language definitions) and must stay in the lazy chunk.
     const [{ registerLanguages }, { defineThemes }] = await Promise.all([import('../languages/registerLanguages'), import('./themes')]);
