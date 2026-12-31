@@ -253,13 +253,36 @@ Pure: `guard` · `diff` · `changes` · `textEdits` · `session` (per-turn overl
 **Exact next step:** the last agent runs CI (Windows build), then tries Edit, Agent, Apply and Ctrl+I in the app with a
 real provider and Roslyn.
 
-## Agent 6 — usage report and settings (in progress)
+## Agent 6 — usage report and settings (done; user guide in README.md, Persian)
 
 - [x] Core: manual caps, provider order, master switch, temperature / token defaults, conversation id in the ledger
-- [ ] Usage maths (remaining / reset / Unknown / source labels), CSV and settings export without keys, tests
+- [x] Usage maths (remaining / reset / Unknown / source labels), CSV and settings export without keys, tests
 - [x] Rust: `ai_data_delete`, `conversation` field
 - [x] Settings pages `AI ▸ Providers`, `AI ▸ Usage`, `AI ▸ General`
 - [x] Status bar indicator
-- [ ] Persian `docs/ai-chat/README.md`
+- [x] Persian `docs/ai-chat/README.md`
 
-**Exact next step:** tests for the usage maths and exports, review, Persian README, contracts.
+### Code map
+`features/ai/general.ts` (settings, always loaded) · `usage/summary.ts` (pure maths) · `usage/export.ts` (CSV, settings file) ·
+`usage/publish.ts` + `status.ts` + `StatusWidget.tsx` (status bar; the widget is registered in `features/ai/register.ts`) ·
+`settings/{General,Providers,Usage}Page.tsx` (lazy).
+
+### Contracts
+* Command `ai_data_delete` (no arguments): cancels `http:` jobs, stops Xray, removes `data/ai/{chats,usage}`,
+  `data/ai/{providers,network}.json` and `data/secrets/`. Models and tools stay. `src-tauri/src/ai/userdata.rs`.
+  TS: `deleteAllAiData()` in `chat/services.ts` (stops and closes the router first). **Only AI may use `data/secrets/`.**
+* `UsageRecord.conversation?` = `conversationKey()` hash (≤ 16 chars). Old lines without it still load.
+* `providers.json`: `order: [providerId]` (top level; absent = model ranking only) and `cap: {rpm,rph,rpd,tpm,tpd}` per
+  provider (wins over `limits` / `modelLimits`). Rust passes both through unchanged.
+* `RouterOptions`: `enabled()`, `defaults()`, `onRequest()`; `router.close()`, `quotaState()`, `forgetSticky()`.
+* Settings: `ai.enabled`, `ai.chat.{defaultMode,temperature,maxTokens,autoContext,dotnetKnowledge,history}`.
+* Settings file: `{kind:'kekenik-ai-settings', version:1, user, preferences}`, built from a field whitelist. Import
+  switches off providers that were not accepted or whose address changes (their consent is removed).
+
+### Behaviour to know
+* `history: off` keeps chats in memory only; retention prunes a project's chats when its list is loaded.
+* "Failovers" = a failed request followed, in the same conversation within 5 min, by another model.
+* Header quota rows are dropped once their reset has passed (or after 1 h without a reset header).
+* The Connection Doctor (user started) still works with the master switch off.
+
+@@VERIFY@@
