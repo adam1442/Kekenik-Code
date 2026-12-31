@@ -17,6 +17,7 @@
 //! Everything except `commands` is free of Tauri types and unit-tested.
 #![allow(dead_code)]
 
+pub mod chats;
 pub mod commands;
 pub mod dirs;
 pub mod failure;
