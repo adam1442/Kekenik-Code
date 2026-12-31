@@ -23,6 +23,11 @@ on:
 permissions:
   contents: write
 
+# One release at a time: two runs would race for the version commit and the tag.
+concurrency:
+  group: release-windows-portable
+  cancel-in-progress: false
+
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
@@ -40,12 +45,31 @@ jobs:
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $v = $env:RELEASE_VERSION
           if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Invalid version '$v' (expected 1.2.3 or 1.2.3-preview.1)" }
           # One script stamps every place the version lives (version.ts, package.json + lock, tauri.conf.json, Cargo.toml + lock) so they cannot drift.
           node scripts/set-version.mjs $v
           if ($LASTEXITCODE -ne 0) { throw "set-version failed" }
+          node scripts/set-version.mjs --check $v
+          if ($LASTEXITCODE -ne 0) { throw "the version in the source does not match '$v'" }
+          # Fail before the long build if this version was already used.
+          git ls-remote --exit-code --tags origin "refs/tags/v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "tag v$v already exists - choose a new version (or delete the tag left by a failed run)" }
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "release v$v already exists" }
+          # Commit the version so the build, the tag and the repository all carry the same number.
+          # It is pushed only after the build succeeds (see "Push the version commit and tag").
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/app/version.ts package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "chore(release): v$v"
+            if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
+          }
+          $global:LASTEXITCODE = 0
 
       - uses: actions/setup-node@v4
         with:
@@ -67,10 +91,24 @@ jobs:
         run: node scripts/check-case-collisions.mjs
 
       - name: Stamp build (branch + commit)
-        run: node scripts/stamp-build.mjs
+        shell: pwsh
+        run: |
+          # About must show the version commit that is tagged, not the commit the run started from.
+          $env:GITHUB_SHA = (git rev-parse HEAD)
+          node scripts/stamp-build.mjs
 
       - name: Build
         run: npx tauri build --no-bundle --target x86_64-pc-windows-msvc
+
+      - name: Verify the executable version
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $actual = (Get-Item 'src-tauri/target/x86_64-pc-windows-msvc/release/KekenikCode.exe').VersionInfo.ProductVersion
+          $expected = ($env:RELEASE_VERSION -split '-')[0]
+          if (-not "$actual".StartsWith($expected)) { throw "KekenikCode.exe reports version '$actual', expected '$env:RELEASE_VERSION'" }
+          Write-Host "KekenikCode.exe version: $actual"
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -154,6 +192,23 @@ jobs:
           ./scripts/assert-portable-zip.ps1 -Zip $zip
           "zip=$zip" >> $env:GITHUB_OUTPUT
           "manifest=$(Join-Path $out 'latest.json')" >> $env:GITHUB_OUTPUT
+
+      - name: Push the version commit and tag
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          git tag $tag
+          git push origin "refs/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw "could not push tag $tag" }
+          if ($env:GITHUB_REF_TYPE -eq 'branch') {
+            git push origin "HEAD:refs/heads/$env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::warning::$env:GITHUB_REF_NAME moved during the build; the version commit is only on tag $tag. Merge the tag into the branch."
+            }
+          }
+          $global:LASTEXITCODE = 0
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

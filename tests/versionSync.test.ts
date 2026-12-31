@@ -30,7 +30,10 @@ describe('one app version everywhere (L-01)', () => {
   });
 
   it('the release workflow stamps through scripts/set-version.mjs', () => {
-    expect(read('.github/workflows/release-windows-portable.yml')).toContain('node scripts/set-version.mjs');
+    const workflow = read('.github/workflows/release-windows-portable.yml');
+    expect(workflow).toContain('node scripts/set-version.mjs');
+    expect(workflow).toContain('node scripts/set-version.mjs --check $v');
+    expect(workflow).toContain('git commit -m "chore(release): v$v"');
   });
 
   it('stampVersion writes every file (and only the app version) and rejects a bad version', () => {

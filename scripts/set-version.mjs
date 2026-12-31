@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stamps one version into every place the app version lives (L-01):
 //   src/app/version.ts, package.json, package-lock.json, src-tauri/tauri.conf.json, src-tauri/Cargo.toml, src-tauri/Cargo.lock.
-// Used by the release workflow: `node scripts/set-version.mjs 1.2.3`. `--check` only verifies that they all agree.
+// Used by the release workflow: `node scripts/set-version.mjs 1.2.3`. `--check [version]` only verifies that they all agree (and equal `version`).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -51,13 +51,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const arg = process.argv[2];
   if (!arg) {
-    console.error('usage: node scripts/set-version.mjs <version> | --check');
+    console.error('usage: node scripts/set-version.mjs <version> | --check [version]');
     process.exit(2);
   }
   if (arg === '--check') {
     const v = readVersions(root);
     console.log(v);
-    process.exit(new Set(Object.values(v)).size === 1 ? 0 : 1);
+    const expected = process.argv[3];
+    const same = new Set(Object.values(v)).size === 1;
+    process.exit(same && (!expected || Object.values(v)[0] === expected) ? 0 : 1);
   }
   console.log(`version ${arg}: ${stampVersion(root, arg).join(', ') || 'already up to date'}`);
 }
