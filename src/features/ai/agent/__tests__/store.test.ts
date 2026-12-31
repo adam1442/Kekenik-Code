@@ -114,4 +114,11 @@ describe('edit and agent turns in the chat', () => {
     await expect(planApply(t.agent, { ...request, code: 'x', pathHint: '../../evil.cs' })).rejects.toThrow(/outside/);
     expect(t.files['a.cs']).toContain('int x');
   });
+
+  it('leaves no step waiting after a restart', async () => {
+    const t = setup([say('ok')]);
+    await t.storage.save('no-workspace', { version: 1, id: 'old', title: 't', createdAt: 1, updatedAt: 1, model: 'auto', messages: [{ id: 'm', role: 'assistant', content: '', at: 1, status: 'streaming', steps: [{ id: '0-0', tool: 'run_build', title: 'Run', status: 'waiting' }] }] });
+    await t.store.getState().open('old');
+    expect(t.last().steps![0]!.status).toBe('denied');
+  });
 });

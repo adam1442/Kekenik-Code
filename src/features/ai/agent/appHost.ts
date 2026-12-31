@@ -16,6 +16,7 @@ import { appHost as refs } from '../refs/host';
 import { insideRoot } from '../refs/resolve';
 import type { ChangeIo, FileOp } from './changes';
 import type { AgentDeps } from './deps';
+import { guardPath } from './guard';
 import { toLf, toTextEdits } from './diff';
 import { styleNotes } from './styleNotes';
 import type { ToolHost } from './tools';
@@ -101,6 +102,8 @@ const io: ChangeIo = {
     return text === null ? null : toLf(text);
   },
   async apply(ops: FileOp[]) {
+    // Checked again at write time: a link may have been swapped since the proposal (or the chat file edited).
+    for (const op of ops) if ((await guardPath(host, op.path, true)).toLowerCase() !== op.path.toLowerCase()) throw new Error(`${op.path} is not a plain workspace path.`);
     const changes: NonNullable<WorkspaceEdit['documentChanges']> = [];
     let opened = 0;
     for (const op of ops) {
@@ -114,6 +117,8 @@ const io: ChangeIo = {
     }
     const r = await applyWorkspaceEdit({ documentChanges: changes }, { label: 'AI changes', verb: 'Applied', toast: false });
     if (!r.applied) throw new Error(r.failureReason ?? 'The change could not be applied.');
+    // A reverted new file must not stay behind as a deleted tab.
+    for (const op of ops) if (op.after === null && !getDocState(absolute(op.path))?.dirty) await EditorService.closeTab(absolute(op.path));
     const created = ops.find((o) => o.before === null);
     if (created) await EditorService.openFile(absolute(created.path));
   },

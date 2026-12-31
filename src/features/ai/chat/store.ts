@@ -11,10 +11,13 @@ import type { Collected } from '../refs/resolve';
 import type { ChatAttachment, ChatDoc, ChatMode, ChatMsg, ChatStorage, ChatSummary } from './types';
 import { accept, reject, revert, summary, type ChangeSet, type Selection } from '../agent/changes';
 import type { AgentDeps } from '../agent/deps';
+import type { AgentStep } from '../agent/loop';
 import { runTurn } from '../agent/turn';
 import { redact } from '../security/secrets';
 
 export const MAX_FIX_ROUNDS = 2;
+/** A finished turn has no step left that runs or waits for an answer. */
+const closeSteps = (steps: AgentStep[]): AgentStep[] => steps.map((x) => (x.status === 'waiting' || x.status === 'running' ? { ...x, status: 'denied' } : x));
 export type ChangeAction = 'accept' | 'reject' | 'revert';
 
 export const FLUSH_MS = 60;
@@ -205,6 +208,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         if (finished) return writes;
         finished = true;
         msg = { ...msg, ...patch };
+        if (msg.steps) msg = { ...msg, steps: closeSteps(msg.steps) };
         publish();
         if (ctl === my) { ctl = null; halt = null; set({ streaming: null }); }
         return save(workspace, doc);
@@ -213,8 +217,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
       halt = () => {
         my.abort();
         approvals.clear();
-        const steps = msg.steps?.map((x) => (x.status === 'waiting' || x.status === 'running' ? { ...x, status: 'denied' as const } : x));
-        void finish({ status: 'cancelled', ...(steps ? { steps } : {}) });
+        void finish({ status: 'cancelled' });
       };
       set({ doc, streaming: { chatId: doc.id, messageId: msg.id }, error: null });
       void save(workspace, doc);
@@ -423,7 +426,7 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
           const doc = await deps.storage.load(workspace, id);
           if (!doc || !Array.isArray(doc.messages)) throw new Error('the file is missing or damaged');
           // An answer that was still streaming when the app closed.
-          const messages = doc.messages.map((m) => (m.status === 'streaming' ? { ...m, status: 'cancelled' as const } : m));
+          const messages = doc.messages.map((m) => (m.status === 'streaming' ? { ...m, status: 'cancelled' as const, ...(m.steps ? { steps: closeSteps(m.steps) } : {}) } : m));
           if (get().workspace === workspace) set({ doc: { ...doc, messages }, attachments: [], error: null });
         } catch (e) {
           fail('The chat could not be opened')(e);
