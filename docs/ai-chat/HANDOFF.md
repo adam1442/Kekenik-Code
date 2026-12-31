@@ -11,7 +11,16 @@ The whole app's Rust has **not** been compiled yet (see "Verification").
 - [x] Tests with a fake HTTP server
 - [x] Docs, THIRD-PARTY.md, EXTENDING.md
 
-**Exact next step (agent 2):** build the chat panel on `createRemoteAi()` (lazy import). Nothing is wired into the UI or `startAi` yet.
+## Agent 2 — network, proxy, Built-in Xray, Connection Doctor (in progress)
+
+- [x] Audit existing `src/features/ai/` & `src-tauri/src/ai/`, pin official `XTLS/Xray-core` (`v26.12.31`, `Xray-windows-64.zip`, SHA-256 verified)
+- [ ] TS core (`src/features/ai/network/`): Xray URI/subscription/JSON parser & log sanitizer, smart routing rules (`Auto` / `Always proxy` / `Never`, Direct → Proxy fallback), Connection Doctor classifier & fix guidance, `AutoRouter` integration
+- [ ] Rust core (`src-tauri/src/ai/network/`): `NetworkConfig` + DPAPI manual proxy auth, pure-Rust RFC 1928/1929 SOCKS5h remote-DNS bridge for `ureq`, pinned Xray manifest + download + manual ZIP import, Xray URI/JSON parser + config generator (loopback `127.0.0.1:<free_port>` only), DPAPI profile store, Job-Object/no-window `XrayManager` (start/stop/latency test/sanitized logs, never touches system proxy or registry), Connection Doctor probes, Tauri commands
+- [ ] Lazy Settings page `AI ▸ Network` (`src/features/ai/network/AiNetworkPage.tsx`) with Direct / System / Manual HTTP & SOCKS5 (`127.0.0.1:10808` default) / Built-in Xray, per-provider routing policy table, and Connection Doctor table (per-provider & Test All)
+- [ ] Tests: parser (all schemes + malformed/unsupported), routing decisions + fallback, Doctor modes, UI component + lazy-load verification (`tsc --noEmit` & `vitest run` green)
+- [ ] Docs: finalize `HANDOFF.md` contracts, update `PROVIDERS.md` (SOCKS5 remote DNS)
+
+**Exact next step:** implement TypeScript core (`src/features/ai/network/types.ts`, `xrayParser.ts`, `routing.ts`, `doctor.ts`) and integrate smart routing into `src/features/ai/remote/`.
 
 ## How to use (TypeScript)
 
