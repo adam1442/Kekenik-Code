@@ -305,8 +305,12 @@ with the provider's own dashboard, try Delete all AI data.
 - [x] Review: offline (one fix), failover, Persian, ghost text
 - [x] CI: non-blocking smoke test of keyless providers (`scripts/ai-keyless-smoke.mjs`)
 - [x] `docs/WINDOWS_TEST_CHECKLIST.md` (Persian)
-- [ ] `ci-check.yml` green on the final commit (first run, 933eb30: all jobs green)
-- [ ] `build-windows-portable.yml` green on the same commit; artifact checked
+- [x] `ci-check.yml` green, all 9 jobs, on 3e5c682: https://github.com/adam1442/Kekenik-Code/actions/runs/53042748909
+- [x] `build-windows-portable.yml` green on 3e5c682: https://github.com/adam1442/Kekenik-Code/actions/runs/53044499800
+      artifact `KekenikCode-portable-win10-x64` (14 days, until 2027-01-14); ZIP contents checked, no keys or AI data inside
+
+The commit that records these links changes this file only; the built and tested code is 3e5c682.
+CI on 3e5c682 also ran both real-Xray tests on Windows (install, no window, SOCKS by name, stop leaves no process).
 
 ### Review results (code reading and automated tests; nothing was run by hand on Windows)
 * No real key or token in the branch history (only fake test values). Logs carry provider ids only; no key getter.
