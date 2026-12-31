@@ -155,15 +155,14 @@ pub fn key_holder<'a>(merged: &'a Value, id: &str, origin: &str, has_key: impl F
         .find(|other| *other != id && has_key(other) && target(merged, other).is_ok_and(|t| t.origin == origin))
 }
 
-/// The user's proxy (`http://host:port`, `socks5://host:port`, or `socks5h://host:port`).
+/// The user's proxy (`http://host:port`). SOCKS needs an HTTP client feature that is not built in.
 pub fn proxy_url(merged: &Value) -> Result<Option<String>, String> {
     let p = merged.get("proxy").and_then(Value::as_str).unwrap_or("").trim();
     if p.is_empty() {
         return Ok(None);
     }
-    let lower = p.to_ascii_lowercase();
-    if p.contains("://") && !lower.starts_with("http://") && !lower.starts_with("socks5://") && !lower.starts_with("socks5h://") {
-        return Err("only http://, socks5://, and socks5h:// proxies are supported".into());
+    if p.contains("://") && !p.to_ascii_lowercase().starts_with("http://") {
+        return Err("only an http:// proxy is supported (most clients offer a mixed or HTTP port)".into());
     }
     Ok(Some(if p.contains("://") { p.to_string() } else { format!("http://{p}") }))
 }

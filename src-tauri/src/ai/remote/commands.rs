@@ -183,44 +183,14 @@ fn prepare_request(st: &AiState, r: &HttpRequest, cancel: &std::sync::atomic::At
     }
     let target = config::target(&catalog, &r.provider_id)?;
     let key = secrets::key_for(&f.secrets, &r.provider_id, &target.origin)?;
-    let net_cfg = st.network_config();
-    let policy = net_cfg.provider_policies.get(&r.provider_id).copied().unwrap_or_default();
-    let resolve_proxy = || -> Result<Route, String> {
-        if let Some(ep) = st.ensure_active_proxy_endpoint()? {
-            return Ok(Route::Proxy(ep));
-        }
-        if let Some(raw) = config::proxy_url(&catalog)? {
-            return Ok(Route::Proxy(super::super::network::config::parse_proxy_url(&raw)?));
-        }
-        if net_cfg.mode == super::super::network::config::NetworkMode::Xray {
-            return Err("Built-in Xray is selected in Settings > AI > Network, but it is not running. Start it or switch proxy mode.".into());
-        }
-        Ok(Route::System)
-    };
     let route = match r.route.as_deref() {
         Some("direct") => Route::Direct,
-        Some("proxy") => {
-            if policy == super::super::network::config::ProviderProxyPolicy::Never {
-                Route::Direct
-            } else {
-                resolve_proxy()?
-            }
-        }
-        _ => match net_cfg.mode {
-            super::super::network::config::NetworkMode::Direct => Route::Direct,
-            super::super::network::config::NetworkMode::System => Route::System,
-            super::super::network::config::NetworkMode::Manual | super::super::network::config::NetworkMode::Xray => {
-                if policy == super::super::network::config::ProviderProxyPolicy::Always {
-                    resolve_proxy()?
-                } else {
-                    Route::Direct
-                }
-            }
-        },
+        Some("proxy") => config::proxy_url(&catalog)?.map(Route::Proxy).unwrap_or(Route::System),
+        _ => Route::System,
     };
     // A server on this machine or LAN is never reached through a proxy.
     let route = if target.origin.starts_with("http://") { Route::Direct } else { route };
-    Ok(Request { url: format!("{}{path}", target.base_url), body, key, route, connect_timeout: None, read_timeout: None })
+    Ok(Request { url: format!("{}{path}", target.base_url), body, key, route })
 }
 
 /// Returns at once; the answer arrives as `ai://remote` events carrying `requestId`.

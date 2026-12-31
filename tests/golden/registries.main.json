@@ -1,18 +1,6 @@
 {
   "actions": [
     {
-      "id": "ai.network.open",
-      "title": "AI Network Settings…",
-      "category": "Tools",
-      "aliases": [
-        "proxy",
-        "v2ray",
-        "xray",
-        "connection doctor",
-        "ai proxy"
-      ]
-    },
-    {
       "id": "app.about",
       "title": "About",
       "category": "Help",
@@ -15228,32 +15216,6 @@
         "experimental",
         "profiler",
         "log level"
-      ]
-    },
-    {
-      "path": [
-        "AI",
-        "Network"
-      ],
-      "title": "Network",
-      "keywords": [
-        "ai",
-        "proxy",
-        "socks5",
-        "http",
-        "v2ray",
-        "v2rayn",
-        "xray",
-        "vless",
-        "vmess",
-        "trojan",
-        "shadowsocks",
-        "subscription",
-        "doctor",
-        "connection",
-        "403",
-        "vpn",
-        "reality"
       ]
     },
     {

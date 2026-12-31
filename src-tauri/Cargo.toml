@@ -30,7 +30,7 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macr
 base64 = "0.22"
 notify = { version = "9", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
-ureq = { version = "2", features = ["socks-proxy"] }
+ureq = "2"
 log = { version = "0.4", features = ["std"] }
 # --- AGENT 09B ---
 portable-pty = "0.9"                       # ConPTY (native terminal)

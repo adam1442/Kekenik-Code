@@ -11,21 +11,7 @@ The whole app's Rust has **not** been compiled yet (see "Verification").
 - [x] Tests with a fake HTTP server
 - [x] Docs, THIRD-PARTY.md, EXTENDING.md
 
-## Agent 2 — network, proxy, Built-in Xray, Connection Doctor (in progress)
-
-- [x] Audit existing `src/features/ai/` & `src-tauri/src/ai/`, pin official `XTLS/Xray-core` (`v26.12.31`, `Xray-windows-64.zip`, SHA-256 verified)
-- [x] TS core (`src/features/ai/network/`): Xray URI/subscription/JSON parser & log sanitizer, smart routing rules (`Auto` / `Always proxy` / `Never`, Direct → Proxy fallback), Connection Doctor classifier & fix guidance, `AutoRouter` integration
-- [ ] Rust core (`src-tauri/src/ai/network/`): `NetworkConfig` + DPAPI manual proxy auth, pure-Rust RFC 1928/1929 SOCKS5h remote-DNS bridge for `ureq`, pinned Xray manifest + download + manual ZIP import, Xray URI/JSON parser + config generator (loopback `127.0.0.1:<free_port>` only), DPAPI profile store, Job-Object/no-window `XrayManager` (start/stop/latency test/sanitized logs, never touches system proxy or registry), Connection Doctor probes, Tauri commands
-- [x] **(done by a third agent-2 session: `AiNetworkPage.tsx`, `tauriNetworkBackend.ts`, `doctorRunner.ts`, tests, NETWORK.md; TS side complete)** Lazy Settings page `AI ▸ Network` (`src/features/ai/network/AiNetworkPage.tsx`) with Direct / System / Manual HTTP & SOCKS5 (`127.0.0.1:10808` default) / Built-in Xray, per-provider routing policy table, and Connection Doctor table (per-provider & Test All)
-- [ ] Tests: parser (all schemes + malformed/unsupported), routing decisions + fallback, Doctor modes, UI component + lazy-load verification (`tsc --noEmit` & `vitest run` green)
-- [ ] Docs: finalize `HANDOFF.md` contracts, update `PROVIDERS.md` (SOCKS5 remote DNS)
-
-**Third session (UI + adapter), claimed:** `AiNetworkPage.tsx`, `register.ts` (settings page, top-level `AI`), `tauriNetworkBackend.ts`
-(implements `NetworkBackend` over the commands in `docs/ai-chat/NETWORK.md`, runs the Doctor with `ai_net_probe` + `classifyProbe`),
-`doctorRunner.ts`, UI tests, `NETWORK.md`, EXTENDING.md (DPAPI replaces Credential Manager), THIRD-PARTY.md (Xray-core), README-portable.
-**Rust is NOT claimed** (`src-tauri/src/ai/network/`, Cargo `socks-proxy` + Cargo.lock): the first session owns it. Command names for it: `docs/ai-chat/NETWORK.md`.
-
-**(historic) next step was:** implement TypeScript core (`src/features/ai/network/types.ts`, `xrayParser.ts`, `routing.ts`, `doctor.ts`) and integrate smart routing into `src/features/ai/remote/`.
+**Exact next step (agent 2):** build the chat panel on `createRemoteAi()` (lazy import). Nothing is wired into the UI or `startAi` yet.
 
 ## How to use (TypeScript)
 
@@ -103,8 +89,3 @@ Files: `data/ai/providers.json`, `data/secrets/<id>.key`, `data/ai/usage/request
 * Rust: `src/ai/remote/*` was compiled, unit-tested (12 tests) and clippy-checked on Linux in a throw-away harness with a
   stubbed `tauri`; `secrets.rs` type-checked for `x86_64-pc-windows-gnu`. **Not** verified: compilation inside the real app
   (Tauri macros, the new `AiState` methods in `commands.rs`), DPAPI at run time, chat with a real llama-server, proxy use.
-
-## Open blocker (verification session) — must be fixed before agent 2 is done
-- [ ] `buildXrayRuntimeConfig` (and any Rust copy of it) emits shapes the pinned Xray v26.12.31 refuses (`vnext` / `servers`,
-      `allowInsecure`, VLESS without TLS). Details and the accepted shapes: `docs/ai-chat/REVIEW-agent2.md`.
-      Re-check the built configs with `xray run -test` afterwards.

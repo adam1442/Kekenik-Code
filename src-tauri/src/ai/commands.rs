@@ -17,8 +17,6 @@ use super::hash::CANCELLED;
 use super::infill::{build_completion_body, build_infill_body, infill_unsupported, parse_piece, InfillParams};
 use super::localhttp::{self, Flow, SseParser};
 use super::manifest::{self, Catalog, FimMode, ModelEntry};
-use super::network::config::{self as net_config, NetworkConfig, NetworkMode, ProxyEndpoint};
-use super::network::xray_process::XrayManager;
 use super::provision::{self, EngineStatus, LocalModel, ModelStatus, Progress};
 use super::server::{Conn, Emit, Launch, ServerConfig, ServerManager, ServerStatus};
 use super::{gguf, sys};
@@ -37,7 +35,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct AiState {
     dirs: AiDirs,
     server: ServerManager,
-    xray: XrayManager,
     jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     progress: Mutex<HashMap<String, Progress>>,
 }
@@ -46,16 +43,7 @@ impl AiState {
     pub fn new(app: AppHandle, paths: &AppPaths) -> Self {
         let a = app.clone();
         let emit: Emit = Arc::new(move |s: &ServerStatus| events::emit_json(&a, SERVER_EVENT, s));
-        let a2 = app.clone();
-        let xray_emit: Arc<dyn Fn(&super::network::xray_process::XrayStatus) + Send + Sync> =
-            Arc::new(move |s: &super::network::xray_process::XrayStatus| events::emit_json(&a2, super::network::commands::XRAY_STATUS_EVENT, s));
-        AiState {
-            dirs: AiDirs::from_paths(paths),
-            server: ServerManager::new(emit),
-            xray: XrayManager::new(xray_emit),
-            jobs: Mutex::new(HashMap::new()),
-            progress: Mutex::new(HashMap::new()),
-        }
+        AiState { dirs: AiDirs::from_paths(paths), server: ServerManager::new(emit), jobs: Mutex::new(HashMap::new()), progress: Mutex::new(HashMap::new()) }
     }
 
     fn publish(&self, app: &AppHandle, p: Progress) {
@@ -70,13 +58,12 @@ impl AiState {
         events::emit_json(app, DOWNLOAD_EVENT, &p);
     }
 
-    /// Application exit: cancel downloads / requests and make sure no model or Xray process survives.
+    /// Application exit: cancel downloads / requests and make sure no model process survives.
     pub fn shutdown_blocking(&self) {
         for f in lock(&self.jobs).values() {
             f.store(true, Ordering::Release);
         }
         self.server.shutdown_blocking();
-        self.xray.shutdown_blocking();
     }
 }
 
@@ -85,66 +72,6 @@ type St<'a> = State<'a, Arc<AiState>>;
 impl AiState {
     pub(crate) fn dirs(&self) -> &AiDirs {
         &self.dirs
-    }
-
-    pub(crate) fn server(&self) -> &ServerManager {
-        &self.server
-    }
-
-    pub(crate) fn xray(&self) -> &XrayManager {
-        &self.xray
-    }
-
-    pub(crate) fn network_config(&self) -> NetworkConfig {
-        net_config::read_config(&self.dirs.data.join("ai").join("network.json")).unwrap_or_default()
-    }
-
-    /// Resolves the active explicit proxy endpoint (Manual HTTP/SOCKS5, running Built-in Xray, or legacy `providers.json` proxy).
-    /// When `mode == Xray` and `xray_auto_start` is enabled with an active profile, starts Built-in Xray on demand.
-    /// Returns `Ok(None)` when mode is `Direct`, `System`, or `Xray` not started (and auto-start is off).
-    pub(crate) fn ensure_active_proxy_endpoint(&self) -> Result<Option<ProxyEndpoint>, String> {
-        let cfg = self.network_config();
-        match cfg.mode {
-            NetworkMode::Direct => Ok(None),
-            NetworkMode::System => Ok(None),
-            NetworkMode::Xray => {
-                if let Some(port) = self.xray.active_port() {
-                    return Ok(Some(ProxyEndpoint::Http(format!("http://127.0.0.1:{port}"))));
-                }
-                if cfg.xray_auto_start && cfg!(windows) {
-                    if let Some(pid) = cfg.xray_active_profile.as_deref() {
-                        if let (Ok(profile), Ok(exe)) = (
-                            super::network::xray_store::load_profile_secret(&self.dirs, pid),
-                            super::network::xray_store::xray_exe(&self.dirs),
-                        ) {
-                            let started = self.xray.start(pid, &profile, &exe, &self.dirs.xray_cache())?;
-                            if let Some(port) = started.port {
-                                return Ok(Some(ProxyEndpoint::Http(format!("http://127.0.0.1:{port}"))));
-                            }
-                        }
-                    }
-                }
-                Ok(None)
-            }
-            NetworkMode::Manual => {
-                let (host, port) = net_config::validate_host_port(&cfg.manual_host, cfg.manual_port)?;
-                match cfg.manual_kind {
-                    super::network::config::ManualProxyKind::Http => {
-                        let host_fmt = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host };
-                        Ok(Some(ProxyEndpoint::Http(format!("http://{host_fmt}:{port}"))))
-                    }
-                    super::network::config::ManualProxyKind::Socks5 => {
-                        let auth = net_config::load_manual_auth(&self.dirs.secrets()).ok().flatten();
-                        Ok(Some(ProxyEndpoint::Socks5 {
-                            host,
-                            port,
-                            username: auth.as_ref().map(|a| a.username.clone()),
-                            password: auth.as_ref().map(|a| a.password.clone()),
-                        }))
-                    }
-                }
-            }
-        }
     }
 
     /// A cancel flag under `key`, registered with the other jobs so that application exit cancels it too.

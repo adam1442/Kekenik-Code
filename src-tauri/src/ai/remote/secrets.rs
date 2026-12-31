@@ -19,13 +19,11 @@ fn file(dir: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{id}.key")))
 }
 
-pub(crate) mod dpapi {
-    #[cfg(windows)]
+#[cfg(windows)]
+mod dpapi {
     use windows_sys::Win32::Foundation::LocalFree;
-    #[cfg(windows)]
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 
-    #[cfg(windows)]
     fn run(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
         let len = u32::try_from(input.len()).map_err(|_| "secret too large".to_string())?;
         let data = CRYPT_INTEGER_BLOB { cbData: len, pbData: input.as_ptr() as *mut u8 };
@@ -46,23 +44,22 @@ pub(crate) mod dpapi {
             Ok(result)
         }
     }
-    pub(crate) fn protect(d: &[u8]) -> Result<Vec<u8>, String> {
-        #[cfg(windows)]
-        { run(d, true) }
-        #[cfg(not(windows))]
-        {
-            let _ = d;
-            Err("saving secrets needs Windows data protection (DPAPI)".into())
-        }
+    pub fn protect(d: &[u8]) -> Result<Vec<u8>, String> {
+        run(d, true)
     }
-    pub(crate) fn unprotect(d: &[u8]) -> Result<Vec<u8>, String> {
-        #[cfg(windows)]
-        { run(d, false) }
-        #[cfg(not(windows))]
-        {
-            let _ = d;
-            Err("reading secrets needs Windows data protection (DPAPI)".into())
-        }
+    pub fn unprotect(d: &[u8]) -> Result<Vec<u8>, String> {
+        run(d, false)
+    }
+}
+
+/// No plain-text fallback: where DPAPI does not exist, keys cannot be saved.
+#[cfg(not(windows))]
+mod dpapi {
+    pub fn protect(_: &[u8]) -> Result<Vec<u8>, String> {
+        Err("saving API keys needs Windows data protection".into())
+    }
+    pub fn unprotect(_: &[u8]) -> Result<Vec<u8>, String> {
+        Err("reading API keys needs Windows data protection".into())
     }
 }
 

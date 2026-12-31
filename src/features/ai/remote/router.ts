@@ -3,7 +3,6 @@
  * Ported from rayegan `router.js` (MIT, see THIRD-PARTY.md), extended to streaming, tools, cancel and a usage ledger.
  */
 import { AiError, type AiChunk, type ChatMessage, type ChatRequest } from '../types';
-import { decideInitialRoute, PROXY_STICKY_TTL_MS, shouldClearProxyStickiness, shouldFallbackToProxy, shouldRememberProxy } from '../network/routing';
 import { candidatesOf, orderChain, parseModels } from './catalog';
 import { emptyQuota, Quota, type FailureInfo, type QuotaState, type Ticket } from './quota';
 import { Assembler, estimateTokens, toWireBody } from './stream';
@@ -12,7 +11,7 @@ import type { Candidate, ModelInfo, ProviderDef, RemoteBackend, RemoteConfig, Ro
 const MODELS_TTL = 6 * 60 * 60 * 1000;
 const STICKY_TTL = 2 * 60 * 60 * 1000;
 const STICKY_MAX = 200;
-const PROXY_TTL = PROXY_STICKY_TTL_MS;
+const PROXY_TTL = 6 * 60 * 60 * 1000;
 
 export interface RouterOptions {
   now?: () => number;
@@ -125,33 +124,17 @@ export class AutoRouter {
 
   // ------------------------------------------------------------------------------------------ discovery
 
-  private async hasProxy(cfg: RemoteConfig): Promise<boolean> {
-    if (cfg.catalog.proxy) return true;
-    if (!this.backend.hasActiveProxy) return false;
-    try { return await this.backend.hasActiveProxy(); } catch { return false; }
-  }
-
-  private routeFor(def: ProviderDef, hasProxy: boolean): Route {
+  private routeFor(provider: string, hasProxy: boolean): Route {
     if (!hasProxy) return 'system';
-    return decideInitialRoute({
-      providerId: def.id,
-      policy: def.proxyPolicy,
-      isLocal: def.id === 'local',
-      baseUrl: def.baseUrl,
-      legacyProxyUrl: hasProxy ? (def.baseUrl ?? 'proxy') : undefined,
-      proxiedUntil: this.saved.proxied[def.id] ?? 0,
-      now: this.now(),
-    });
+    return (this.saved.proxied[provider] ?? 0) > this.now() ? 'proxy' : 'direct';
   }
 
-  private async getModels(providerId: string, route: Route, signal: AbortSignal): Promise<{ status: number; body: string; error: string; timedOut?: boolean }> {
+  private async getModels(providerId: string, route: Route, signal: AbortSignal): Promise<{ status: number; body: string; error: string }> {
     const ctl = new AbortController();
-    let timedOut = false;
     const abort = () => ctl.abort();
-    const onTimeout = () => { timedOut = true; ctl.abort(); };
     signal.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(onTimeout, this.opts.modelsMs ?? 20_000);
-    const out = { status: 0, body: '', error: '', timedOut: false };
+    const timer = setTimeout(abort, this.opts.modelsMs ?? 20_000);
+    const out = { status: 0, body: '', error: '' };
     try {
       for await (const e of this.backend.request({ providerId, kind: 'models', route }, ctl.signal)) {
         if (e.kind === 'response') out.status = e.status;
@@ -162,37 +145,23 @@ export class AutoRouter {
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
     }
-    out.timedOut = timedOut;
     return out;
   }
 
   private async fetchModels(def: ProviderDef, exclude: string[], hasProxy: boolean, signal: AbortSignal): Promise<ModelInfo[]> {
-    let route = this.routeFor(def, hasProxy);
+    let route = this.routeFor(def.id, hasProxy);
     let r = await this.getModels(def.id, route, signal);
-    if (
-      shouldFallbackToProxy({
-        providerId: def.id,
-        policy: def.proxyPolicy,
-        isLocal: def.id === 'local',
-        baseUrl: def.baseUrl,
-        legacyProxyUrl: hasProxy ? (def.baseUrl ?? 'proxy') : undefined,
-        currentRoute: route,
-        status: r.status || undefined,
-        networkError: r.status === 0,
-        timedOut: r.timedOut,
-        signalAborted: signal.aborted,
-      })
-    ) {
+    if (route === 'direct' && (r.status === 403 || r.status === 0) && !signal.aborted) {
       route = 'proxy';
       r = await this.getModels(def.id, route, signal);
     }
     if (r.status !== 200 || r.error) {
-      if (shouldClearProxyStickiness(route, r.status || undefined)) delete this.saved.proxied[def.id];
+      delete this.saved.proxied[def.id];
       const state = r.status === 401 ? 'bad-key' : r.status === 403 ? 'blocked' : 'unreachable';
       this.status.set(def.id, { state, models: 0, detail: r.error || (r.status ? `GET /models returned ${r.status}` : 'no answer') });
       throw new Error(state);
     }
-    if (route === 'proxy' && shouldRememberProxy(r.status, hasProxy)) this.saved.proxied[def.id] = this.now() + PROXY_TTL;
+    if (route === 'proxy' && hasProxy) this.saved.proxied[def.id] = this.now() + PROXY_TTL;
     return parseModels(def, JSON.parse(r.body), exclude);
   }
 
@@ -295,7 +264,7 @@ export class AutoRouter {
     const requestId = `c${started.toString(36)}-${(++this.seq).toString(36)}`;
     const isLocal = c.provider === 'local';
     const streamUsage = c.def.streamUsage ?? (!c.def.custom && !isLocal && c.provider !== 'mistral');
-    const hasProxy = !isLocal && (await this.hasProxy(cfg));
+    const hasProxy = !!cfg.catalog.proxy && !isLocal;
     const answer = new Assembler();
     let status: number | undefined;
     let headers: Record<string, string> = {};
@@ -327,7 +296,7 @@ export class AutoRouter {
       await this.save();
     };
 
-    let route = isLocal ? 'system' : this.routeFor(c.def, hasProxy);
+    let route = isLocal ? 'system' : this.routeFor(c.provider, hasProxy);
     const ctl = new AbortController();
     const onAbort = () => ctl.abort();
     signal.addEventListener('abort', onAbort, { once: true });
@@ -375,30 +344,17 @@ export class AutoRouter {
           }
         }
         failureText = networkError;
-        if (
-          shouldFallbackToProxy({
-            providerId: c.provider,
-            policy: c.def.proxyPolicy,
-            isLocal,
-            baseUrl: c.def.baseUrl,
-            legacyProxyUrl: hasProxy ? (c.def.baseUrl ?? 'proxy') : undefined,
-            currentRoute: route,
-            status,
-            networkError: status === undefined,
-            timedOut,
-            signalAborted: signal.aborted,
-          })
-        ) {
+        if (route === 'direct' && !signal.aborted && !timedOut && (status === 403 || status === undefined)) {
           route = 'proxy';
           this.saved.proxied[c.provider] = this.now() + PROXY_TTL;
-          status = undefined; headers = {}; body = ''; failureText = ''; timedOut = false;
+          status = undefined; headers = {}; body = ''; failureText = '';
           continue;
         }
         break;
       }
       clearTimeout(timer);
       // Stay on the proxy only while it works.
-      if (shouldClearProxyStickiness(route, status)) delete this.saved.proxied[c.provider];
+      if (route === 'proxy' && status !== 200 && status !== 429) delete this.saved.proxied[c.provider];
 
       if (signal.aborted) {
         if (ticket && status === undefined) this.quota.refund(ticket);
@@ -469,7 +425,7 @@ export class AutoRouter {
     if (!def) throw new AiError('provider-missing', `Unknown provider ${providerId}`);
     // A provider with a fixed list is still asked for /models so that the key and the network are really tested.
     try {
-      const list = await this.fetchModels(def, cfg.catalog.exclude, await this.hasProxy(cfg), signal);
+      const list = await this.fetchModels(def, cfg.catalog.exclude, !!cfg.catalog.proxy, signal);
       const usable = candidatesOf(def, def.discover || (def.custom && !def.models?.length) ? list : (def.models ?? []).map((m) => ({ id: m })), cfg.catalog);
       const s: ProviderStatus = { state: 'ok', models: usable.length };
       this.status.set(providerId, s);
