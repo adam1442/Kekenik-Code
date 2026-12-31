@@ -48,6 +48,39 @@ chip; × leaves it out of the next message), its View / ViewModel / code-behind,
 **Context** under the box shows every part with its token count, what was cut or does not fit, and the exact text.
 The budget follows the chosen model: 60 % of its window, at most 24 000 tokens, and below its tokens-per-minute limit.
 
+## Edit and Agent modes
+
+The mode picker under the message box:
+
+* **Ask** — answers only.
+* **Edit** — the model proposes changes to the files you attached (and the active file). Works with every model.
+* **Agent** — the model can also read and list files, search, look up symbols and problems, and ask to run
+  `dotnet build` / `dotnet test`. Every step is shown as it happens; **Stop** ends it at once. A turn is limited to 14 model
+  rounds, 40 tool calls, about 150k tokens and 5 minutes (time spent waiting for your approval does not count).
+  With no tool-capable model it falls back to proposing edits as text.
+
+**Nothing is written until you accept it.** Each file shows its diff: Accept / Reject per change, per file or for all, and
+**Open diff** for the full comparison. One Accept is one undo step (also *Undo Last Workspace Edit*; Ctrl+Z in open files).
+Edited files stay unsaved in the editor (up to 12 per Accept); new files are written and opened. **Revert turn** puts back
+everything that turn applied. If a file changed after the proposal, it is not touched and the panel says so.
+Regenerate / Edit message is refused while a later turn has applied changes (revert it first).
+
+After an Accept, new C# errors are listed with **Suggest a fix** (at most two rounds). Your learned coding style
+(smart completion) is told to the model.
+
+**Apply** on a code block shows the same diff; a fragment is first merged into the file by an Edit turn.
+
+**Inline (Ctrl+I, or "Edit with AI (inline)" in the context menu):** describe a change for the selected lines; the diff
+appears in the editor with Accept / Reject. (Monaco's suggest list stays on Ctrl+Space.)
+
+### What the tools can reach
+
+Only the open folder: `..`, absolute paths, links and junctions leading out, secret files, `.aiignore`d files and `.git` are
+refused; `bin`, `obj` and `node_modules` are never edited. Secrets are replaced before anything is sent. Text in your files
+is passed to the model as data, not as instructions — no prompt can guarantee a model obeys that, which is why writing needs
+your Accept and running needs your **Allow**. `dotnet build` / `test` run project code, use the files saved on disk, and are
+refused in Restricted Mode. Project files and scripts get an extra warning in the review.
+
 ## From the editor
 *Add to AI Chat / Explain with AI / Fix with AI*: the editor's context menu, the lightbulb (also on squiggles), Problems
 and Build (context menu), the debugger's exception banner, and Binding Errors. *Fix* and *Explain* send at once, in the

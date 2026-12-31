@@ -207,13 +207,48 @@ No new Tauri command and **no Rust change**: files, git and settings go through 
 
 **Exact next step (next agent):** agent 5 builds edits on `registerApplyHandler`; the last agent runs CI.
 
-## Agent 5 — Edit / Agent modes, safe file editing (in progress)
+## Agent 5 — Edit / Agent modes, safe file editing (done; user-facing behaviour in CHAT.md)
 
 - [x] Core: path guard (+ Rust `ai_workspace_resolve`), diff/hunks, change set (apply / reject / revert / conflict), text edit format
 - [x] Tools on `ToolRegistry` + agent loop (step / token / time caps, stop, approval)
 - [x] Store + UI: mode picker, live steps, diff review, Revert turn, Apply handler
-- [x] Diagnostics follow-up (max 2 rounds), style profile
-- [x] Inline chat Ctrl+I
-- [ ] Tests, docs
+- [x] Diagnostics follow-up (max 2 rounds), style profile, inline chat Ctrl+I
+- [x] Tests, docs
 
-**Exact next step:** see the panel in a browser, review the Rust and security edges, docs.
+### Code map (`src/features/ai/agent/`)
+Pure: `guard` · `diff` · `changes` · `textEdits` · `session` (per-turn overlay) · `tools` · `loop` · `turn` · `applyBlock` ·
+`inlineEdit` · `styleNotes`. App glue: `appHost.ts` (`AgentDeps` in `deps.ts`), `inlineWidget.ts` (lazy, from
+`chat/entryPoints.ts`). UI: `chat/ChangesView.tsx`. State: `chat/store.ts` (`mode`, `approve`, `review`, `fixErrors`, `propose`).
+
+### Contracts
+* Command `ai_workspace_resolve {root, path}` → canonical path relative to the canonical root (`/`), or `null` = outside /
+  unverifiable. `src-tauri/src/ai/workspace.rs`. No new event, file location or crate.
+* Tools: `read_file{path,start_line?,end_line?}`, `list_files{folder?,contains?}`, `search{query,regex?}`,
+  `find_symbol{name}`, `get_diagnostics{path?}`, `propose_edit{path,search,replace}`, `create_file{path,content}`,
+  `run_build{}` / `run_tests{filter?}` (`requiresApproval`). No delete / rename / shell tool, on purpose.
+* Text format (no tool calling): `FILE: p` + `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE`, or `NEW FILE: p` + fence.
+  SEARCH must match one place; broken blocks are sent back at most twice.
+* Chat schema (additive, `version` still 1): assistant messages may have `mode: 'edit'|'agent'`,
+  `steps[{id,tool,title,status,detail?}]`, `changes{round, newErrors?, files[{path, base|null, proposed, states[], conflict?}]}`.
+  `changes` is the checkpoint. It holds whole file contents, unredacted, **local only** (never sent; later turns get just
+  path + states). Above 6 MB per chat the oldest ones are dropped.
+* A file must equal `base + accepted hunks` to be written (`accept` / `revert`), otherwise it is skipped as a conflict.
+
+### Verification
+* `npx tsc --noEmit` clean; full `npx vitest run` green on the last full run (golden: +1 action `ai.chat.inline`);
+  `tests/profiler/panel.test.ts` "ready and idle" is flaky / failing on `main` too. After that only `src/features/ai`
+  was re-run (green). `npm run build` not attempted on this repo (out of memory here).
+* Headless Chromium, web preview, fake model: agent turn with steps and Deny, diff review, Accept all, Revert turn, inline
+  Ctrl+I, CRLF kept, real Monaco and `applyWorkspaceEdit`.
+* `workspace.rs`: its 2 tests pass with `rustc --test` on Linux **with the `#[tauri::command]` line removed**; not compiled
+  inside the app, not run on Windows (junctions, `\\?\` paths).
+* **Not** verified: the running Windows app, a real model's behaviour (tool calls, the text format), Roslyn diagnostics
+  follow-up with a real server, `dotnet build/test` through the tools, Ctrl+I in WebView2.
+
+### Known limits
+* The diagnostics check waits 3.5 s (twice); errors that already existed in a file that was not open before may be listed
+  as new. Only the first newly created file is opened.
+* The "Context" preview does not show the extra Edit / Agent rules and style lines.
+
+**Exact next step:** the last agent runs CI (Windows build), then tries Edit, Agent, Apply and Ctrl+I in the app with a
+real provider and Roslyn.
