@@ -97,7 +97,7 @@ function AssistantMessage({ m, chatId, busy, last, actions }: { m: ChatMsg; chat
           </span>
           <button type="button" className="chat-link" onClick={() => void writeClipboard(m.content)}>Copy</button>
           <button type="button" className="chat-link" disabled={busy} onClick={() => actions.regenerate(m.id)}>Regenerate</button>
-          <button type="button" className="chat-link" disabled={busy} aria-haspopup="dialog" onClick={() => setPicking(!picking)}>With another model ▾</button>
+          <button type="button" className="chat-link" disabled={busy} aria-haspopup="dialog" onMouseDown={(e) => e.preventDefault()} onClick={() => setPicking(!picking)}>With another model ▾</button>
         </footer>
       )}
       {picking && <ModelPicker value={m.model ? `${m.model.provider}/${m.model.model}` : 'auto'} onPick={(model) => actions.regenerate(m.id, model)} onClose={() => setPicking(false)} />}

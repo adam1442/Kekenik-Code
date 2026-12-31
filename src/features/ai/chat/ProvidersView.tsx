@@ -84,6 +84,12 @@ function ProviderRow({ def, secret, accepted, onChange, onLink }: { def: Provide
         </div>
       )}
       {(secret === 'unreadable' || secret === 'otherAddress') && <div className="chat-warn">The saved key cannot be used here. Enter it again.</div>}
+      {def.enabled && !on && (
+        <div className="chat-warn">
+          Switched on in providers.json but not accepted yet: tick it to accept, or
+          <Button size="sm" disabled={busy} onClick={() => void toggle(false)}>Switch off</Button>
+        </div>
+      )}
       <div className="chat-row">
         {on && <Button size="sm" disabled={busy} onClick={() => void test()}>Test</Button>}
         {status && <span className="chat-meta" role="status">{status}</span>}
@@ -106,7 +112,9 @@ export function ProvidersView({ onDone, onLink }: { onDone(): void; onLink(url: 
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const ready = data?.cfg.catalog.providers.some((p) => p.enabled && (p.id === 'local' || data.accepted.includes(p.id)));
+  const enabled = data?.cfg.catalog.providers.filter((p) => p.enabled) ?? [];
+  // Every provider that is on must be accepted: Auto may pick any of them.
+  const ready = enabled.length > 0 && enabled.every((p) => p.id === 'local' || data!.accepted.includes(p.id));
   return (
     <div className="chat-providers">
       <div className="chat-consent" role="note">

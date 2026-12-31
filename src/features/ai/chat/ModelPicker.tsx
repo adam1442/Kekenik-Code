@@ -25,12 +25,18 @@ export function ModelPicker({ value, onPick, onClose }: { value: string; onPick(
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [unusable, setUnusable] = useState<string[]>([]);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const ctl = new AbortController();
     loadEntries(ctl.signal).then(
-      (e) => { if (!ctl.signal.aborted) setEntries(e); },
+      (e) => {
+        if (ctl.signal.aborted) return;
+        setEntries(e);
+        const status = chatServices().ai().router.status;
+        setUnusable([...(status ?? [])].filter(([, s]) => s.state !== 'ok' && s.state !== 'disabled').map(([id, s]) => `${id}: ${s.state.replace('-', ' ')}`));
+      },
       (e: unknown) => { if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : String(e)); },
     );
     return () => ctl.abort();
@@ -72,6 +78,7 @@ export function ModelPicker({ value, onPick, onClose }: { value: string; onPick(
             ))}
           </div>
         ))}
+        {unusable.map((line) => <div key={line} className="chat-meta chat-pad" dir="ltr">{line}</div>)}
       </div>
     </div>
   );

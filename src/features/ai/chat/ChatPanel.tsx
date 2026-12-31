@@ -65,6 +65,7 @@ export default function ChatPanel() {
     problem: setProblem,
   }), [store]);
 
+  const saveDraft = useCallback((draft: string) => store.setState({ draft }), [store]);
   const history = useMemo(() => doc.messages.filter((m) => m.role === 'user').map((m) => m.content), [doc.messages]);
   const send = useCallback(async (text: string) => {
     atBottom.current = true;
@@ -113,6 +114,7 @@ export default function ChatPanel() {
       )}
       <Composer
         model={doc.model} streaming={!!streaming} attachments={attachments} history={history} onSend={send}
+        initialDraft={store.getState().draft} onDraft={saveDraft}
         onStop={() => store.getState().stop()} onModel={(m) => store.getState().setModel(m)}
         onAttach={(a) => store.getState().attach(a)} onDetach={(id) => store.getState().detach(id)} onProblem={setProblem}
       />

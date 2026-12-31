@@ -35,6 +35,8 @@ export interface ChatState {
   chats: ChatSummary[];
   streaming: { chatId: string; messageId: string } | null;
   attachments: ChatAttachment[];
+  /** Unsent text of the composer (kept while the panel is hidden). */
+  draft: string;
   needsConsent: boolean;
   error: string | null;
 
@@ -217,13 +219,14 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
       chats: [],
       streaming: null,
       attachments: [],
+      draft: '',
       needsConsent: false,
       error: null,
 
       async setWorkspace(key) {
         if (key !== get().workspace) {
           halt?.();
-          set({ workspace: key, doc: blank(), chats: [], attachments: [], error: null });
+          set({ workspace: key, doc: blank(), chats: [], attachments: [], draft: '', error: null });
         }
         await get().refresh();
       },

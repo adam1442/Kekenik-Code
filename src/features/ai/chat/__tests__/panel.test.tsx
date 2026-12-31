@@ -170,6 +170,12 @@ describe('the panel', () => {
     await key(box, 'Enter');
     expect(chat).not.toHaveBeenCalled();
     expect(box.value).toBe('secret code');
+    expect(button('Start chatting').disabled).toBe(true);
+    // Hiding the panel does not lose what was typed.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render(createElement(ChatPanel));
+    expect($<HTMLTextAreaElement>('textarea[aria-label="Message"]').value).toBe('secret code');
   });
 
   it('Enter sends, Shift+Enter does not, Stop cancels, ↑ recalls, Shift+Space makes a half-space', async () => {

@@ -1,9 +1,10 @@
 /** Multi-line input: Enter sends, Shift+Enter is a new line, ↑ / ↓ walk through earlier prompts, Persian aware. */
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { IconButton } from '@/ui/IconButton';
 import { directionOf, wantsHalfSpace, ZWNJ } from './bidi';
 import { activeContext } from './editorBridge';
 import { ModelPicker } from './ModelPicker';
+import { takeFocusRequest } from './register';
 import type { ChatAttachment } from './types';
 
 export interface ComposerProps {
@@ -12,6 +13,8 @@ export interface ComposerProps {
   attachments: ChatAttachment[];
   /** Earlier prompts, oldest first. */
   history: string[];
+  initialDraft: string;
+  onDraft(text: string): void;
   onSend(text: string): Promise<boolean>;
   onStop(): void;
   onModel(model: string): void;
@@ -21,12 +24,17 @@ export interface ComposerProps {
 }
 
 export function Composer(p: ComposerProps) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(p.initialDraft);
   const [picking, setPicking] = useState(false);
   /** Position in the history (null = writing a new prompt) and the draft to return to. */
   const at = useRef<{ index: number; draft: string } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<number | null>(null);
+
+  const onDraft = p.onDraft;
+  useEffect(() => { onDraft(text); }, [text, onDraft]);
+  // Focus only when the user asked for the chat (shortcut / palette), never on start-up.
+  useEffect(() => { if (takeFocusRequest()) box.current?.focus(); }, []);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -75,7 +83,9 @@ export function Composer(p: ComposerProps) {
       e.preventDefault();
       const start = el.selectionStart;
       caret.current = start + 1;
-      setText(el.value.slice(0, start) + ZWNJ + el.value.slice(el.selectionEnd));
+      // `insertText` keeps the native undo stack; the manual path is for hosts without it.
+      if (!document.execCommand?.('insertText', false, ZWNJ)) setText(el.value.slice(0, start) + ZWNJ + el.value.slice(el.selectionEnd));
+      else caret.current = null;
     } else if (e.key === 'Escape' && p.streaming) {
       e.preventDefault();
       p.onStop();
@@ -112,7 +122,7 @@ export function Composer(p: ComposerProps) {
           <option value="edit" disabled>Edit (coming soon)</option>
           <option value="agent" disabled>Agent (coming soon)</option>
         </select>
-        <button type="button" className="chat-model" aria-haspopup="dialog" aria-expanded={picking} title={p.model} onClick={() => setPicking(!picking)}>
+        <button type="button" className="chat-model" onMouseDown={(e) => e.preventDefault()} aria-haspopup="dialog" aria-expanded={picking} title={p.model} onClick={() => setPicking(!picking)}>
           <bdi dir="ltr">{p.model === 'auto' ? 'Auto' : p.model.slice(p.model.indexOf('/') + 1)}</bdi> ▾
         </button>
         <span className="chat-spacer" />

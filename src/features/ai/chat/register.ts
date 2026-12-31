@@ -26,6 +26,14 @@ export function zoomChat(step: number): void {
   s.setValue(FONT_SIZE_KEY, chatFontSize(chatFontSize(s.values[FONT_SIZE_KEY]) + step));
 }
 
+let focusRequested = false;
+/** `true` once after the shortcut or "New AI Chat" opened the panel. */
+export function takeFocusRequest(): boolean {
+  const was = focusRequested;
+  focusRequested = false;
+  return was;
+}
+
 toolWindows.register({
   id: 'ai-chat', title: 'AI Chat', category: 'Code', icon: 'chat', anchor: 'right', stripeGroup: 'top', defaultSize: 360,
   defaultVisible: true, description: 'Ask about your code (Ctrl+Alt+I).',
@@ -38,12 +46,16 @@ toolWindows.register({
 
 registerAction({
   id: 'ai.chat.toggle', title: 'AI Chat', category: 'Tool Windows', defaultKeys: ['Ctrl+Alt+I'],
-  run: () => useLayout.getState().toggleToolWindow('ai-chat'),
+  run: () => {
+    focusRequested = useLayout.getState().active.right !== 'ai-chat';
+    useLayout.getState().toggleToolWindow('ai-chat');
+  },
 });
 
 registerAction({
   id: 'ai.chat.new', title: 'New AI Chat', category: 'AI',
   run: async () => {
+    focusRequested = useLayout.getState().active.right !== 'ai-chat';
     useLayout.getState().showToolWindow('ai-chat');
     const { chatStore } = await import('./services');
     chatStore().getState().newChat();
