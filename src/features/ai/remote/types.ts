@@ -37,6 +37,8 @@ export interface ProviderDef {
   /** Provider id `local` only: the GGUF inside data/models. */
   modelFile?: string;
   context?: number;
+  /** Per-provider proxy routing policy (`auto` = Direct first, proxy on 403/network failure). */
+  proxyPolicy?: 'auto' | 'always' | 'never';
 }
 
 export interface Catalog {
@@ -124,4 +126,6 @@ export interface RemoteBackend {
   clearUsage(): Promise<void>;
   loadState(): Promise<unknown>;
   saveState(state: unknown): Promise<void>;
+  /** Optional hook to report whether a proxy (manual HTTP/SOCKS5 or running Built-in Xray) is active in AI ▸ Network. */
+  hasActiveProxy?(): Promise<boolean>;
 }
