@@ -103,7 +103,7 @@ const io: ChangeIo = {
   },
   async apply(ops: FileOp[]) {
     // Checked again at write time: a link may have been swapped since the proposal (or the chat file edited).
-    for (const op of ops) if ((await guardPath(host, op.path, true)).toLowerCase() !== op.path.toLowerCase()) throw new Error(`${op.path} is not a plain workspace path.`);
+    for (const op of ops) await guardPath(host, op.path, true);
     const changes: NonNullable<WorkspaceEdit['documentChanges']> = [];
     let opened = 0;
     for (const op of ops) {
