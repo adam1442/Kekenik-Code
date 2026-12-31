@@ -8,6 +8,13 @@ import { IconButton } from '@/ui/IconButton';
 import { directionOf } from './bidi';
 import { ChatList } from './ChatList';
 import { Composer } from './Composer';
+import { ContextView } from './ContextView';
+import { droppedRefs, suggest } from '../refs/suggest';
+import { insideRoot } from '../refs/resolve';
+import type { Mention } from '../refs/parse';
+import { isSecretPath } from '../security/secrets';
+import { useGroups } from '@/features/editor/service/groupsStore';
+import { fileIndex } from '@/features/project/fileIndex';
 import { MessageView, type MessageActions } from './MessageView';
 import { ProvidersView } from './ProvidersView';
 import { chatFontSize, FONT_SIZE_KEY } from './register';
@@ -15,7 +22,7 @@ import { chatServices, chatStore, missingConsent } from './services';
 import { workspaceKey } from './storage';
 import './chat.css';
 
-type View = 'chat' | 'list' | 'providers';
+type View = 'chat' | 'list' | 'providers' | 'context';
 
 export default function ChatPanel() {
   const store = chatStore();
@@ -26,6 +33,10 @@ export default function ChatPanel() {
   const needsConsent = useStore(store, (s) => s.needsConsent);
   const error = useStore(store, (s) => s.error);
   const root = useWorkspace((s) => s.root);
+  const notes = useStore(store, (s) => s.notes);
+  const includeActive = useStore(store, (s) => s.includeActive);
+  const activePath = useGroups((s) => s.groups[s.focused]?.active);
+  const activeFile = includeActive && activePath && !isSecretPath(activePath) ? insideRoot(activePath, root) ?? activePath : undefined;
   const fontSize = chatFontSize(useSettings((s) => s.values[FONT_SIZE_KEY]));
   const [view, setView] = useState<View>('chat');
   const [problem, setProblem] = useState('');
@@ -77,6 +88,16 @@ export default function ChatPanel() {
     return sent;
   }, [store]);
 
+  const suggestions = useCallback(async (mention: Mention) => {
+    const host = chatServices().host;
+    return host ? suggest({ files: () => host.files(), searchSymbols: async (q) => (await host.searchSymbols?.(q)) ?? [] }, mention) : [];
+  }, []);
+  const dropText = useCallback((paths: string[]) => {
+    const dropped = droppedRefs(paths, fileIndex.files(), (p) => insideRoot(p, root));
+    if (dropped.refused) setProblem('Files outside the workspace and files that may contain secrets are not attached.');
+    return dropped.text;
+  }, [root]);
+
   const show = (next: View): void => {
     setView(view === next ? 'chat' : next);
     if (next === 'list') void store.getState().refresh();
@@ -116,7 +137,16 @@ export default function ChatPanel() {
           ))}
         </div>
       )}
+      {view === 'context' && <ContextView onClose={() => setView('chat')} />}
+      {notes.length > 0 && view === 'chat' && (
+        <div className="chat-warn" role="status">
+          {notes.map((n) => <div key={n} dir="auto">{n}</div>)}
+          <button type="button" className="chat-link" onClick={() => store.setState({ notes: [] })}>Dismiss</button>
+        </div>
+      )}
       <Composer
+        activeFile={activeFile} onDropActive={() => store.getState().setIncludeActive(false)}
+        suggest={suggestions} dropText={dropText} onShowContext={() => show('context')}
         model={doc.model} streaming={!!streaming} attachments={attachments} history={history} onSend={send}
         initialDraft={store.getState().draft} onDraft={saveDraft}
         onStop={() => store.getState().stop()} onModel={(m) => store.getState().setModel(m)}

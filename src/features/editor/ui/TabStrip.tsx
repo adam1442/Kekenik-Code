@@ -11,7 +11,8 @@ import { EditorService } from '../service/EditorService';
 import { groupsActions, leaves, useGroups, type TabModel } from '../service/groupsStore';
 import { writeClipboard } from '@/ui/clipboard';
 
-export const TAB_DRAG_MIME = 'application/x-kekenik-tab';
+import { TAB_DRAG_MIME } from './dragMime';
+export { TAB_DRAG_MIME };
 
 interface TabProps {
   groupId: number;

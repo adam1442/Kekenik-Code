@@ -85,7 +85,23 @@ async function symbols(name: string): Promise<HostSymbol[]> {
   return out;
 }
 
+async function searchSymbols(query: string): Promise<HostSymbol[]> {
+  if (useLanguageServerStatus.getState().state === 'ready') {
+    const found = await LspService.workspaceSymbols(query).catch(() => []);
+    if (found.length) return found.flatMap((s) => (s.path ? [{ name: s.name, container: s.containerName, path: EditorService.relativePath(s.path), line: s.nameLine }] : []));
+  }
+  const scan = new AbortController();
+  const timer = setTimeout(() => scan.abort(), 1500);
+  await typeIndex.ensure(scan.signal);
+  clearTimeout(timer);
+  scan.abort();
+  const q = query.toLowerCase();
+  return typeIndex.all().filter((s) => s.name.toLowerCase().includes(q)).slice(0, 30)
+    .map((s) => ({ name: s.name, container: s.container, path: EditorService.relativePath(s.path), line: s.line }));
+}
+
 export const appHost: RefHost = {
+  searchSymbols,
   root,
   active() {
     const g = useGroups.getState();

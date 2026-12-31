@@ -28,6 +28,8 @@ export interface RefHost {
   gitDiff(): Promise<string>;
   terminal(): string;
   symbols(name: string): Promise<HostSymbol[]>;
+  /** Partial names, for autocomplete. */
+  searchSymbols?(query: string): Promise<HostSymbol[]>;
   projects(): MapProject[];
   aiIgnore(): Promise<(relativePath: string) => boolean>;
 }

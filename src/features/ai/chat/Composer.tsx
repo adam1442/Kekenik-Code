@@ -5,6 +5,9 @@ import { directionOf, wantsHalfSpace, ZWNJ } from './bidi';
 import { activeContext } from './editorBridge';
 import { ModelPicker } from './ModelPicker';
 import { takeFocusRequest } from './register';
+import { mentionAt, type Mention } from '../refs/parse';
+import type { Suggestion } from '../refs/suggest';
+import { TAB_DRAG_MIME } from '@/features/editor/ui/dragMime';
 import type { ChatAttachment } from './types';
 
 export interface ComposerProps {
@@ -21,6 +24,13 @@ export interface ComposerProps {
   onAttach(a: ChatAttachment): void;
   onDetach(id: string): void;
   onProblem(message: string): void;
+  /** The file in the editor: a chip that is sent unless removed. */
+  activeFile?: string;
+  onDropActive?(): void;
+  suggest?(mention: Mention): Promise<Suggestion[]>;
+  /** Text to add for dropped paths. */
+  dropText?(paths: string[]): string;
+  onShowContext?(): void;
 }
 
 export function Composer(p: ComposerProps) {
@@ -30,6 +40,43 @@ export function Composer(p: ComposerProps) {
   const at = useRef<{ index: number; draft: string } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<number | null>(null);
+  const [menu, setMenu] = useState<{ start: number; end: number; items: Suggestion[]; index: number } | null>(null);
+  const wanted = useRef(0);
+
+  const lookUp = (value: string, position: number): void => {
+    const ticket = ++wanted.current;
+    const mention = p.suggest ? mentionAt(value, position) : null;
+    if (!mention) { setMenu(null); return; }
+    void p.suggest!(mention).then(
+      (items) => { if (ticket === wanted.current) setMenu(items.length ? { start: mention.start, end: position, items, index: 0 } : null); },
+      () => setMenu(null),
+    );
+  };
+
+  const choose = (s: Suggestion): void => {
+    if (!menu) return;
+    const open = s.insert.endsWith(':');
+    const inserted = open ? s.insert : `${s.insert} `;
+    const next = text.slice(0, menu.start) + inserted + text.slice(menu.end);
+    caret.current = menu.start + inserted.length;
+    setText(next);
+    setMenu(null);
+    if (open) lookUp(next, menu.start + inserted.length);
+    box.current?.focus();
+  };
+
+  const droppable = (types: readonly string[]): boolean => types.includes(TAB_DRAG_MIME) || types.includes('text/plain');
+  const drop = (data: DataTransfer): void => {
+    const tab = data.getData(TAB_DRAG_MIME);
+    let paths: string[] = [];
+    try {
+      paths = tab ? [String((JSON.parse(tab) as { path: unknown }).path)] : data.getData('text/plain').split('\n').filter(Boolean);
+    } catch {
+      return;
+    }
+    const add = p.dropText?.(paths);
+    if (add) setText((now) => `${now}${now && !/\s$/.test(now) ? ' ' : ''}${add} `);
+  };
 
   const onDraft = p.onDraft;
   useEffect(() => { onDraft(text); }, [text, onDraft]);
@@ -72,7 +119,13 @@ export function Composer(p: ComposerProps) {
     if (e.nativeEvent.isComposing) return;
     const el = e.currentTarget;
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
-    if (e.key === 'Enter' && !e.shiftKey && plain) {
+    if (menu && plain && !e.shiftKey && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+      e.preventDefault();
+      const n = menu.items.length;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') setMenu({ ...menu, index: (menu.index + (e.key === 'ArrowUp' ? n - 1 : 1)) % n });
+      else if (e.key === 'Escape') { wanted.current++; setMenu(null); }
+      else choose(menu.items[menu.index]!);
+    } else if (e.key === 'Enter' && !e.shiftKey && plain) {
       e.preventDefault();
       void send();
     } else if (e.key === 'ArrowUp' && plain && !e.shiftKey && el.selectionStart === 0 && el.selectionEnd === 0) {
@@ -99,9 +152,29 @@ export function Composer(p: ComposerProps) {
   };
 
   return (
-    <div className="chat-composer">
-      {p.attachments.length > 0 && (
+    <div
+      className="chat-composer"
+      onDragOver={(e) => { if (droppable(e.dataTransfer.types)) { e.preventDefault(); e.dataTransfer.dropEffect = e.dataTransfer.effectAllowed === 'move' ? 'move' : 'copy'; } }}
+      onDrop={(e) => { if (droppable(e.dataTransfer.types)) { e.preventDefault(); drop(e.dataTransfer); } }}
+    >
+      {menu && (
+        <ul className="chat-suggest" role="listbox" aria-label="References">
+          {menu.items.map((s, i) => (
+            <li key={`${s.insert}-${i}`} role="option" aria-selected={i === menu.index} onMouseDown={(e) => { e.preventDefault(); choose(s); }}>
+              <bdi dir="ltr">{s.label}</bdi>
+              {s.detail && <span className="chat-meta" dir="ltr">{s.detail}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(p.attachments.length > 0 || p.activeFile) && (
         <div className="chat-chips">
+          {p.activeFile && (
+            <span className="chat-chip chat-chip-active" title="The current file (or selection) is sent with your message">
+              <bdi dir="ltr">{p.activeFile}</bdi>
+              <button type="button" aria-label="Do not send the current file" onClick={p.onDropActive}>×</button>
+            </span>
+          )}
           {p.attachments.map((a) => (
             <span key={a.id} className="chat-chip">
               <bdi dir="ltr">{a.label}</bdi>
@@ -113,7 +186,8 @@ export function Composer(p: ComposerProps) {
       <textarea
         ref={box} className="chat-input chat-textarea" rows={2} aria-label="Message" placeholder="Ask about your code"
         dir={text ? directionOf(text) : 'auto'} value={text}
-        onChange={(e) => { at.current = null; setText(e.target.value); }} onKeyDown={onKeyDown}
+        onChange={(e) => { at.current = null; setText(e.target.value); lookUp(e.target.value, e.target.selectionStart); }} onKeyDown={onKeyDown}
+        onBlur={() => { wanted.current++; setMenu(null); }}
       />
       <div className="chat-bar">
         <IconButton icon="paperclip" title="Attach selection or current file" size="sm" onClick={attach} />
@@ -125,6 +199,7 @@ export function Composer(p: ComposerProps) {
         <button type="button" className="chat-model" onMouseDown={(e) => e.preventDefault()} aria-haspopup="dialog" aria-expanded={picking} title={p.model} onClick={() => setPicking(!picking)}>
           <bdi dir="ltr">{p.model === 'auto' ? 'Auto' : p.model.slice(p.model.indexOf('/') + 1)}</bdi> ▾
         </button>
+        {p.onShowContext && <button type="button" className="chat-link" title="See exactly what will be sent" onClick={p.onShowContext}>Context</button>}
         <span className="chat-spacer" />
         {p.streaming
           ? <IconButton icon="stop" title="Stop" size="sm" onClick={p.onStop} />

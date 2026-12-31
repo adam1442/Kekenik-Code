@@ -57,3 +57,10 @@
 .chat-provider-head { display: flex; align-items: center; gap: 6px; }
 .chat-location { display: inline; padding: 0; font: inherit; unicode-bidi: isolate; }
 .chat-md code.md-code-inline:hover { text-decoration: underline dotted; }
+.chat-suggest { position: absolute; left: 8px; right: 8px; bottom: 100%; z-index: 5; max-height: 220px; overflow: auto; margin: 0; padding: 4px; list-style: none; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--r-chip); }
+.chat-suggest li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 6px; cursor: pointer; overflow: hidden; white-space: nowrap; }
+.chat-suggest li[aria-selected='true'] { background: var(--selection); }
+.chat-chip-active { border-style: dashed; }
+.chat-context-table { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 0.9em; }
+.chat-context-table td { padding: 2px 4px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.chat-context-table tr[data-state='dropped'] { color: var(--text-2); text-decoration: line-through; }

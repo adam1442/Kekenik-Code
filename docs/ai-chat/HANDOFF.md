@@ -173,7 +173,7 @@ contracts above; the last agent runs CI.
 
 - [x] Security: secret files, `.aiignore`, redaction
 - [x] Reference parser (`#file` … `#terminal`, `file.cs:10-30`, Persian / spaced paths) + resolvers
-- [ ] Composer: autocomplete, drag & drop, removable active-file chip; clickable file:line links
+- [x] Composer: autocomplete, drag & drop, removable active-file chip; clickable file:line links
 - [ ] Editor integration: context menu, lightbulb, Problems, build, debugger exception, binding errors
 - [x] Project awareness: solution map, symbols, View ↔ ViewModel, related search; token budget; "what will be sent"
 - [x] Versioned editable system prompt, TFM / LangVersion, knowledge pack
