@@ -113,3 +113,15 @@ Files: `data/ai/providers.json`, `data/secrets/<id>.key`, `data/ai/usage/request
 * Rust: `src/ai/remote/*` was compiled, unit-tested (12 tests) and clippy-checked on Linux in a throw-away harness with a
   stubbed `tauri`; `secrets.rs` type-checked for `x86_64-pc-windows-gnu`. **Not** verified: compilation inside the real app
   (Tauri macros, the new `AiState` methods in `commands.rs`), DPAPI at run time, chat with a real llama-server, proxy use.
+
+## Agent 3 — chat panel (in progress)
+
+- [ ] Rust: `ai_chat_list|load|save|delete` (data/ai/chats/<workspace>/, atomic)
+- [ ] Chat logic: store, streaming, cancel, regenerate, edit/resend, continue, history, export
+- [ ] Persian: per-block direction, LTR isolation, font size, ZWNJ
+- [ ] Panel UI: tool window, shortcut, palette, composer, model/mode pickers, consent + providers, chat list
+- [ ] Code blocks: Monaco colours, Copy / Insert / New file / Apply (contract for agent 5)
+- [ ] Tests: Persian/mixed, streaming, cancel, history, hostile HTML, lazy load
+- [ ] Docs
+
+**Exact next step:** write `src/features/ai/chat/` and `src-tauri/src/ai/chats.rs`.
