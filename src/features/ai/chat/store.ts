@@ -377,7 +377,18 @@ export function createChatStore(deps: ChatDeps): StoreApi<ChatState> {
         const { doc } = get();
         const at = doc.messages.findIndex((m) => m.id === messageId && m.role === 'user');
         if (at < 0) return;
-        const user: ChatMsg = { ...doc.messages[at]!, content, at: now() };
+        const old = doc.messages[at]!;
+        // New references in the edited text are read; what was attached before stays.
+        let attachments = old.attachments ?? [];
+        if (deps.collect && content !== old.content) {
+          const found = await deps.collect(content, attachments, false).catch(() => null);
+          if (get().doc.id !== doc.id || get().streaming) return;
+          if (found) {
+            attachments = [...attachments.filter((a) => !found.attachments.some((f) => f.label === a.label)), ...found.attachments];
+            set({ notes: found.notes });
+          }
+        }
+        const user: ChatMsg = { ...old, content, at: now(), ...(attachments.length ? { attachments } : {}) };
         const next = { ...doc, title: at === 0 && !doc.titleEdited ? titleOf(content) : doc.title, messages: [...doc.messages.slice(0, at), user] };
         set({ doc: next });
         void run(next, next.model);

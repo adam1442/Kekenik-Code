@@ -31,7 +31,7 @@ export function isolate(text: string): ReactNode {
   let at = 0;
   for (const [i, l] of found.entries()) {
     out.push(<Fragment key={`p${i}`}>{technical(text.slice(at, l.start), `p${i}`)}</Fragment>);
-    out.push(<button key={`l${i}`} type="button" className="chat-link chat-location" dir="ltr" onClick={() => openFound(l)}>{text.slice(l.start, l.end)}</button>);
+    out.push(<button key={`l${i}`} type="button" className="chat-link chat-location" dir="ltr" onClick={(e) => { e.preventDefault(); e.stopPropagation(); openFound(l); }}>{text.slice(l.start, l.end)}</button>);
     at = l.end;
   }
   out.push(<Fragment key="rest">{technical(text.slice(at), 'rest')}</Fragment>);
