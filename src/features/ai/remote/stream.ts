@@ -69,6 +69,7 @@ export class Assembler {
     const choice = json.choices?.[0];
     if (!choice) return {};
     if (choice.finish_reason) this.finishReason = choice.finish_reason;
+    if (choice.message) this.sawDone = true; // a whole (non-streamed) completion
     const part = choice.delta ?? choice.message;
     const out: Delta = {};
     if (!part) return out;

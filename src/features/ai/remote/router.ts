@@ -22,9 +22,11 @@ export interface RouterOptions {
   idleMs?: number;
   /** The local model may have to be loaded first. */
   localFirstTokenMs?: number;
+  modelsMs?: number;
 }
 
-export interface Attempt { id: string; reason: string }
+/** `until` = when a skipped model can be used again. */
+export interface Attempt { id: string; reason: string; until?: number }
 
 export class RouterError extends AiError {
   constructor(message: string, public readonly attempts: Attempt[]) {
@@ -127,34 +129,40 @@ export class AutoRouter {
     return (this.saved.proxied[provider] ?? 0) > this.now() ? 'proxy' : 'direct';
   }
 
-  private async fetchModels(def: ProviderDef, exclude: string[], hasProxy: boolean, signal: AbortSignal): Promise<ModelInfo[]> {
+  private async getModels(providerId: string, route: Route, signal: AbortSignal): Promise<{ status: number; body: string; error: string }> {
     const ctl = new AbortController();
     const abort = () => ctl.abort();
     signal.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(abort, 15_000);
+    const timer = setTimeout(abort, this.opts.modelsMs ?? 20_000);
+    const out = { status: 0, body: '', error: '' };
     try {
-      for (let route = this.routeFor(def.id, hasProxy); ; route = 'proxy') {
-        let status = 0;
-        let body = '';
-        let error = '';
-        for await (const e of this.backend.request({ providerId: def.id, kind: 'models', route }, ctl.signal)) {
-          if (e.kind === 'response') status = e.status;
-          else if (e.kind === 'body') body += e.text;
-          else if (e.kind === 'error') error = e.message;
-        }
-        if (route === 'direct' && (status === 403 || (status === 0 && !signal.aborted))) continue; // try the proxy once
-        if (status !== 200 || error) {
-          const state = status === 401 ? 'bad-key' : status === 403 ? 'blocked' : 'unreachable';
-          this.status.set(def.id, { state, models: 0, detail: error || (status ? `GET /models returned ${status}` : 'no answer') });
-          throw new Error(state);
-        }
-        if (route === 'proxy' && hasProxy) this.saved.proxied[def.id] = this.now() + PROXY_TTL;
-        return parseModels(def, JSON.parse(body), exclude);
+      for await (const e of this.backend.request({ providerId, kind: 'models', route }, ctl.signal)) {
+        if (e.kind === 'response') out.status = e.status;
+        else if (e.kind === 'body') out.body += e.text;
+        else if (e.kind === 'error') out.error = e.message;
       }
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
     }
+    return out;
+  }
+
+  private async fetchModels(def: ProviderDef, exclude: string[], hasProxy: boolean, signal: AbortSignal): Promise<ModelInfo[]> {
+    let route = this.routeFor(def.id, hasProxy);
+    let r = await this.getModels(def.id, route, signal);
+    if (route === 'direct' && (r.status === 403 || r.status === 0) && !signal.aborted) {
+      route = 'proxy';
+      r = await this.getModels(def.id, route, signal);
+    }
+    if (r.status !== 200 || r.error) {
+      delete this.saved.proxied[def.id];
+      const state = r.status === 401 ? 'bad-key' : r.status === 403 ? 'blocked' : 'unreachable';
+      this.status.set(def.id, { state, models: 0, detail: r.error || (r.status ? `GET /models returned ${r.status}` : 'no answer') });
+      throw new Error(state);
+    }
+    if (route === 'proxy' && hasProxy) this.saved.proxied[def.id] = this.now() + PROXY_TTL;
+    return parseModels(def, JSON.parse(r.body), exclude);
   }
 
   private async modelsOf(def: ProviderDef, cfg: RemoteConfig, signal: AbortSignal, force: boolean): Promise<ModelInfo[]> {
@@ -189,7 +197,8 @@ export class AutoRouter {
       defs.map(async (def) => {
         if (def.enabled !== true) { this.status.set(def.id, { state: 'disabled', models: 0 }); return []; }
         const secret = cfg.secrets[def.id] ?? 'none';
-        if (secret !== 'set' && !def.keyless && !def.custom && def.id !== 'local') {
+        const needsKey = !def.keyless && !def.custom && def.id !== 'local';
+        if (secret === 'otherAddress' || secret === 'unreadable' || (secret === 'none' && needsKey)) {
           this.status.set(def.id, { state: 'needs-key', models: 0, detail: secret === 'none' ? undefined : 'the saved key cannot be used, enter it again' });
           return [];
         }
@@ -232,7 +241,7 @@ export class AutoRouter {
       if (signal.aborted) throw cancelled();
       const id = `${c.provider}/${c.model}`;
       const check = this.quota.check(c, estimate);
-      if (!check.ok) { attempts.push({ id, reason: check.reason }); continue; }
+      if (!check.ok) { attempts.push({ id, reason: check.reason, until: check.until }); continue; }
       sent++;
       const changed = id !== first;
       const announce: AiChunk = {
@@ -338,12 +347,14 @@ export class AutoRouter {
         if (route === 'direct' && !signal.aborted && !timedOut && (status === 403 || status === undefined)) {
           route = 'proxy';
           this.saved.proxied[c.provider] = this.now() + PROXY_TTL;
-          status = undefined; headers = {}; body = '';
+          status = undefined; headers = {}; body = ''; failureText = '';
           continue;
         }
         break;
       }
       clearTimeout(timer);
+      // Stay on the proxy only while it works.
+      if (route === 'proxy' && status !== 200 && status !== 429) delete this.saved.proxied[c.provider];
 
       if (signal.aborted) {
         if (ticket && status === undefined) this.quota.refund(ticket);
@@ -420,7 +431,14 @@ export class AutoRouter {
       this.status.set(providerId, s);
       return s;
     } catch {
-      return this.status.get(providerId) ?? { state: 'unreachable', models: 0 };
+      const s = this.status.get(providerId) ?? { state: 'unreachable' as const, models: 0 };
+      // Fixed-list providers need not implement GET /models (Cloudflare): that says nothing about the key.
+      if (!def.discover && def.models?.length && /returned (404|405)$/.test(s.detail ?? '')) {
+        const unverified: ProviderStatus = { state: 'ok', models: def.models.length, detail: 'This provider has no model list; the key is checked by the first message.' };
+        this.status.set(providerId, unverified);
+        return unverified;
+      }
+      return s;
     }
   }
 }

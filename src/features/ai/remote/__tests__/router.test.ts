@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AiError, type AiChunk, type ChatRequest } from '../../types';
 import { AutoRouter, continuationMessages, RouterError, type RouterOptions } from '../router';
+import { createRemoteAi } from '../index';
 import type { ProviderDef } from '../types';
 import { chunk, fail, FetchBackend, fakeProviders, ok, sse } from './fakeServer';
 
@@ -259,5 +260,55 @@ describe('auto routing against a fake server', () => {
     server.handlers.kilo = ok('x');
     expect(modelOf(await collect(router, ask('t', { tools: [{ name: 'f', description: '', inputSchema: {} }] })))).toMatchObject({ model: 'openai/gpt-oss-20b:free' });
     expect(await router.check('kilo', signal)).toMatchObject({ state: 'ok', models: 2 });
+  });
+
+  it('the circuit breaker backs off longer every time and resets after a success', async () => {
+    server.handlers.a = fail(500);
+    server.handlers.b = ok('b');
+    const { router } = setup();
+    let n = 0;
+    const tryNow = () => collect(router, ask(`q${n++}`));
+    await tryNow(); // parked 30 s
+    clock += 31_000;
+    await tryNow(); // fails again: 2 min
+    clock += 31_000;
+    await tryNow();
+    expect(chats('a')).toBe(2);
+    clock += 90_000;
+    server.handlers.a = ok('a');
+    expect(textOf(await tryNow())).toBe('a');
+    server.handlers.a = fail(500);
+    await tryNow();
+    clock += 31_000;
+    await tryNow();
+    expect(chats('a')).toBe(5);
+  });
+
+  it('accepts a server that answers without streaming', async () => {
+    server.handlers.a = (_q, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"choices":[{"message":{"content":"whole"}}]}'); };
+    expect(textOf(await collect(setup().router))).toBe('whole');
+  });
+
+  it('a key saved for another address is not used', async () => {
+    const { router, backend } = setup();
+    backend.secrets.a = 'otherAddress';
+    server.handlers.b = ok('b');
+    expect(textOf(await collect(router))).toBe('b');
+    expect(chats('a')).toBe(0);
+  });
+
+  it('adding and removing a custom provider, and the local model as the last resort', async () => {
+    const backend = new FetchBackend(server.url, dir, []);
+    const ai = createRemoteAi(backend, { now: () => clock });
+    await ai.setProvider({ id: 'local', enabled: true, modelFile: 'qwen-instruct.gguf' });
+    await ai.setProvider({ id: 'mine', enabled: true, models: ['anything-at-all'] });
+    const signal = new AbortController().signal;
+    expect((await ai.router.chain(signal)).map((c) => `${c.provider}/${c.model}`)).toEqual(['mine/anything-at-all', 'local/qwen-instruct.gguf']);
+    await ai.removeProvider('mine');
+    server.handlers.local = ok('offline');
+    const out: AiChunk[] = [];
+    for await (const c of ai.provider.chat(ask(), signal)) out.push(c);
+    expect(textOf(out)).toBe('offline');
+    await ai.dispose();
   });
 });
