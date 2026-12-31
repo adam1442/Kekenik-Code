@@ -357,6 +357,21 @@ jobs:
         shell: pwsh
         run: ./scripts/ai-engine-smoke.ps1
 
+  # Free services without a key, reached over the real internet: informational only, the script never fails the run.
+  ai-keyless-smoke:
+    name: ai keyless providers smoke (non-blocking)
+    needs: lint-workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Model list and one tiny request per keyless provider
+        continue-on-error: true
+        run: node scripts/ai-keyless-smoke.mjs
+
   desktop-preview:
     needs: lint-workflows
     runs-on: windows-latest
