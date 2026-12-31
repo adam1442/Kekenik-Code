@@ -198,9 +198,11 @@ No new Tauri command and **no Rust change**: files, git and settings go through 
 * Apply still waits for `registerApplyHandler`; `insideRoot` / `findFile` in `refs/resolve.ts` resolve the untrusted `pathHint`.
 
 ### Verification
-* `npx tsc --noEmit` clean; `npx vitest run src/features/ai tests/registries.golden.test.ts`: 375 passed (golden updated:
-  3 actions). Last full run had only the two failures fixed afterwards.
+* `npx tsc --noEmit` clean; full `npx vitest run` green (golden updated: 3 actions).
+* Seen in headless Chromium (web preview, seeded demo workspace): autocomplete, active-file chip, the Context table
+  (View + ViewModel attached, a fake API key redacted) and the editor context menu. The web preview has no Tauri, so the
+  panel shows "Cannot read properties of undefined (reading 'invoke')" from the provider configuration (older than this work).
 * **Not** verified: the running Windows app (context menu, lightbulb, drag and drop in WebView2, terminal and git capture,
-  Roslyn symbols), the look of the new UI in a browser, `vite build` (out of memory here), a real model (EVALUATION.md).
+  Roslyn symbols), the lightbulb and panel entries by sight, `vite build` (out of memory here), a real model (EVALUATION.md).
 
 **Exact next step (next agent):** agent 5 builds edits on `registerApplyHandler`; the last agent runs CI.
