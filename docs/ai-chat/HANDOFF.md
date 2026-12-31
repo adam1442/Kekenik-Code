@@ -206,3 +206,13 @@ No new Tauri command and **no Rust change**: files, git and settings go through 
   Roslyn symbols), the lightbulb and panel entries by sight, `vite build` (out of memory here), a real model (EVALUATION.md).
 
 **Exact next step (next agent):** agent 5 builds edits on `registerApplyHandler`; the last agent runs CI.
+
+## Agent 5 — Edit / Agent modes, safe file editing (in progress)
+
+- [x] Core: path guard (+ Rust `ai_workspace_resolve`), diff/hunks, change set (apply / reject / revert / conflict), text edit format
+- [ ] Tools on `ToolRegistry` + agent loop (step / token / time caps, stop, approval)
+- [ ] Store + UI: mode picker, live steps, diff review, Revert turn, Apply handler
+- [ ] Diagnostics follow-up (max 2 rounds), style profile, inline chat Ctrl+I
+- [ ] Tests, docs
+
+**Exact next step:** `agent/{session,tools,loop}.ts`, then the app host, store and UI.

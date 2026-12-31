@@ -127,6 +127,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::ai::chats::ai_chat_load,
         crate::ai::chats::ai_chat_save,
         crate::ai::chats::ai_chat_delete,
+        crate::ai::workspace::ai_workspace_resolve,
         crate::ai::network::commands::ai_net_state,
         crate::ai::network::commands::ai_net_save_config,
         crate::ai::network::commands::ai_net_probe,
