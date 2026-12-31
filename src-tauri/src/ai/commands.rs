@@ -17,6 +17,7 @@ use super::hash::CANCELLED;
 use super::infill::{build_completion_body, build_infill_body, infill_unsupported, parse_piece, InfillParams};
 use super::localhttp::{self, Flow, SseParser};
 use super::manifest::{self, Catalog, FimMode, ModelEntry};
+use super::network::commands::NetState;
 use super::provision::{self, EngineStatus, LocalModel, ModelStatus, Progress};
 use super::server::{Conn, Emit, Launch, ServerConfig, ServerManager, ServerStatus};
 use super::{gguf, sys};
@@ -37,13 +38,14 @@ pub struct AiState {
     server: ServerManager,
     jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     progress: Mutex<HashMap<String, Progress>>,
+    pub(crate) net: NetState,
 }
 
 impl AiState {
     pub fn new(app: AppHandle, paths: &AppPaths) -> Self {
         let a = app.clone();
         let emit: Emit = Arc::new(move |s: &ServerStatus| events::emit_json(&a, SERVER_EVENT, s));
-        AiState { dirs: AiDirs::from_paths(paths), server: ServerManager::new(emit), jobs: Mutex::new(HashMap::new()), progress: Mutex::new(HashMap::new()) }
+        AiState { dirs: AiDirs::from_paths(paths), server: ServerManager::new(emit), jobs: Mutex::new(HashMap::new()), progress: Mutex::new(HashMap::new()), net: NetState::default() }
     }
 
     fn publish(&self, app: &AppHandle, p: Progress) {
@@ -64,6 +66,7 @@ impl AiState {
             f.store(true, Ordering::Release);
         }
         self.server.shutdown_blocking();
+        self.net.xray.stop();
     }
 }
 

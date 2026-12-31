@@ -9,6 +9,7 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use super::super::commands::{AiState, StartRequest};
+use super::super::network::commands as network;
 use super::http::{self, Event, Request, Route};
 use super::{config, ledger, secrets};
 use crate::events;
@@ -48,6 +49,8 @@ pub struct RemoteConfig {
     pub user: Value,
     /// provider id -> none | set | otherAddress | unreadable
     pub secrets: BTreeMap<String, String>,
+    /// Network mode and per-provider routing policy (`data/ai/network.json`).
+    pub network: network::RouterNetwork,
 }
 
 #[tauri::command]
@@ -65,7 +68,8 @@ pub async fn ai_remote_config(state: St<'_>) -> Result<RemoteConfig, String> {
                 (id, s)
             })
             .collect();
-        Ok(RemoteConfig { catalog, user, secrets })
+        let network = network::router_network(&st)?;
+        Ok(RemoteConfig { catalog, user, secrets, network })
     })
     .await
 }
@@ -111,7 +115,7 @@ pub struct HttpRequest {
     pub kind: String,
     #[serde(default)]
     pub body: Option<Value>,
-    /// `system` (default) | `direct` | `proxy` (the `proxy` address of the configuration)
+    /// `proxy` = retry through the proxy; anything else = first attempt. The network settings decide (network/config.rs).
     #[serde(default)]
     pub route: Option<String>,
     /// Required for `providerId: "local"`.
@@ -183,13 +187,8 @@ fn prepare_request(st: &AiState, r: &HttpRequest, cancel: &std::sync::atomic::At
     }
     let target = config::target(&catalog, &r.provider_id)?;
     let key = secrets::key_for(&f.secrets, &r.provider_id, &target.origin)?;
-    let route = match r.route.as_deref() {
-        Some("direct") => Route::Direct,
-        Some("proxy") => config::proxy_url(&catalog)?.map(Route::Proxy).unwrap_or(Route::System),
-        _ => Route::System,
-    };
     // A server on this machine or LAN is never reached through a proxy.
-    let route = if target.origin.starts_with("http://") { Route::Direct } else { route };
+    let route = if target.origin.starts_with("http://") { Route::Direct } else { network::route_for(st, &r.provider_id, r.route.as_deref(), cancel)? };
     Ok(Request { url: format!("{}{path}", target.base_url), body, key, route })
 }
 
@@ -209,6 +208,8 @@ pub async fn ai_http_start(app: AppHandle, state: St<'_>, request: HttpRequest) 
                 http::run(req, &cancel, &mut |ev| {
                     if local {
                         st.touch_local();
+                    } else {
+                        st.net.xray.touch(); // keep the built-in proxy alive while it carries an answer
                     }
                     events::emit_json(&app, REMOTE_EVENT, &to_event(&id, ev));
                 })

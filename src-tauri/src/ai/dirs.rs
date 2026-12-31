@@ -38,6 +38,11 @@ impl AiDirs {
         }
     }
 
+    /// `data/tools/xray/`, next to the model engine.
+    pub fn xray_root(&self) -> PathBuf {
+        self.engine_root.with_file_name("xray")
+    }
+
     pub fn imported(&self) -> PathBuf {
         self.models.join("imported")
     }

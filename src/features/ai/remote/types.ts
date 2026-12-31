@@ -57,10 +57,22 @@ export interface UserConfig {
 
 export type SecretState = 'none' | 'set' | 'otherAddress' | 'unreadable';
 
+export type NetworkMode = 'direct' | 'system' | 'manual' | 'xray';
+export type RoutePolicy = 'auto' | 'proxy' | 'direct';
+
+export interface NetworkRouting {
+  mode: NetworkMode;
+  /** A retry through a proxy is possible. */
+  proxyReady: boolean;
+  providers: Record<string, RoutePolicy>;
+}
+
 export interface RemoteConfig {
   catalog: Catalog;
   user: UserConfig;
   secrets: Record<string, SecretState>;
+  /** Absent = only the legacy `catalog.proxy`. */
+  network?: NetworkRouting;
 }
 
 export interface ModelInfo {

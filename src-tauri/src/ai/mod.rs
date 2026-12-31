@@ -10,6 +10,7 @@
 //! * `server`      — process lifecycle (start on demand, back-off, idle stop, kill on exit)
 //! * `localhttp` `infill` — loopback HTTP client (cancellable streaming), request bodies / answer parsing
 //! * `failure`     — readable start-up failures
+//! * `network`     — proxy modes, per-provider routing, built-in Xray, Connection Doctor probes
 //! * `commands`    — the Tauri surface (`ai_*`)
 //! * `remote`      — chat providers: catalog, DPAPI keys, HTTP/SSE transport, usage ledger (decisions live in `src/features/ai/remote`)
 //!
@@ -25,6 +26,7 @@ pub mod infill;
 pub mod localhttp;
 pub mod manifest;
 pub mod net;
+pub mod network;
 pub mod provision;
 pub mod remote;
 pub mod server;

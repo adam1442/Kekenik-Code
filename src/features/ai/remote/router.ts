@@ -3,10 +3,11 @@
  * Ported from rayegan `router.js` (MIT, see THIRD-PARTY.md), extended to streaming, tools, cancel and a usage ledger.
  */
 import { AiError, type AiChunk, type ChatMessage, type ChatRequest } from '../types';
+import { networkRevision, planRoute } from './route';
 import { candidatesOf, orderChain, parseModels } from './catalog';
 import { emptyQuota, Quota, type FailureInfo, type QuotaState, type Ticket } from './quota';
 import { Assembler, estimateTokens, toWireBody } from './stream';
-import type { Candidate, ModelInfo, ProviderDef, RemoteBackend, RemoteConfig, Route, TransportEvent, TransportRequest, UsageRecord } from './types';
+import type { Candidate, ModelInfo, ProviderDef, RemoteBackend, RemoteConfig, TransportEvent, TransportRequest, UsageRecord } from './types';
 
 const MODELS_TTL = 6 * 60 * 60 * 1000;
 const STICKY_TTL = 2 * 60 * 60 * 1000;
@@ -23,6 +24,8 @@ export interface RouterOptions {
   /** The local model may have to be loaded first. */
   localFirstTokenMs?: number;
   modelsMs?: number;
+  /** A direct attempt with a proxy behind it gives up this early: blocked connections often just hang. */
+  directMs?: number;
 }
 
 /** `until` = when a skipped model can be used again. */
@@ -76,6 +79,7 @@ export class AutoRouter {
   private writes: Promise<void> = Promise.resolve();
   private config: RemoteConfig | null = null;
   private seq = 0;
+  private revision = networkRevision();
   readonly status = new Map<string, ProviderStatus>();
   private readonly now: () => number;
 
@@ -114,6 +118,11 @@ export class AutoRouter {
 
   async getConfig(): Promise<RemoteConfig> {
     await this.load();
+    if (this.revision !== networkRevision()) {
+      this.revision = networkRevision();
+      this.config = null;
+      this.saved.proxied = {};
+    }
     return (this.config ??= await this.backend.config());
   }
 
@@ -124,16 +133,15 @@ export class AutoRouter {
 
   // ------------------------------------------------------------------------------------------ discovery
 
-  private routeFor(provider: string, hasProxy: boolean): Route {
-    if (!hasProxy) return 'system';
-    return (this.saved.proxied[provider] ?? 0) > this.now() ? 'proxy' : 'direct';
+  private plan(cfg: RemoteConfig, def: ProviderDef) {
+    return planRoute(cfg, def, (this.saved.proxied[def.id] ?? 0) > this.now());
   }
 
-  private async getModels(providerId: string, route: Route, signal: AbortSignal): Promise<{ status: number; body: string; error: string }> {
+  private async getModels(providerId: string, route: 'system' | 'direct' | 'proxy', signal: AbortSignal, timeoutMs: number): Promise<{ status: number; body: string; error: string }> {
     const ctl = new AbortController();
     const abort = () => ctl.abort();
     signal.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(abort, this.opts.modelsMs ?? 20_000);
+    const timer = setTimeout(abort, timeoutMs);
     const out = { status: 0, body: '', error: '' };
     try {
       for await (const e of this.backend.request({ providerId, kind: 'models', route }, ctl.signal)) {
@@ -148,12 +156,13 @@ export class AutoRouter {
     return out;
   }
 
-  private async fetchModels(def: ProviderDef, exclude: string[], hasProxy: boolean, signal: AbortSignal): Promise<ModelInfo[]> {
-    let route = this.routeFor(def.id, hasProxy);
-    let r = await this.getModels(def.id, route, signal);
-    if (route === 'direct' && (r.status === 403 || r.status === 0) && !signal.aborted) {
+  private async fetchModels(def: ProviderDef, cfg: RemoteConfig, signal: AbortSignal): Promise<ModelInfo[]> {
+    let { route, fallback } = this.plan(cfg, def);
+    const exclude = cfg.catalog.exclude;
+    let r = await this.getModels(def.id, route, signal, this.opts.modelsMs ?? 20_000);
+    if (fallback && (r.status === 403 || r.status === 0) && !signal.aborted) {
       route = 'proxy';
-      r = await this.getModels(def.id, route, signal);
+      r = await this.getModels(def.id, route, signal, this.opts.modelsMs ?? 20_000);
     }
     if (r.status !== 200 || r.error) {
       delete this.saved.proxied[def.id];
@@ -161,7 +170,7 @@ export class AutoRouter {
       this.status.set(def.id, { state, models: 0, detail: r.error || (r.status ? `GET /models returned ${r.status}` : 'no answer') });
       throw new Error(state);
     }
-    if (route === 'proxy' && hasProxy) this.saved.proxied[def.id] = this.now() + PROXY_TTL;
+    if (route === 'proxy') this.saved.proxied[def.id] = this.now() + PROXY_TTL;
     return parseModels(def, JSON.parse(r.body), exclude);
   }
 
@@ -178,7 +187,7 @@ export class AutoRouter {
     const usable = cached && cached.url === url;
     if (!force && usable && this.now() - cached.at < MODELS_TTL) return cached.list;
     try {
-      const found = await this.fetchModels(def, cfg.catalog.exclude, !!cfg.catalog.proxy, signal);
+      const found = await this.fetchModels(def, cfg, signal);
       const list = [...new Map([...listed, ...found].map((m) => [m.id, m])).values()];
       this.saved.models[def.id] = { at: this.now(), url, list };
       this.status.set(def.id, { state: 'ok', models: list.length });
@@ -264,7 +273,6 @@ export class AutoRouter {
     const requestId = `c${started.toString(36)}-${(++this.seq).toString(36)}`;
     const isLocal = c.provider === 'local';
     const streamUsage = c.def.streamUsage ?? (!c.def.custom && !isLocal && c.provider !== 'mistral');
-    const hasProxy = !!cfg.catalog.proxy && !isLocal;
     const answer = new Assembler();
     let status: number | undefined;
     let headers: Record<string, string> = {};
@@ -296,8 +304,8 @@ export class AutoRouter {
       await this.save();
     };
 
-    let route = isLocal ? 'system' : this.routeFor(c.provider, hasProxy);
-    const ctl = new AbortController();
+    let { route, fallback } = this.plan(cfg, c.def);
+    let ctl = new AbortController();
     const onAbort = () => ctl.abort();
     signal.addEventListener('abort', onAbort, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -313,7 +321,8 @@ export class AutoRouter {
           providerId: c.provider, kind: 'chat', route, body: toWireBody(req, c.model, streamUsage),
           ...(isLocal ? { local: { modelFile: c.def.modelFile ?? c.model, context: c.def.context } } : {}),
         };
-        arm(isLocal ? (this.opts.localFirstTokenMs ?? 240_000) : (this.opts.firstTokenMs ?? 60_000));
+        const firstMs = this.opts.firstTokenMs ?? 60_000;
+        arm(isLocal ? (this.opts.localFirstTokenMs ?? 240_000) : fallback ? Math.min(firstMs, this.opts.directMs ?? 25_000) : firstMs);
         let networkError = '';
         const events: AsyncIterable<TransportEvent> = this.backend.request(request, ctl.signal);
         for await (const e of events) {
@@ -344,10 +353,13 @@ export class AutoRouter {
           }
         }
         failureText = networkError;
-        if (route === 'direct' && !signal.aborted && !timedOut && (status === 403 || status === undefined)) {
+        if (fallback && !signal.aborted && (status === 403 || status === undefined)) {
           route = 'proxy';
+          fallback = false;
           this.saved.proxied[c.provider] = this.now() + PROXY_TTL;
-          status = undefined; headers = {}; body = ''; failureText = '';
+          status = undefined; headers = {}; body = ''; failureText = ''; timedOut = false;
+          ctl.abort(); // the direct attempt may still be running after a time-out
+          ctl = new AbortController();
           continue;
         }
         break;
@@ -425,7 +437,7 @@ export class AutoRouter {
     if (!def) throw new AiError('provider-missing', `Unknown provider ${providerId}`);
     // A provider with a fixed list is still asked for /models so that the key and the network are really tested.
     try {
-      const list = await this.fetchModels(def, cfg.catalog.exclude, !!cfg.catalog.proxy, signal);
+      const list = await this.fetchModels(def, cfg, signal);
       const usable = candidatesOf(def, def.discover || (def.custom && !def.models?.length) ? list : (def.models ?? []).map((m) => ({ id: m })), cfg.catalog);
       const s: ProviderStatus = { state: 'ok', models: usable.length };
       this.status.set(providerId, s);

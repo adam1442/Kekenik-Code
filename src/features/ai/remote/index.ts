@@ -10,6 +10,7 @@ import type { ProviderDef, RemoteBackend, UsageRecord } from './types';
 export * from './types';
 export { AutoRouter, RouterError, continuationMessages, type ProviderStatus } from './router';
 export { RemoteChatProvider } from './provider';
+export { networkChanged, planRoute } from './route';
 export { TauriRemoteBackend } from './tauriBackend';
 
 export function createRemoteAi(backend: RemoteBackend = new TauriRemoteBackend(), options?: RouterOptions) {

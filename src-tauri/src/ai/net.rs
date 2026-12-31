@@ -248,10 +248,24 @@ fn attempt(agent: &ureq::Agent, url: &str, part: &Path, expected: u64, cancel: &
 /// Downloads `url` into `part` (resuming an existing partial file). On success `part` has exactly
 /// `expected` bytes (when `expected > 0`); the caller verifies the SHA-256 and renames it.
 pub fn download(url: &str, part: &Path, expected: u64, cancel: &AtomicBool, report: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
-    let agent = agent();
+    download_with(&agent(), url, part, expected, cancel, report)
+}
+
+/// An agent like `agent()` that goes through `proxy` (`http://` or `socks5://`).
+pub fn agent_via(proxy: &str) -> Result<ureq::Agent, String> {
+    Ok(ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .user_agent(concat!("KekenikCode/", env!("CARGO_PKG_VERSION")))
+        .proxy(ureq::Proxy::new(proxy).map_err(|_| "invalid proxy address".to_string())?)
+        .build())
+}
+
+pub fn download_with(agent: &ureq::Agent, url: &str, part: &Path, expected: u64, cancel: &AtomicBool, report: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
     let mut last = String::new();
     for n in 1..=3u64 {
-        match attempt(&agent, url, part, expected, cancel, report) {
+        match attempt(agent, url, part, expected, cancel, report) {
             Ok(()) => return Ok(()),
             Err(DlError::Cancelled) => return Err(CANCELLED.into()),
             Err(DlError::Fatal(m)) => return Err(m),

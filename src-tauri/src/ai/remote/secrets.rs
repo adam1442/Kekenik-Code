@@ -63,6 +63,15 @@ mod dpapi {
     }
 }
 
+/// DPAPI (current user) for other files under `data/secrets/`.
+pub(crate) fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
+    dpapi::protect(data)
+}
+
+pub(crate) fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
+    dpapi::unprotect(data)
+}
+
 pub fn set(dir: &Path, id: &str, origin: &str, key: &str) -> Result<(), String> {
     let key = key.trim();
     if key.is_empty() || key.len() > 4096 || !key.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
