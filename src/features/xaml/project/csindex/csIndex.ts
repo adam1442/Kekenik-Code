@@ -42,7 +42,14 @@ export class CsIndex {
     const key = this.keyOf(path);
     const old = this.files.get(key);
     if (old && old.stamp === stamp && old.size === text.length) return false;
-    const info = parseCs(path, text, stamp);
+    this.setParsed(path, parseCs(path, text, stamp));
+    return true;
+  }
+
+  /** Adds a file that was parsed elsewhere (a worker) with `parseCs`. */
+  setParsed(path: string, info: CsFileInfo): void {
+    const key = this.keyOf(path);
+    const old = this.files.get(key);
     if (old) this.drop(old);
     this.files.set(key, info);
     for (const t of info.types) {
@@ -58,7 +65,6 @@ export class CsIndex {
       else this.count(this.globals, u.ns, 1);
     }
     this.version++;
-    return true;
   }
 
   removeFile(path: string): void {

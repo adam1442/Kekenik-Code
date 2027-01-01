@@ -21,8 +21,8 @@ async function main(): Promise<void> {
   }
   gc();
   const base = process.memoryUsage().heapUsed;
-  let peak = base, longest = 0, last = performance.now();
-  const beat = (): void => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; peak = Math.max(peak, process.memoryUsage().heapUsed); };
+  let rss = 0, peak = base, longest = 0, last = performance.now();
+  const beat = (): void => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; peak = Math.max(peak, process.memoryUsage().heapUsed); rss = Math.max(rss, process.memoryUsage.rss()); };
   const hb = setInterval(beat, 2);
   const index = new ProjectIndex({ maxBytes: 64 * MB, mode: 'project' });
   const extra = benchDeps();
@@ -34,6 +34,7 @@ async function main(): Promise<void> {
     ...extra.deps,
   };
   const builder = new IndexBuilder(index, deps);
+  const rssBase = process.memoryUsage.rss();
   const t0 = performance.now();
   last = t0;
   builder.start();
@@ -48,7 +49,7 @@ async function main(): Promise<void> {
   await extra.close();
   gc(); gc();
   const kept = process.memoryUsage().heapUsed - base;
-  console.log(JSON.stringify({ files: count, sourceMB: +(total / MB).toFixed(1), indexed: index.fileCount, state: index.state, seconds: +(time / 1000).toFixed(1), peakHeapMB: +((peak - base) / MB).toFixed(0), keptHeapMB: +(kept / MB).toFixed(0), estimateMB: +(index.bytes / MB).toFixed(0), longestBlockMs: +longest.toFixed(0), firstQueryMs: +query.toFixed(0) }));
+  console.log(JSON.stringify({ files: count, sourceMB: +(total / MB).toFixed(1), indexed: index.fileCount, state: index.state, seconds: +(time / 1000).toFixed(1), peakHeapMB: +((peak - base) / MB).toFixed(0), keptHeapMB: +(kept / MB).toFixed(0), processRssGrowthMB: +((rss - rssBase) / MB).toFixed(0), estimateMB: +(index.bytes / MB).toFixed(0), longestBlockMs: +longest.toFixed(0), firstQueryMs: +query.toFixed(0) }));
   process.exit(0);
 }
 void main();
