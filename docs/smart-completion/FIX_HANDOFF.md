@@ -57,3 +57,63 @@ CI run 53156174030 on `77b72d1` (last code commit): success (linux, rust tests, 
 1. Model on; Task Manager → Details: `llama-server.exe` priority *Below normal*.
 2. `data\logs\llama-server.log`: `n_threads` ≤ 2, `print_timing` lines present, `f_keep` close to 1 while typing on one line.
 3. Type, pause ~8 s once (cold), type again: ghost text should appear within a second or two; Roslyn completion stays responsive.
+
+## Agent 2 of 3: hang / crash with "Index the project for suggestions" — same branch
+
+### Hypotheses
+| Hypothesis | Verdict | Evidence |
+|---|---|---|
+| indexing on the UI thread, one big file parsed at once | confirmed | baseline longest block 94–98 ms on 2 fast-ish cores (a weak PC is slower) |
+| "about two thirds of the time" (8 ms work / 12 ms gap) | plausible from the constants; not measured separately | |
+| `bytes` under-estimates the heap | confirmed | 149 MB kept for an estimate of 64 MB; the n-gram table was ~60 % of the heap (a string key + a `Map` per entry) |
+| up to 4000 files with no total-size limit, wrong root scanned | confirmed in code | only a per-file limit existed |
+| every `setCs` bumps `version` → whole-index work again | confirmed in code (memo keyed by `version`; `bodies()` not cached at all) | cost measured only as "first query": 35 ms at 2202 files |
+
+**Not proven:** that these are what killed the WebView on the user's PC. No dump / log from that machine was seen.
+
+### Measurements — `node scripts/bench-index/run.mjs [sizes]` (`WEAK=1` for weak-machine limits)
+Linux, 2 cores, Node 20, synthetic C#/XAML (3:1). Before = commit `c1dbefb`; after = real `WorkerParser` + `index.worker.ts` on `worker_threads`.
+
+| files | | indexed | time | peak heap | kept heap | longest block (main) |
+|---|---|---|---|---|---|---|
+| 200 | before | 200 | 0.7 s | 18 MB | 11 MB | 95 ms |
+| | after | 200 | 0.7 s | 12 MB | 5 MB | 18 ms |
+| 1000 | before | 1000 | 2.7 s | 73 MB | 51 MB | 94 ms |
+| | after | 1000 | 3.0 s | 34 MB | 23 MB | 35 ms |
+| 4000 | before | 2202 (capped) | 7.6 s | 200 MB | 149 MB | 98 ms |
+| | after | 2145 (capped, 64 MB) | 5.6 s | 78 MB | 61 MB | 27 ms |
+| 4000 | after, WEAK | 1500 (capped) | 3.4 s | 54 MB | 36 MB | 18 ms |
+
+* Heap = main isolate only. Whole-process RSS growth in the "after" runs (includes the worker): 122 MB (4000), 91 MB (4000 WEAK).
+* Longest block varies run to run (13–35 ms seen). The first query after a 4000-file scan: 15–18 ms.
+* Per keystroke with a 1500-file index (not part of the scan): `buildContext` 2–16 ms, body source 14–21 ms, n-gram ~1 ms (4 k and 200 k character files).
+
+### Done
+* Parsing / extraction in a Web Worker (`index/index.worker.ts`, `parseFile.ts`, `parserClient.ts`); the UI thread only reads, decodes and merges (`ProjectIndex.apply`). The index itself stays on the
+  UI thread: sources and the gate query it synchronously. Worker is terminated after the scan. Open / saved files > 30 k characters are parsed there too.
+  If the worker cannot start, only files <= 40 k characters are parsed (on the UI thread).
+* n-gram table keyed by a 32-bit hash, single successor packed into a number; estimate constants calibrated.
+* Limits (`limits.ts`): 4000 files / 32 MB / 6000 folders; 1500 / 10 MB / 2500 when <= 4 logical cores or <= 4 GB `deviceMemory`. Drive, share and user-home roots are not scanned.
+  Stop when `performance.memory` grew by 3 x the memory setting or passes 70 % of the heap limit. Method bodies limited to half of the budget.
+* Scan starts after the language server is `ready` + 5 s (no server: 20 s; stuck: 5 min), pauses 1.5 s after typing and in Power Save, progress and **Stop Indexing** in the status bar.
+* Crash-loop guard (`crashGuard.ts`): flag `data/smartcomplete/index-scan.flag` written before the scan, removed 30 s after it. Found at the next start → the setting is reset (off) and a sticky
+  notification is shown. Normal close / reload during a scan is marked (`beforeunload` and `kekenik:clean-exit` from `markCleanExit`) and not counted.
+* Whole-index aggregates are reused for up to 10 s in projects over 200 files.
+
+### Tested
+`tsc --noEmit`; full `vitest run` locally (before the last small fixes; afterwards smartcomplete + registry golden: 428 passed). New: `crashGuard.test.ts`, `indexScan.test.ts`
+(flag before first read, crash → off and nothing read, replaced first scan still reports, cancel, limits, root, heap stop, typing pause, start gate, worker client with a fake worker).
+The worker entry bundles on its own with Vite (45 KB). CI: see below.
+
+### Not tested / open
+* **Nothing was run on Windows, in WebView2 or on the user's laptop.** Unverified there: the worker loading under the Tauri CSP, `performance.memory` / `deviceMemory`, the status bar and notification,
+  whether the clean-exit mark survives `win.destroy()` (if not: closing during a scan turns indexing off by mistake), and whether the hang is gone.
+* The guard only covers the scan + 30 s. A crash later (while querying the index, or with the option off) is not detected.
+* A second app instance sharing the same data folder during a scan would see the flag and switch indexing off.
+* A worker has no heap cap of its own; one file is limited to 256 k characters and 30 s.
+* After a crash, cancel or limit nothing resumes by itself: switch the option off / on (or reopen the project).
+
+### Manual check on the weak PC
+1. Turn the option on: after Roslyn is ready the status bar shows `indexing n/m`; typing stays smooth; Task Manager memory settles.
+2. Close the app normally during indexing, reopen: the option is still on.
+3. Kill the app (Task Manager) during indexing, reopen: the option is off and the notification appears.
