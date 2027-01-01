@@ -12,5 +12,7 @@ export interface SmartStatus {
    */
   engineAllowed: boolean;
   message: string | null;
+  /** Why the last model request gave no suggestion (set by layer 2, shown in the status bar). */
+  modelNote?: 'timeout' | 'loading' | 'error' | null;
 }
 export const useSmartStatus = create<SmartStatus>(() => ({ state: 'off', portable: null, dataDir: null, engineAllowed: false, message: null }));

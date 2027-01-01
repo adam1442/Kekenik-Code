@@ -22,7 +22,7 @@ public class Customer : Person
 `;
 const CODE = 'namespace Shop;\npublic class Checkout\n{\n    void Run(Customer c)\n    {\n        c.|\n    }\n}\n';
 const ctxAt = (text: string, index: ProjectIndex | null): CompletionContext => ({ ...buildContext({ path: 'C:/p/Checkout.cs', text: text.replace('|', ''), offset: text.indexOf('|') }), project: index });
-const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, ...o });
+const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, maxTokens: 48, multiline: true, relatedCode: true, promptTokens: 3000, ...o });
 const indexWith = (...files: [string, string][]): ProjectIndex => { const i = new ProjectIndex({ maxBytes: 8_000_000 }); for (const [p, t] of files) i.setCs(p, t); i.markReady(); return i; };
 const sig = new AbortController().signal;
 

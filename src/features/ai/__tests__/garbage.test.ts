@@ -14,7 +14,7 @@ import { FakeBackend } from './fakes';
  * does not fail loudly — it answers with garbage. Whatever it says must never throw, never stall, and never reach the editor as text that
  * would corrupt the document (control characters, special tokens, hundreds of lines, nothing but whitespace).
  */
-const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, ...o });
+const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, maxTokens: 48, multiline: true, relatedCode: true, promptTokens: 3000, ...o });
 const METHOD = 'public class A\n{\n    public int Add(int a, int b)\n    {\n        |\n    }\n}\n';
 const events = (raw: string, step: number): InfillEvent[] => {
   const out: InfillEvent[] = [];

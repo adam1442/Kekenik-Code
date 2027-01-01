@@ -14,7 +14,7 @@ import { startAi, stopAi, getAi } from '../runtime';
 import type { InfillEvent } from '../providers/local/backend';
 import { FakeBackend } from './fakes';
 
-const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, ...o });
+const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, maxTokens: 48, multiline: true, relatedCode: true, promptTokens: 3000, ...o });
 const ctxAt = (text: string): CompletionContext => buildContext({ path: 'A.cs', text: text.replace('|', ''), offset: text.indexOf('|') });
 const CODE = 'public class A\n{\n    public int Add(int a, int b)\n    {\n        return |\n    }\n}\n';
 
@@ -206,6 +206,10 @@ describe('TauriLocalBackend (request / cancel plumbing with a fake IPC)', () => 
           const emit = (e: Partial<InfillEvent>): void => { for (const l of listeners.get('ai://infill') ?? []) l({ requestId: id, ...e }); };
           setTimeout(() => script(id, emit), 5);
         }
+        if (cmd === 'ai_infill_cancel') { // Rust confirms a cancel with the job's last event
+          const requestId = args!.requestId as string;
+          setTimeout(() => { for (const l of listeners.get('ai://infill') ?? []) l({ requestId, kind: 'cancelled' }); }, 5);
+        }
         return undefined as T;
       },
       async listen<T>(event: string, cb: (p: T) => void): Promise<() => void> {
@@ -242,6 +246,7 @@ describe('TauriLocalBackend (request / cancel plumbing with a fake IPC)', () => 
     expect(f.count()).toBe(1);
     ac.abort();
     await run;
+    await new Promise((r) => setTimeout(r, 20));
     const start = f.calls.find((c) => c.cmd === 'ai_infill')!.args!.request as { requestId: string };
     expect(f.calls.find((c) => c.cmd === 'ai_infill_cancel')?.args).toEqual({ requestId: start.requestId });
     expect(seen).toEqual(['cancelled']);

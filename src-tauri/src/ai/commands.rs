@@ -362,6 +362,9 @@ pub struct InfillEvent {
     pub startup_ms: Option<u64>,
     pub generate_ms: Option<u64>,
     pub endpoint: Option<String>,
+    /// On `delta`: uncached prompt tokens and the time the server needed to read them.
+    pub prompt_tokens: Option<u64>,
+    pub prompt_ms: Option<u64>,
 }
 
 impl InfillEvent {
@@ -397,6 +400,8 @@ fn call(conn: &Conn, path: &str, body: &Value, cancel: &AtomicBool, id: &str, on
                 if !p.content.is_empty() {
                     let mut ev = InfillEvent::new(id, "delta");
                     ev.text = Some(p.content);
+                    ev.prompt_tokens = p.prompt_n;
+                    ev.prompt_ms = p.prompt_ms;
                     on_event(ev);
                 }
                 if p.stop {

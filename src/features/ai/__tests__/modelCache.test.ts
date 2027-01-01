@@ -74,7 +74,7 @@ describe('SC-16 model answer cache vs. settings', () => {
   it('output flags are part of the fingerprint', () => {
     const t = rig();
     const tag = t.model.cacheTag();
-    for (const o of [{ langCs: false }, { langXaml: false }, { multiline: false }, { relatedCode: false }, { maxLines: 2 }, { maxTokens: 10 }, { context: 2048 }, { model: 'b.gguf' }] as Partial<LocalSettings>[]) {
+    for (const o of [{ langCs: false }, { langXaml: false }, { multiline: !LOCAL_DEFAULTS.multiline }, { relatedCode: !LOCAL_DEFAULTS.relatedCode }, { maxLines: 2 }, { maxTokens: 10 }, { context: 2048 }, { model: 'b.gguf' }] as Partial<LocalSettings>[]) {
       t.set(o);
       expect(t.model.cacheTag(), JSON.stringify(o)).not.toBe(tag);
       t.set(rigDefaults());

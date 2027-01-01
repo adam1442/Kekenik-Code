@@ -27,7 +27,7 @@ export interface StartOptions {
 }
 export interface ProcessInfo { pid: number | null; rssBytes: number | null }
 export interface InfillParams { prefix: string; suffix: string; maxTokens?: number; temperature?: number; stop?: string[]; extra?: { filename: string; text: string }[] }
-export interface InfillEvent {
+export interface InfillEvent { /** On `delta`: uncached prompt tokens and the time the server needed to read them. */ promptTokens?: number | null; promptMs?: number | null;
   requestId: string;
   kind: 'delta' | 'done' | 'error' | 'cancelled';
   text?: string | null;

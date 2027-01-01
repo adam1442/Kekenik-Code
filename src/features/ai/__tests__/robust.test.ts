@@ -28,7 +28,10 @@ describe('InfillHub', () => {
     let fail = true;
     const listeners = new Set<(p: unknown) => void>();
     const ipc: Ipc = {
-      async invoke<T>(): Promise<T> { return undefined as T; },
+      async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+        if (cmd === 'ai_infill_cancel') setTimeout(() => { for (const l of listeners) l({ requestId: args!.requestId, kind: 'cancelled' }); }, 1);
+        return undefined as T;
+      },
       async listen<T>(_e: string, cb: (p: T) => void): Promise<() => void> {
         if (fail) throw new Error('event system unavailable');
         listeners.add(cb as (p: unknown) => void);
@@ -49,6 +52,7 @@ describe('InfillHub', () => {
     ctrl.abort();
     await next;
     await it.return?.();
+    await new Promise((r) => setTimeout(r, 20));
     expect(listeners.size).toBe(0); // and it is released again when the last request ends
     be.dispose();
   });
