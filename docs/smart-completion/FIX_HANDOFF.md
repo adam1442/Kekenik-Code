@@ -183,3 +183,7 @@ Use the portable build. Open a C# project and wait for the language server. Sett
 4. The completion list opens without delay while the status bar shows the model loading.
 
 **Both on:** repeat A1, B2, C3 once. **Smart Completion off:** no grey text, no `llama-server.exe`, Roslyn completion works.
+
+### Final
+ci-check run 53166236891 on `11afab6` (last code commit): success. Merged into `chat/ai-assistant` (`d490edf`).
+build-windows-portable run 53168492669 on `d490edf`: success — https://github.com/adam1442/Kekenik-Code/actions/runs/53168492669
