@@ -12,7 +12,10 @@ import type { SmartSettings } from '../settings';
 import type { SmartStorage } from '../storage';
 import { fromEditorConfig } from '../style/resolve';
 import type { StyleValues } from '../style/model';
+import { ArgsSource } from '../sources/args';
+import { AssignSource } from '../sources/assign';
 import { BodySource } from '../sources/body';
+import { LinesSource } from '../sources/lines';
 import { GuardSource } from '../sources/guard';
 import { MvvmSource } from '../sources/mvvm';
 import { NgramSource } from '../sources/ngram';
@@ -93,6 +96,7 @@ export class GhostRuntime {
     const gate = createGate({ candidates: this.candidates });
     const sources: SuggestionSource[] = [
       new GuardSource(() => s().patterns), new BodySource(() => s().patterns), new RepeatSource(() => s().patterns), new MvvmSource(() => s().patterns), new NgramSource(() => s().patterns),
+      new AssignSource(() => s().patterns), new ArgsSource(() => s().patterns), new LinesSource(() => s().patterns),
     ];
     this.orchestrator = new GhostOrchestrator({
       sources: () => (s().ghostText ? [...sources, ...(deps.extraSources?.() ?? [])] : []),

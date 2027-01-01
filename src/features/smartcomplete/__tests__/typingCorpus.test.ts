@@ -34,6 +34,10 @@ describe('typing corpus (no model)', () => {
       }
       if (process.env.CORPUS_REPORT) console.log(`${rows.join('\n')}\nindex ${withProject ? 'on' : 'off'}: ${SCENARIOS.length} situations, shown ${shown}, correct ${correct}\n${wrong.join('\n')}`);
       expect(SCENARIOS.length).toBeGreaterThanOrEqual(40);
+      // Measured on this set before the new sources: 8 shown / 8 correct (index off), 9 / 9 (index on). A ratchet, not a target.
+      expect(shown).toBeGreaterThanOrEqual(withProject ? 34 : 28);
+      // The one known miss: after `_left = left;`, `_right = ` proposes `right;` but this user wanted something computed.
+      expect(wrong.map((w) => w.split(':')[0])).toEqual(['neg.line.swap']);
     });
   }
 });

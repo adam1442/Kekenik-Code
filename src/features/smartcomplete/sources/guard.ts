@@ -17,13 +17,13 @@ export class GuardSource implements SuggestionSource {
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncGenerator<Suggestion> {
     const m = ctx.member;
-    if (!m || (m.kind !== 'method' && m.kind !== 'ctor') || m.depth !== 0 || !ctx.atStatementStart || signal.aborted) return;
+    if (!m || (m.kind !== 'method' && m.kind !== 'ctor') || m.depth !== 0 || !ctx.atStatementStart || signal.aborted) { ctx.why?.('not-at-method-start'); return; }
     if (m.mods.includes('abstract') || m.mods.includes('extern')) return;
-    if (!onlyGuards(m.bodyBefore)) return;
+    if (!onlyGuards(m.bodyBefore)) { ctx.why?.('after-other-code'); return; }
     const whole = ctx.text.slice(m.bodyOpen, m.bodyClose);
     // a guard for this parameter must not already exist anywhere in the body, and the caret must precede the real work
     const todo = m.params.filter((p) => guardable(p, ctx) && !isGuarded(whole, p.name));
-    if (!todo.length) return;
+    if (!todo.length) { ctx.why?.('no-unguarded-parameter'); return; }
 
     const g = ctx.project?.guardStats();
     const habit = g && g.candidates >= 3 ? g.guarded / g.candidates : null;

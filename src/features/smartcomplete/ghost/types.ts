@@ -65,6 +65,10 @@ export interface CompletionContext {
   /** Filled by the orchestrator / runtime (not by `buildContext`). */
   style?: StyleValues;
   project?: import('../index/projectIndex').ProjectIndex | null;
+  /** Debug only: a source says why it offers nothing. A fixed code, never user text. */
+  why?: (code: string) => void;
+  /** The completion list is open and the text is read as if its selected item were typed: model-backed sources are not asked. */
+  listItem?: boolean;
 }
 
 export interface Suggestion {

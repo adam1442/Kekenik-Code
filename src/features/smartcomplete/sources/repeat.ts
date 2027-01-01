@@ -1,7 +1,6 @@
-import type { CsMember } from '@/features/xaml/project/csindex/types';
 import { analyzeText } from '../ghost/context';
 import type { CompletionContext, Suggestion, SuggestionSource } from '../ghost/types';
-import { bare, disposeKind, escapeRe, isReferenceType, joinLines, ownerMembers } from './util';
+import { bare, disposeKind, escapeRe, isReferenceType, joinLines, ownerMembers, typeOfName } from './util';
 
 const stripField = (n: string): string => n.replace(/^(?:_+|m_|s_)/, '').toLowerCase();
 
@@ -12,7 +11,7 @@ export class RepeatSource implements SuggestionSource {
   isEnabled(): boolean { return this.enabled(); }
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncGenerator<Suggestion> {
-    if (!ctx.atStatementStart || signal.aborted) return;
+    if (!ctx.atStatementStart || signal.aborted) { ctx.why?.('not-at-statement-start'); return; }
     for (const f of [this.ctorAssign, this.mapping, this.switchEnum, this.dispose]) {
       if (signal.aborted) return;
       for (const s of f.call(this, ctx)) yield s;
@@ -66,7 +65,7 @@ export class RepeatSource implements SuggestionSource {
       break;
     }
     if (!kind || !mapped.size) return;
-    const typeText = this.typeOfName(ctx, obj);
+    const typeText = typeOfName(ctx, obj);
     const info = typeText ? ctx.project.typeNamed(bare(typeText))[0] : undefined;
     if (!info) return;
     const props = ctx.project.membersOf(info).members.filter((x) => (x.kind === 'property' || x.kind === 'field') && !x.isStatic && x.access === 'public' && x.canRead);
@@ -77,7 +76,7 @@ export class RepeatSource implements SuggestionSource {
       const dInfo = nm ? ctx.project.typeNamed(nm[1])[0] : undefined;
       if (dInfo) dstProps = new Set(ctx.project.membersOf(dInfo).members.filter((x) => x.canWrite || x.initOnly).map((x) => x.name));
     } else {
-      const dt = this.typeOfName(ctx, dst);
+      const dt = typeOfName(ctx, dst);
       const dInfo = dt ? ctx.project.typeNamed(bare(dt))[0] : undefined;
       if (dInfo) dstProps = new Set(ctx.project.membersOf(dInfo).members.filter((x) => x.canWrite).map((x) => x.name));
     }
@@ -95,17 +94,6 @@ export class RepeatSource implements SuggestionSource {
     const take = remaining.slice(0, 1);
     yield { text: take.map((n, i) => line(n, i, 1)).join('\n'), sourceId: this.id, pattern: 'repeat.mapping', confidence: conf };
     if (remaining.length > 1) { const all = remaining.slice(0, 8); yield { text: joinLines(all.map((n, i) => line(n, i, all.length)), ctx.indent), sourceId: this.id, pattern: 'repeat.mapping', confidence: conf - 0.04 }; }
-  }
-
-  private typeOfName(ctx: CompletionContext, name: string): string | undefined {
-    const p = ctx.member?.params.find((x) => x.name === name);
-    if (p) return p.type;
-    const body = ctx.member?.bodyBefore ?? ctx.before;
-    const decl = new RegExp(`(?:^|[\\s;(])([A-Za-z_][\\w.<>?,\\[\\]]*)\\s+${escapeRe(name)}\\s*(?:=|;|in\\b)`).exec(body);
-    if (decl && decl[1] !== 'var' && decl[1] !== 'return') return decl[1];
-    const nw = new RegExp(`\\b${escapeRe(name)}\\s*=\\s*new\\s+([\\w.]+)`).exec(body);
-    if (nw) return nw[1];
-    return ownerMembers(ctx).members.find((x: CsMember) => x.name === name && (x.kind === 'field' || x.kind === 'property'))?.type;
   }
 
   // ── switch over an enum: the next missing `case` (or `default`) ──
@@ -129,7 +117,7 @@ export class RepeatSource implements SuggestionSource {
     } else return;
     const name = /^(?:this\.)?(\w+)$/.exec(expr)?.[1];
     if (!name) return;
-    const typeText = this.typeOfName(ctx, name);
+    const typeText = typeOfName(ctx, name);
     const en = typeText ? ctx.project.typeNamed(bare(typeText)).find((t) => t.kind === 'enum') : undefined;
     if (!en) return;
     const block = ctx.text.slice(toks[inner.open].end, toks[inner.close].start);

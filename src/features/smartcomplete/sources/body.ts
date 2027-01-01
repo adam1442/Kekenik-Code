@@ -68,7 +68,7 @@ export class BodySource implements SuggestionSource {
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncGenerator<Suggestion> {
     const m = ctx.member;
-    if (!m || m.kind !== 'method' || m.depth !== 0 || !ctx.atStatementStart || !ctx.project || !isEmptyBody(ctx) || signal.aborted) return;
+    if (!m || m.kind !== 'method' || m.depth !== 0 || !ctx.atStatementStart || !ctx.project || !isEmptyBody(ctx) || signal.aborted) { ctx.why?.('not-an-empty-method'); return; }
     if (m.mods.includes('abstract') || m.mods.includes('extern')) return;
     const typeName = ctx.type?.name ?? '';
     const cur = { name: m.name, returnType: m.returnType, params: m.params, type: typeName };
@@ -78,6 +78,7 @@ export class BodySource implements SuggestionSource {
       .filter((x) => x.s >= 0.6)
       .sort((a, c) => c.s - a.s)
       .slice(0, 2);
+    if (!best.length) ctx.why?.('no-similar-method');
     const { members, info: curInfo } = ownerMembers(ctx);
     const curNames = new Set(members.map((x) => x.name));
     for (const { b, s } of best) {

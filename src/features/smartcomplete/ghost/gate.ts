@@ -23,7 +23,7 @@ export class RoslynCandidates {
   clear(): void { this.names.clear(); }
 }
 
-const WELL_KNOWN = new Set('System Console Math String Convert Task Enumerable List Dictionary HashSet Array Guid DateTime TimeSpan File Path Directory Environment Exception ArgumentNullException ArgumentException ArgumentOutOfRangeException InvalidOperationException NotImplementedException NotSupportedException ObjectDisposedException CancellationToken CancellationTokenSource Debug Trace nameof typeof default value var string object int long bool double float decimal char byte Dispose ToString Equals GetHashCode Count Length Any All First FirstOrDefault Select Where ToList ToArray OrderBy Add Remove Contains Invoke Cancel ThrowIfNull IsNullOrEmpty IsNullOrWhiteSpace Empty'.split(' '));
+const WELL_KNOWN = new Set('System Console Math String Convert Task Enumerable List Dictionary HashSet Array Guid DateTime TimeSpan File Path Directory Environment Exception ArgumentNullException ArgumentException ArgumentOutOfRangeException InvalidOperationException NotImplementedException NotSupportedException ObjectDisposedException CancellationToken CancellationTokenSource Debug Trace nameof typeof default value var string object int long bool double float decimal char byte Dispose ToString Equals GetHashCode Count Length Min Max Sum Any All First FirstOrDefault Select Where ToList ToArray OrderBy Add Remove Contains Invoke Cancel ThrowIfNull IsNullOrEmpty IsNullOrWhiteSpace Empty'.split(' '));
 
 export function createGate(deps: { candidates: RoslynCandidates | null }): SymbolGate {
   return {

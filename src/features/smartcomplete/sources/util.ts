@@ -100,3 +100,15 @@ export function disposeKind(type: string, project: ProjectLike | null | undefine
   walk(type, 0);
   return sync && asyncD ? 'both' : sync ? 'sync' : asyncD ? 'async' : 'none';
 }
+
+/** The declared type of a parameter, local or field of the current class, as written; `undefined` when not visible (`var`). */
+export function typeOfName(ctx: CompletionContext, name: string): string | undefined {
+  const p = ctx.member?.params.find((x) => x.name === name);
+  if (p) return p.type;
+  const body = ctx.member?.bodyBefore ?? ctx.before;
+  const decl = new RegExp(`(?:^|[\\s;(])([A-Za-z_][\\w.<>?,\\[\\]]*)\\s+${escapeRe(name)}\\s*(?:=|;|in\\b)`).exec(body);
+  if (decl && decl[1] !== 'var' && decl[1] !== 'return') return decl[1];
+  const nw = new RegExp(`\\b${escapeRe(name)}\\s*=\\s*new\\s+([\\w.]+)`).exec(body);
+  if (nw) return nw[1];
+  return ownerMembers(ctx).members.find((x) => x.name === name && (x.kind === 'field' || x.kind === 'property'))?.type;
+}

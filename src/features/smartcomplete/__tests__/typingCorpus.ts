@@ -72,4 +72,17 @@ export const SCENARIOS: Scenario[] = [
   { id: 'neg.return', src: cls('S', '    private int _count;\n    int M()\n    {\n        return |\n    }'), intended: '_count * 2;' },
   { id: 'neg.memberLevel', src: cls('S', '    private int _count;\n\n    |'), intended: 'public void Reset() => _count = 0;' },
   { id: 'neg.secondLocal', src: cls('S', '    void M(string path)\n    {\n        var text = File.ReadAllText(path);\n        var lines = |\n    }'), intended: 'text.Split(\'\\n\');' },
+  // ── as Monaco really leaves the line: brackets auto-closed ──
+  { id: 'auto.reactive', src: cls('Vm', '    private string _city;\n    public string City\n    {\n        get => _city;\n        set => this.RaiseAndSetIfChanged(ref |)\n    }', ' : ReactiveObject'), intended: '_city, value' },
+  { id: 'auto.event.invoke', src: cls('Vm', '    public event PropertyChangedEventHandler PropertyChanged;\n\n    protected void Raise(string propertyName)\n    {\n        PropertyChanged?.Invoke(this, |)\n    }'), intended: 'new PropertyChangedEventArgs(propertyName)' },
+  { id: 'auto.args.own', src: cls('S', '    void Add(string key, string value) { }\n\n    void M()\n    {\n        var key = "a";\n        var value = "b";\n        Add(|)\n    }'), intended: 'key, value' },
+  { id: 'auto.dict', src: cls('S', '    void M(Dictionary<string, object> d, string name, int age)\n    {\n        d.Add("name", name);\n        d.Add("age", |)\n    }'), intended: 'age' },
+  // ── more places where a guess would be wrong ──
+  { id: 'neg.line.swap', src: cls('S', '    void M(int left, int right)\n    {\n        _left = left;\n        _right = |\n    }'), intended: 'Math.Max(left, right);' },
+  { id: 'neg.line.compare', src: cls('S', '    void M(Person a)\n    {\n        var first = a.FirstName;\n        if (first == |)\n    }'), intended: '"x"' },
+  { id: 'neg.args.other', src: cls('S', '    void Move(int x, int y) { }\n\n    void M(int x, int y)\n    {\n        Move(y, |)\n    }'), intended: 'x' },
+  { id: 'neg.ctor.two', src: cls('S', '    private readonly IRepo _main;\n\n    public S(IRepo first, IRepo second)\n    {\n        _main = |\n    }'), intended: 'second;', files: repo },
+  { id: 'neg.assign.method', src: cls('S', '    private int _count;\n\n    void Reset(int count)\n    {\n        var other = |\n    }'), intended: '0;' },
+  { id: 'neg.new.throw', src: cls('S', '    void M()\n    {\n        throw new |\n    }'), intended: 'InvalidOperationException();' },
+  { id: 'neg.lines.log', src: cls('S', '    void M()\n    {\n        Log.Info("start");\n        Log.Info(|)\n    }'), intended: '"done"' },
 ];

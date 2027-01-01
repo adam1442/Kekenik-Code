@@ -4,7 +4,10 @@ import { GhostOrchestrator, type OrchestratorDeps } from '../ghost/orchestrator'
 import type { CompletionContext, Suggestion, SuggestionSource } from '../ghost/types';
 import { ProjectIndex } from '../index/projectIndex';
 import type { StyleValues } from '../style/model';
+import { ArgsSource } from '../sources/args';
+import { AssignSource } from '../sources/assign';
 import { BodySource } from '../sources/body';
+import { LinesSource } from '../sources/lines';
 import { GuardSource } from '../sources/guard';
 import { MvvmSource } from '../sources/mvvm';
 import { NgramSource } from '../sources/ngram';
@@ -24,7 +27,7 @@ export function ctxAt(src: string, files: Record<string, string> = {}, xaml: Rec
 }
 
 export const on = (): boolean => true;
-export const allSources = (): SuggestionSource[] => [new GuardSource(on), new BodySource(on), new RepeatSource(on), new MvvmSource(on), new NgramSource(on)];
+export const allSources = (): SuggestionSource[] => [new GuardSource(on), new BodySource(on), new RepeatSource(on), new MvvmSource(on), new NgramSource(on), new AssignSource(on), new ArgsSource(on), new LinesSource(on)];
 
 export async function collect(source: SuggestionSource, ctx: CompletionContext): Promise<Suggestion[]> {
   const out: Suggestion[] = [];
