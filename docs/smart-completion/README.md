@@ -42,6 +42,23 @@ Using ghost text: `Tab` accepts, `Ctrl+→` accepts one word, `Alt+]` / `Alt+[` 
 
 **View learned style**, **Reset** and **Export** on the page show, clear or save what was learned. Exports contain counters only.
 
+## Suggestions without a model
+
+With *Pattern-based suggestions* on, ghost text is offered only where the code itself makes the continuation clear:
+
+* fields and properties from constructor parameters (`_repo = |`), same-named assignments;
+* `new |` after a declared collection or concrete project class;
+* arguments that have the same name (and type) as the parameters (`Save(|`);
+* a line that repeats the one above with one word changed (`_height = |`, `LastNameBox.Text = |`);
+* MVVM accessors (`get => |`, `SetProperty(ref |`, `OnPropertyChanged(|`), commands, `PropertyChanged?.Invoke(this, |`;
+* guard clauses, similar method bodies, enum `switch`, mappings, `Dispose`, and short continuations seen often in the project.
+
+When it is not clear, nothing is shown. Suggestions that use names from other files need *Index the project for suggestions*.
+While the completion list is open, ghost text shows only the rest of the **selected** item; `Tab` accepts the list item, a second `Tab` the rest.
+
+**Why is nothing suggested?** Turn on *Record why suggestions are not shown*, type, and open the settings page again: it lists one short reason per source
+(no code is recorded or saved).
+
 ## Using a local model
 
 1. *Settings ▸ Editor ▸ Smart Completion ▸ Local Model*. Choose **Install engine** — the page shows the size and licence first. The download shows

@@ -119,3 +119,67 @@ The worker entry bundles on its own with Vite (45 KB). CI: see the end.
 3. Kill the app (Task Manager) during indexing, reopen: the option is off and the notification appears.
 
 CI run 53161538801 on `63ce830` (last code commit of agent 2): success — linux (tests + production build), windows, rust tests, desktop-preview, engine smoke, fixtures.
+
+## Agent 3 of 3: suggestions without a model, final test, merge — same branch
+
+### Hypotheses
+| Hypothesis | Verdict | Evidence |
+|---|---|---|
+| without a model ghost text almost never appears | confirmed | 8 of 64 typing situations with the default settings (project index off) |
+| ghost text is deliberately hidden while the completion list is open | confirmed in code | `selectedSuggestionInfo` returned nothing |
+| the n-gram source needs about 5 repetitions | partly: at probability 1.0 four are enough (`4/6 × 0.9 = 0.6 ≥ 0.55`); more at lower probability | arithmetic |
+| other sources cover only special patterns | confirmed | typing corpus |
+
+### Measurements — `CORPUS_REPORT=1 npx vitest run src/features/smartcomplete/__tests__/typingCorpus.test.ts`
+64 situations (C# / WPF / Avalonia, including ones where a guess would be wrong). "Correct" = the top suggestion is a prefix, ending on a word boundary, of what the scenario's user writes.
+**The set was written by the agent that wrote the new sources; it is not recorded typing from real users, so treat the numbers as a regression measure, not as a field hit rate.**
+
+| | before: shown / correct | after: shown / correct |
+|---|---|---|
+| project index off (default) | 8 / 8 | 28 / 27 |
+| project index on | 9 / 9 | 34 / 33 |
+
+The one wrong suggestion (kept in the set): after `_left = left;`, `_right = ` proposes `right;` where the scenario's user wanted `Math.Max(left, right)`.
+**Thresholds were not changed**: on this set `MIN_SUPPORT` 2, `MIN_PROB` 0.6, `minScore` 0.4–0.65 and `support / 4` gave identical results; `minScore` 0.75 lost correct suggestions.
+
+### Done
+* New sources: `sources/assign.ts` (parameter → field / property, `new` of the declared type), `sources/args.ts` (same-named arguments), `sources/lines.ts` (repeated lines with a changed word); MVVM accessor / notify / command continuations in `sources/mvvm.ts`.
+* Debug reasons: setting `smart.ghostDebug` (off), `ghost/diag.ts` keeps only fixed codes in memory; listed on the settings page.
+* List open: the continuation of the selected item only; model-backed sources are not asked; these previews are not counted in the behaviour statistics.
+* `Min` / `Max` / `Sum` added to the symbol gate's well-known names.
+* Review of agents 1 and 2: exit path dispatches `kekenik:clean-exit` synchronously before the window is destroyed; server arguments match the table above. No code changed there.
+
+### Tested
+`tsc --noEmit`, full `vitest run` (5775 passed, 324 skipped; before the last one-line length cap, afterwards the smartcomplete folder again). New: `typingCorpus.test.ts`, `diag.test.ts`,
+`ghostSuggestList.test.ts` (real headless Monaco 0.58: preview next to the list, first `Tab` = list item, second = rest, a hung ghost source does not delay the list), one case in `completionAccept.test.ts` (broken hooks do not change the list).
+
+### Not tested / limits
+* **Nothing was run on Windows or in WebView2, and the app was not clicked by hand** (that includes the new settings row and the reasons list).
+* No preview next to the list when the selected item carries inserted `()` / `<>` (only plain names).
+* Nothing is offered after `new` for an interface, `var`, or a type the index does not know; nothing while a `(` is left unclosed (auto-closing brackets switched off).
+* A renamed line that introduces a member name unknown to the index and to Roslyn's last list is dropped.
+* Noticed by reading, not measured or changed: with the project index on, the open file's n-grams can be counted twice (its scan contribution plus the local table).
+
+### Manual test on Windows
+Use the portable build. Open a C# project and wait for the language server. Settings ▸ Editor ▸ Smart Completion: turn on *Record why suggestions are not shown*.
+
+**A. Model off, index off (default)**
+1. In a constructor with `IRepo repo` and field `_repo`: type `_repo = ` → grey `repo;`, `Tab` inserts it.
+2. Type `_width = width;`, Enter, `_height = ` → `height;`.
+3. Type `List<string> names = new ` in a method → `List<string>();`.
+4. Type the first letters of a parameter so the list opens → grey rest of the selected item; `Tab` inserts the item only, `Tab` again the rest. `Esc` closes.
+5. In a comment and a string: nothing.
+6. Open the settings page → *Why nothing was suggested* has entries and no code.
+
+**B. Model off, index on**
+1. Turn the index on; the status bar shows `indexing n/m` and typing stays smooth.
+2. In another file: `_repo.Save(` where `id`, `name` are in scope → `id, name`.
+3. Close during indexing, reopen: the option is still on. Kill the process during indexing, reopen: it is off, with a notification.
+
+**C. Model on, index off**
+1. Install engine and model, *Use*, *Use a local AI model for inline completion*, *Test connection*.
+2. Task Manager ▸ Details: `llama-server.exe` is *Below normal*.
+3. Type new code where no pattern applies, pause: model ghost text appears within a few seconds (the first one is slower); typing and the Roslyn list stay responsive meanwhile.
+4. The completion list opens without delay while the status bar shows the model loading.
+
+**Both on:** repeat A1, B2, C3 once. **Smart Completion off:** no grey text, no `llama-server.exe`, Roslyn completion works.
