@@ -27,6 +27,15 @@ use super::localhttp;
 use super::sys;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The editor, Roslyn and the UI always go first.
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+/// llama-server looks at a cancelled request only between two decode calls of at most this many tokens.
+const SMALL_BATCH: u32 = 64;
+const CACHE_REUSE: u32 = 32;
+
+const fn creation_flags() -> u32 {
+    CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+}
 const MAX_RESTARTS: u32 = 3;
 const READY_TIMEOUT: Duration = Duration::from_secs(240);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(20);
@@ -50,6 +59,9 @@ pub struct ServerConfig {
     pub model_bytes: u64,
     pub threads: u32,
     pub context: u32,
+    /// true = the prompt is built by us (`/completion`), so the batch can be small for a fast cancel. `/infill` must keep
+    /// the default batch: llama.cpp cuts its prefix to 3/4 of `n_batch`, from the front.
+    pub small_batch: bool,
     /// 0 = never stop because of inactivity
     pub idle_minutes: u32,
 }
@@ -247,7 +259,7 @@ pub fn log_tail(path: &Path) -> String {
 /// The API key is NOT part of the command line (any program of the same Windows user can read another process's arguments);
 /// `spawn` hands it over as `LLAMA_API_KEY` (the pinned build reads that variable: `common/arg.cpp`, `--api-key` `.set_env`).
 pub fn build_args(cfg: &ServerConfig, port: u16) -> Vec<String> {
-    vec![
+    let mut args: Vec<String> = vec![
         "-m".into(),
         cfg.model_path.to_string_lossy().into_owned(),
         "--host".into(),
@@ -262,8 +274,18 @@ pub fn build_args(cfg: &ServerConfig, port: u16) -> Vec<String> {
         "1".into(),
         "--offline".into(),
         "--cache-reuse".into(),
-        "256".into(),
-    ]
+        CACHE_REUSE.to_string(),
+        // no busy waiting between decodes: idle worker threads must not burn the cores the editor needs
+        "--poll".into(),
+        "0".into(),
+    ];
+    if cfg.small_batch {
+        for flag in ["-b", "-ub"] {
+            args.push(flag.into());
+            args.push(SMALL_BATCH.to_string());
+        }
+    }
+    args
 }
 
 /// `llama-server` receives its command line through the ANSI code page on Windows, so a model path with Persian letters (or any other
@@ -326,11 +348,11 @@ fn spawn(cfg: &ServerConfig, launch: &Launch, port: u16, key: &str) -> Result<Ch
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.creation_flags(creation_flags());
     }
     #[cfg(not(windows))]
     {
-        let _ = CREATE_NO_WINDOW;
+        let _ = creation_flags();
     }
     let child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", launch.exe.display()))?;
     if let Err(e) = crate::job::assign_pid(child.id()) {
@@ -518,7 +540,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> ServerConfig {
-        ServerConfig { model_path: PathBuf::from("/m/a.gguf"), model_file: "a.gguf".into(), model_bytes: 1 << 20, threads: 4, context: 4096, idle_minutes: 10 }
+        ServerConfig { model_path: PathBuf::from("/m/a.gguf"), model_file: "a.gguf".into(), model_bytes: 1 << 20, threads: 4, context: 4096, small_batch: true, idle_minutes: 10 }
     }
 
     #[test]
@@ -539,6 +561,19 @@ mod tests {
         assert_eq!(a[i + 1], "64");
         let i = a.iter().position(|x| x == "-c").unwrap();
         assert_eq!(a[i + 1], "512");
+    }
+
+    #[test]
+    fn arguments_keep_the_machine_responsive() {
+        let joined = build_args(&cfg(), 1).join(" ");
+        assert!(joined.contains("--cache-reuse 32"));
+        assert!(joined.contains("--poll 0"));
+        assert!(joined.contains("-b 64 -ub 64"));
+        let mut c = cfg();
+        c.small_batch = false;
+        let joined = build_args(&c, 1).join(" ");
+        assert!(!joined.contains("-b ") && !joined.contains("-ub "), "/infill truncates the prefix to 3/4 of the batch");
+        assert_eq!(creation_flags(), 0x0800_4000);
     }
 
     #[test]
@@ -611,7 +646,7 @@ mod tests {
         let _ = fs::create_dir_all(&root);
         let exe = PathBuf::from(exe);
         let launch = Launch { engine_dir: exe.parent().unwrap().to_path_buf(), exe, cache_dir: root.join("cache"), log_path: root.join("llama.log") };
-        let c = ServerConfig { model_path: PathBuf::from(&model), model_file: "live.gguf".into(), model_bytes: fs::metadata(&model).unwrap().len(), threads: 2, context: 2048, idle_minutes: 0 };
+        let c = ServerConfig { model_path: PathBuf::from(&model), model_file: "live.gguf".into(), model_bytes: fs::metadata(&model).unwrap().len(), threads: 2, context: 2048, small_batch: true, idle_minutes: 0 };
         let m = ServerManager::new(Arc::new(|_: &ServerStatus| {}));
         let conn = m.ensure(&c, &launch, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{e}\n{}", log_tail(&launch.log_path)));
         // the key is enforced

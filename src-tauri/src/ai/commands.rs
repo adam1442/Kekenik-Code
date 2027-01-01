@@ -16,7 +16,7 @@ use super::dirs::AiDirs;
 use super::hash::CANCELLED;
 use super::infill::{build_completion_body, build_infill_body, infill_unsupported, parse_piece, InfillParams};
 use super::localhttp::{self, Flow, SseParser};
-use super::manifest::{self, Catalog, FimMode, ModelEntry};
+use super::manifest::{self, Catalog, ModelEntry};
 use super::network::commands::NetState;
 use super::provision::{self, EngineStatus, LocalModel, ModelStatus, Progress};
 use super::server::{Conn, Emit, Launch, ServerConfig, ServerManager, ServerStatus};
@@ -260,7 +260,7 @@ pub async fn ai_import_model(app: AppHandle, state: St<'_>, path: String) -> Res
 pub struct StartRequest {
     /// `name.gguf` or `imported/name.gguf` inside data/models
     pub model_file: String,
-    /// 0 = automatic (half of the logical cores, at most 8)
+    /// 0 = automatic (at most 2, one core stays free; see `auto_threads`)
     #[serde(default)]
     pub threads: u32,
     #[serde(default = "default_context")]
@@ -281,9 +281,9 @@ fn default_idle() -> u32 {
     10
 }
 
-fn auto_threads() -> u32 {
-    let n = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(2);
-    (n / 2).clamp(1, 8)
+/// `logical / 2` approximates the physical cores; one of them is left to the editor and more than 2 are never taken.
+fn auto_threads(logical: u32) -> u32 {
+    (logical / 2).saturating_sub(1).clamp(1, 2)
 }
 
 fn prepare(st: &AiState, req: &StartRequest) -> Result<(ServerConfig, Launch, Option<ModelEntry>), String> {
@@ -301,7 +301,8 @@ fn prepare(st: &AiState, req: &StartRequest) -> Result<(ServerConfig, Launch, Op
         model_path,
         model_file: req.model_file.clone(),
         model_bytes: bytes,
-        threads: if req.threads == 0 { auto_threads() } else { req.threads },
+        threads: if req.threads == 0 { auto_threads(std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(2)) } else { req.threads },
+        small_batch: entry.is_some() || req.fim_from.as_deref().is_some_and(|f| manifest::model(c, f).is_some()),
         context: req.context.clamp(512, 32768),
         idle_minutes: req.idle_minutes.min(24 * 60),
     };
@@ -436,24 +437,17 @@ fn run_infill(st: &AiState, req: &InfillRequest, cancel: &AtomicBool, on_event: 
     // A custom (not catalog) model may borrow the FIM tokens of a catalog family chosen by the user.
     let custom: Option<ModelEntry> = if entry.is_none() { req.server.fim_from.as_deref().and_then(|fid| manifest::model(manifest::catalog().ok()?, fid)) } else { None };
     let tmpl_src: Option<&ModelEntry> = entry.as_ref().or(custom.as_ref());
-    let mode = match (&entry, &custom) {
-        (Some(e), _) => e.fim.mode,
-        (None, Some(_)) => FimMode::Completion,
-        _ => FimMode::Infill,
-    };
     let tmpl_stop: Vec<String> = tmpl_src.map(|e| e.fim.template.stop.clone()).unwrap_or_default();
     let id = req.request_id.as_str();
-    let (mut path, body) = match (mode, tmpl_src) {
-        (FimMode::Completion, Some(e)) => ("/completion", build_completion_body(&req.params, &e.fim.template)),
-        _ => ("/infill", build_infill_body(&req.params, &tmpl_stop)),
+    // With a known template the prompt is built here (`/completion`): `/infill` would cut the prefix to 3/4 of the small
+    // batch, and a sliding start defeats the prompt cache. Only a model without a catalog template goes through `/infill`.
+    let (path, body) = match tmpl_src {
+        Some(e) => ("/completion", build_completion_body(&req.params, &e.fim.template)),
+        None => ("/infill", build_infill_body(&req.params, &tmpl_stop)),
     };
-    let mut r = call(&conn, path, &body, cancel, id, on_event)?;
+    let r = call(&conn, path, &body, cancel, id, on_event)?;
     if path == "/infill" && r.status != 200 && infill_unsupported(r.status, &r.raw) {
-        let Some(e) = tmpl_src else {
-            return Err("This model does not support fill-in-the-middle (the server rejected /infill) and it is not in the catalog, so there is no known prompt template for it. Use one of the catalog models or a GGUF that includes FIM tokens.".into());
-        };
-        path = "/completion";
-        r = call(&conn, path, &build_completion_body(&req.params, &e.fim.template), cancel, id, on_event)?;
+        return Err("This model does not support fill-in-the-middle (the server rejected /infill) and it is not in the catalog, so there is no known prompt template for it. Use one of the catalog models or a GGUF that includes FIM tokens.".into());
     }
     st.server.touch();
     if r.status == 401 {
@@ -648,8 +642,9 @@ mod tests {
     }
 
     #[test]
-    fn thread_default_is_bounded() {
-        let t = auto_threads();
-        assert!((1..=8).contains(&t));
+    fn automatic_threads_leave_a_core_free() {
+        for (logical, threads) in [(1, 1), (2, 1), (4, 1), (6, 2), (8, 2), (64, 2)] {
+            assert_eq!(auto_threads(logical), threads, "{logical} logical cores");
+        }
     }
 }

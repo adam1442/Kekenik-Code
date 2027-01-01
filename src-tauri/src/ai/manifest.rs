@@ -60,6 +60,11 @@ pub struct FimTemplate {
     pub middle: String,
     #[serde(default)]
     pub stop: Vec<String>,
+    /// Repository / file separator tokens of the family, used to lay out related code the way `/infill` does.
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]

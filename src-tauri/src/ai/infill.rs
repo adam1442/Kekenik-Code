@@ -65,12 +65,40 @@ pub fn build_fim_prompt(t: &FimTemplate, prefix: &str, suffix: &str) -> String {
     format!("{}{}{}{}{}", t.prefix, prefix, t.suffix, suffix, t.middle)
 }
 
+/// Related code in front of the FIM prompt, in the same layout as llama.cpp's `format_prompt_infill` (b13806).
+pub fn build_extra_prompt(t: &FimTemplate, extra: &[ExtraChunk]) -> String {
+    let mut out = String::new();
+    if extra.is_empty() {
+        return out;
+    }
+    if let Some(repo) = &t.repo {
+        out.push_str(repo);
+        out.push_str("myproject\n");
+    }
+    for c in extra.iter().take(8) {
+        match &t.file {
+            Some(sep) => {
+                out.push_str(sep);
+                out.push_str(&c.filename);
+                out.push('\n');
+            }
+            None => out.push_str("\n\n--- snippet ---\n\n"),
+        }
+        out.push_str(&c.text);
+    }
+    if let Some(sep) = &t.file {
+        out.push_str(sep);
+        out.push_str("filename\n");
+    }
+    out
+}
+
 pub fn build_completion_body(p: &InfillParams, t: &FimTemplate) -> Value {
     let mut stop: Vec<String> = t.stop.clone();
     stop.extend(p.stop.iter().cloned());
     stop.truncate(16);
     json!({
-        "prompt": build_fim_prompt(t, &p.prefix, &p.suffix),
+        "prompt": build_extra_prompt(t, &p.extra) + &build_fim_prompt(t, &p.prefix, &p.suffix),
         "n_predict": clamp_tokens(p.max_tokens),
         "temperature": p.temperature.clamp(0.0, 1.5),
         "top_k": 40,
@@ -128,7 +156,7 @@ mod tests {
     }
 
     fn qwen() -> FimTemplate {
-        FimTemplate { prefix: "<|fim_prefix|>".into(), suffix: "<|fim_suffix|>".into(), middle: "<|fim_middle|>".into(), stop: vec!["<|endoftext|>".into()] }
+        FimTemplate { prefix: "<|fim_prefix|>".into(), suffix: "<|fim_suffix|>".into(), middle: "<|fim_middle|>".into(), stop: vec!["<|endoftext|>".into()], repo: Some("<|repo_name|>".into()), file: Some("<|file_sep|>".into()) }
     }
 
     #[test]
@@ -154,6 +182,14 @@ mod tests {
         let b = build_completion_body(&params(), &qwen());
         assert_eq!(b["prompt"], "<|fim_prefix|>int a = <|fim_suffix|>;<|fim_middle|>");
         assert_eq!(b["stop"], json!(["<|endoftext|>", "\n\n"]));
+    }
+
+    #[test]
+    fn related_code_precedes_the_fim_prompt_like_infill_does() {
+        let mut p = params();
+        p.extra = vec![ExtraChunk { filename: "A.cs".into(), text: "class A;\n".into() }];
+        let b = build_completion_body(&p, &qwen());
+        assert_eq!(b["prompt"], "<|repo_name|>myproject\n<|file_sep|>A.cs\nclass A;\n<|file_sep|>filename\n<|fim_prefix|>int a = <|fim_suffix|>;<|fim_middle|>");
     }
 
     #[test]

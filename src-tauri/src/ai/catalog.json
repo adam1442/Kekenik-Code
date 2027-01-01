@@ -44,7 +44,7 @@
       "fim": {
         "mode": "infill",
         "verified": "infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
-        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
+        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "repo": "<|repo_name|>", "file": "<|file_sep|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
       },
       "note": "Fastest. Tested by the project owner on the target machine."
     },
@@ -67,7 +67,7 @@
       "fim": {
         "mode": "infill",
         "verified": "infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
-        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
+        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "repo": "<|repo_name|>", "file": "<|file_sep|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
       },
       "note": "Better quality than 0.5B, roughly 2-3x slower. The repository's current head only keeps Q2_K/Q3_K_M; this entry is pinned to the last revision that still has the full quantization set."
     },
@@ -90,7 +90,7 @@
       "fim": {
         "mode": "infill",
         "verified": "downloaded, SHA-256 re-checked, infill answered 'a + b;' on llama.cpp b13806 (Linux build of the same tag)",
-        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
+        "template": { "prefix": "<|fim_prefix|>", "suffix": "<|fim_suffix|>", "middle": "<|fim_middle|>", "repo": "<|repo_name|>", "file": "<|file_sep|>", "stop": ["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"] }
       },
       "note": "Higher precision than Q4_K_M, larger and slower."
     },
