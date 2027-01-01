@@ -13,6 +13,7 @@ export interface SmartSettings {
   patterns: boolean;
   projectIndex: boolean;
   indexMemoryMb: number;
+  ghostDebug: boolean;
 }
 
 const PAGE = ['Editor', 'Smart Completion'];
@@ -30,6 +31,7 @@ export const SMART_DEFS: SettingDefinition[] = [
   mk('ghostDelayMs', 'number', 180, 'Ghost text delay', 'Features', 'How long to wait after you stop typing before suggesting. Typing cancels pending suggestions.', { min: 0, max: 1500, step: 10, unit: 'ms', visibleWhen: (g) => on(g) && g('smart.ghostText') === true }),
   mk('patterns', 'boolean', true, 'Pattern-based suggestions', 'Features', 'Guard clauses, bodies of similar methods, repeated patterns (constructor assignments, mappings, switch over enums, Dispose), WPF/MVVM members and short token continuations — all from your own code, no model.', { visibleWhen: (g) => on(g) && g('smart.ghostText') === true }),
   mk('behaviorLearning', 'boolean', true, 'Learn from accepted / rejected suggestions', 'Features', 'Counts (never code) how often each kind of suggestion is accepted, partly accepted, rejected or edited right after accepting, and favours what you accept more often. Local only.', { visibleWhen: (g) => on(g) && g('smart.ghostText') === true }),
+  mk('ghostDebug', 'boolean', false, 'Record why suggestions are not shown', 'Features', 'For troubleshooting: counts a short reason per suggestion source (never code, in memory only) and lists them on this page.', { visibleWhen: (g) => on(g) && g('smart.ghostText') === true }),
   mk('projectIndex', 'boolean', false, 'Index the project for suggestions', 'Features', 'Scans the C# and XAML files of the workspace in the background (after the project has loaded, paused while typing and in Power Save) so suggestions can learn from other files. It turns itself off if the app stopped during a scan. Off: only the file you are editing is analysed. Off by default on weak machines.', { visibleWhen: on }),
   mk('indexMemoryMb', 'number', 64, 'Project index memory limit (MB)', 'Features', 'Upper bound for the in-memory index. The index is rebuilt smaller / skipped when the limit would be exceeded.', { min: 16, max: 1024, step: 16, unit: 'MB', visibleWhen: (g) => on(g) && g('smart.projectIndex') === true }),
 ];
@@ -39,7 +41,7 @@ export function resolveSmart(values: Record<string, unknown>): SmartSettings {
   const get = <T,>(k: keyof SmartSettings): T => coerce(DEF.get(`smart.${k}`) as SettingDefinition, values[`smart.${k}`]) as T;
   return {
     enabled: get<boolean>('enabled'), ranking: get<boolean>('ranking'), styleLearning: get<boolean>('styleLearning'), ghostText: get<boolean>('ghostText'), ghostDelayMs: get<number>('ghostDelayMs'), behaviorLearning: get<boolean>('behaviorLearning'),
-    patterns: get<boolean>('patterns'), projectIndex: get<boolean>('projectIndex'), indexMemoryMb: get<number>('indexMemoryMb'),
+    patterns: get<boolean>('patterns'), projectIndex: get<boolean>('projectIndex'), indexMemoryMb: get<number>('indexMemoryMb'), ghostDebug: get<boolean>('ghostDebug'),
   };
 }
 export const getSmartSettings = (): SmartSettings => resolveSmart(useSettings.getState().values);

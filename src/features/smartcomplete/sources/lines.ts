@@ -94,7 +94,7 @@ export class LinesSource implements SuggestionSource {
     for (let i = lines.length - 2; i >= 0 && above.length < 2; i--) { // the last element is the empty start of the caret line
       const l = lines[i].trim();
       if (!l) continue;
-      if (/^[{}]/.test(l)) break;
+      if (l.length > 400 || /^[{}]/.test(l)) break; // a very long line is data, not a pattern
       above.push(l);
     }
     const first = above.length ? continueLike(above[0], head) : null;

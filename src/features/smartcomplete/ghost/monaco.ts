@@ -4,10 +4,15 @@ import type { GhostOrchestrator } from './orchestrator';
 import { ghostSuppressed, isPostfixPending, setGhostVisible } from './state';
 import type { CompletionContext, Suggestion } from './types';
 
+/** The completion list's selected item: it replaces columns `startColumn`..`endColumn` of the caret line with `text`. */
+export interface SelectedItem { startColumn: number; endColumn: number; text: string }
+
 export interface GhostHost {
   orchestrator: GhostOrchestrator;
   /** Builds the context for the caret (and keeps the index of the current file fresh). `null` = do not suggest here. */
-  buildContext(model: M.editor.ITextModel, position: M.Position, trigger: 'auto' | 'explicit'): CompletionContext | null;
+  buildContext(model: M.editor.ITextModel, position: M.Position, trigger: 'auto' | 'explicit', selected?: SelectedItem): CompletionContext | null;
+  /** Debug only: why a request ended before the sources were asked (fixed code). */
+  note?(code: string): void;
   /** The accepted text was inserted: the caller notes it for style learning and the format-on-type guard. */
   onAccepted?(model: M.editor.ITextModel, text: string, startLine: number, endLine: number): void;
   now?(): number;
@@ -26,7 +31,8 @@ export function editorKeyState(ed: M.editor.ICodeEditor | undefined): { suggestV
  * Monaco already provides: multi-line ghost text, `Tab` accept, `Ctrl+→` accept word, `Alt+]` / `Alt+[` cycling, `Esc`.
  */
 export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDisposable {
-  const byItem = new WeakMap<object, { s: Suggestion; model: M.editor.ITextModel; partial: number }>();
+  /** `listed`: a preview next to the open completion list. It is not counted: moving through the list would read as rejections. */
+  const byItem = new WeakMap<object, { s: Suggestion; model: M.editor.ITextModel; listed: boolean }>();
   const shown = new WeakSet<object>();
   /** Items of ours currently on screen (several lists can overlap while Monaco swaps them). */
   const onScreen = new Set<object>();
@@ -64,25 +70,34 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
       const ed = monaco.editor.getEditors().find((e) => e.getModel() === model && e.hasTextFocus()) ?? monaco.editor.getEditors().find((e) => e.getModel() === model);
       if (ed) {
         const sel = ed.getSelection();
-        if ((sel && !sel.isEmpty()) || (ed.getSelections()?.length ?? 1) > 1 || ed.getOption(monaco.editor.EditorOption.readOnly)) return empty;
+        if ((sel && !sel.isEmpty()) || (ed.getSelections()?.length ?? 1) > 1 || ed.getOption(monaco.editor.EditorOption.readOnly)) { host.note?.('selection-or-read-only'); return empty; }
       }
       const line = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
       const ks = editorKeyState(ed);
-      if (context.selectedSuggestionInfo || ghostSuppressed({ ...ks, postfixPending: isPostfixPending(line) })) return empty;
+      // With the completion list open only the continuation of its selected item is offered. Monaco shows it only while it extends
+      // that item, and leaves Tab with the list (its inline-accept key is bound to "suggest widget not visible").
+      const info = context.selectedSuggestionInfo;
+      let selected: SelectedItem | undefined;
+      if (info) {
+        const r = info.range;
+        if (!r || info.isSnippetText || ks.snippetActive || r.startLineNumber !== position.lineNumber || r.endLineNumber !== position.lineNumber || !/^[\p{L}_][\p{L}\p{N}_]*$/u.test(info.text)) { host.note?.('list-item-not-continuable'); return empty; }
+        selected = { startColumn: r.startColumn, endColumn: r.endColumn, text: info.text };
+      } else if (ghostSuppressed({ ...ks, postfixPending: isPostfixPending(line) })) { host.note?.(ks.snippetActive ? 'snippet-active' : ks.suggestVisible ? 'list-open' : 'member-access'); return empty; }
       const ctrl = new AbortController();
       const sub = token.onCancellationRequested(() => ctrl.abort());
       try {
         const trigger = context.triggerKind === monaco.languages.InlineCompletionTriggerKind.Explicit ? 'explicit' : 'auto';
         // Debounce first, analyse afterwards: tokenising + indexing the whole file is ~40 ms on a 5000-line file and must not run per keystroke.
         if (!(await host.orchestrator.settle(trigger, ctrl.signal))) return empty;
-        const ctx = host.buildContext(model, position, trigger);
-        if (!ctx) return empty;
+        const ctx = host.buildContext(model, position, trigger, selected);
+        if (!ctx || (selected && ctx.partial !== selected.text)) return empty;
         const list = await host.orchestrator.suggest(ctx, ctrl.signal, { settled: true });
         if (ctrl.signal.aborted || !list.length) return empty;
-        const range = new monaco.Range(position.lineNumber, position.column - ctx.partial.length, position.lineNumber, position.column);
+        const range = selected ? new monaco.Range(position.lineNumber, selected.startColumn, position.lineNumber, selected.endColumn)
+          : new monaco.Range(position.lineNumber, position.column - ctx.partial.length, position.lineNumber, position.column);
         const items = list.map((s) => {
           const item: M.languages.InlineCompletion = { insertText: s.text, range };
-          byItem.set(item, { s, model, partial: ctx.partial.length });
+          byItem.set(item, { s, model, listed: !!selected });
           return item;
         });
         return { items, enableForwardStability: true };
@@ -96,17 +111,23 @@ export function registerGhostProvider(monaco: typeof M, host: GhostHost): M.IDis
       onScreen.add(item);
       setGhostVisible(true);
       const e = byItem.get(item);
-      if (e && !shown.has(item)) { shown.add(item); host.orchestrator.shown(e.s); }
+      if (e && !e.listed && !shown.has(item)) { shown.add(item); host.orchestrator.shown(e.s); }
     },
     handlePartialAccept(_list, item) {
       const e = byItem.get(item);
-      if (e && !partials.has(item)) { partials.add(item); host.orchestrator.accepted(e.s, true); }
+      if (e && !e.listed && !partials.has(item)) { partials.add(item); host.orchestrator.accepted(e.s, true); }
     },
     handleEndOfLifetime(_list, item, reason) {
       onScreen.delete(item);
       setGhostVisible(onScreen.size > 0);
       const e = byItem.get(item);
       if (!e) return;
+      if (e.listed) {
+        // not counted; only the inserted lines are still protected from format-on-type
+        const at = monaco.editor.getEditors().find((x) => x.getModel() === e.model)?.getPosition()?.lineNumber;
+        if (at && reason.kind === monaco.languages.InlineCompletionEndOfLifeReasonKind.Accepted) host.onAccepted?.(e.model, e.s.text, Math.max(1, at - e.s.text.split('\n').length + 1), at);
+        return;
+      }
       const K = monaco.languages.InlineCompletionEndOfLifeReasonKind;
       if (reason.kind === K.Accepted) {
         if (!partials.has(item)) host.orchestrator.accepted(e.s, false);

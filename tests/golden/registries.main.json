@@ -12991,6 +12991,20 @@
       "order": 0
     },
     {
+      "key": "smart.ghostDebug",
+      "type": "boolean",
+      "default": false,
+      "title": "Record why suggestions are not shown",
+      "description": "For troubleshooting: counts a short reason per suggestion source (never code, in memory only) and lists them on this page.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 7
+    },
+    {
       "key": "smart.ghostDelayMs",
       "type": "number",
       "default": 180,
@@ -13034,7 +13048,7 @@
       ],
       "scope": "app",
       "group": "Features",
-      "order": 8,
+      "order": 9,
       "min": 16,
       "max": 1024,
       "step": 16,
@@ -13066,7 +13080,7 @@
       ],
       "scope": "app",
       "group": "Features",
-      "order": 7
+      "order": 8
     },
     {
       "key": "smart.ranking",

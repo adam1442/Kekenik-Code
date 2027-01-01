@@ -24,7 +24,8 @@ import { BehaviorStats, sanitizeBehavior } from './behavior';
 import { buildContext, releaseAnalysis } from './context';
 import { createGate, RoslynCandidates } from './gate';
 import { useSmartStatus } from '../statusStore';
-import { registerGhostProvider } from './monaco';
+import { GhostDiagnostics } from './diag';
+import { registerGhostProvider, type SelectedItem } from './monaco';
 import { GhostOrchestrator } from './orchestrator';
 import type { CompletionContext, SuggestionSource } from './types';
 
@@ -68,6 +69,8 @@ export class GhostRuntime {
   readonly candidates = new RoslynCandidates();
   readonly behavior: BehaviorStats;
   readonly orchestrator: GhostOrchestrator;
+  /** Why nothing was suggested; filled only while `smart.ghostDebug` is on. */
+  readonly diagnostics = new GhostDiagnostics();
   private builder: ProjectScan | null = null;
   private readonly parser: FileParser;
   private readonly guard: CrashGuard;
@@ -103,6 +106,7 @@ export class GhostRuntime {
       style: (ctx) => this.styleFor(ctx.path, ctx.text),
       behavior: () => (s().behaviorLearning ? this.behavior : null),
       gate,
+      diag: () => (s().ghostDebug ? this.diagnostics : null),
       delayMs: () => s().ghostDelayMs,
       version: () => this.index.version,
       onFeedback: () => this.scheduleSave(),
@@ -130,7 +134,8 @@ export class GhostRuntime {
     const { deps } = this;
     this.provider = registerGhostProvider(deps.monaco, {
       orchestrator: this.orchestrator,
-      buildContext: (model, pos, trigger) => this.contextFor(model, pos, trigger),
+      buildContext: (model, pos, trigger, selected) => this.contextFor(model, pos, trigger, selected),
+      note: (code) => { if (deps.settings().ghostDebug) this.diagnostics.note('editor', code); },
       onAccepted: (model, text, a, b) => deps.noteInsertion(model, text, a, b),
     });
     deps.onCandidates((labels) => this.candidates.add(labels));
@@ -252,14 +257,18 @@ export class GhostRuntime {
     return values;
   }
 
-  private contextFor(model: M.editor.ITextModel, pos: M.Position, trigger: 'auto' | 'explicit'): CompletionContext | null {
+  private contextFor(model: M.editor.ITextModel, pos: M.Position, trigger: 'auto' | 'explicit', selected?: SelectedItem): CompletionContext | null {
     if (this.stopped || model.getValueLength() > MAX_CHARS) return null;
     this.typedAt = Date.now();
     const LF = this.deps.monaco.editor.EndOfLinePreference.LF;
     const text = model.getValue(LF);
     const offset = model.getValueInRange({ startLineNumber: 1, startColumn: 1, endLineNumber: pos.lineNumber, endColumn: pos.column }, LF).length;
     const path = this.pathOf(model);
-    const ctx = buildContext({ path, text, offset, trigger, styleIndent: this.styleFor(path, text)?.indent });
+    // With the completion list open: as if the selected item had been typed. The index below still gets the real text.
+    const seen = selected ? text.slice(0, offset - (pos.column - selected.startColumn)) + selected.text + text.slice(offset + (selected.endColumn - pos.column)) : text;
+    const at = selected ? offset - (pos.column - selected.startColumn) + selected.text.length : offset;
+    const ctx = buildContext({ path, text: seen, offset: at, trigger, styleIndent: this.styleFor(path, text)?.indent });
+    if (selected) ctx.listItem = true;
     ctx.docId = model.id;
     if (!ctx.inCode) return null;
     // the model id is part of the stamp: a path that was closed and reopened gets a fresh model whose version restarts at 1
