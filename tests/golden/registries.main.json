@@ -13059,7 +13059,7 @@
       "type": "boolean",
       "default": false,
       "title": "Index the project for suggestions",
-      "description": "Scans the C# and XAML files of the workspace in the background (idle time, paused in Power Save) so suggestions can learn from other files. Off: only the file you are editing is analysed. Off by default on weak machines.",
+      "description": "Scans the C# and XAML files of the workspace in the background (after the project has loaded, paused while typing and in Power Save) so suggestions can learn from other files. It turns itself off if the app stopped during a scan. Off: only the file you are editing is analysed. Off by default on weak machines.",
       "category": [
         "Editor",
         "Smart Completion"

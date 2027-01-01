@@ -37,6 +37,7 @@ const TICK_MS = 12;
 const TICK_BUDGET_MS = 8;
 const TICK_MAX_ELAPSED_MS = 100;
 const TYPING_POLL_MS = 500;
+const MAX_FILES_PER_TICK = 16;
 const PAUSE_POLL_MS = 5000;
 const MAX_PENDING_DIRS = 20_000;
 
@@ -139,7 +140,8 @@ export class IndexBuilder {
     const now = (): number => performance.now();
     const t0 = now();
     let own = 0; // time spent on this thread, not waiting for the disk or the worker
-    while (this.queue.length && own < TICK_BUDGET_MS && now() - t0 < TICK_MAX_ELAPSED_MS && gen === this.gen) {
+    let taken = 0;
+    while (this.queue.length && taken++ < MAX_FILES_PER_TICK && own < TICK_BUDGET_MS && now() - t0 < TICK_MAX_ELAPSED_MS && gen === this.gen) {
       if (this.deps.memoryExceeded?.()) { this.limit = 'memory'; this.queue.length = 0; break; }
       const path = this.queue.shift() as string;
       try {

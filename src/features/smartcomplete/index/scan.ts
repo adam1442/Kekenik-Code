@@ -41,7 +41,9 @@ export class ProjectScan {
   private async run(): Promise<void> {
     const { signal } = this.abort;
     const { guard } = this.deps;
-    if (await guard.crashedLastTime()) { if (!signal.aborted) this.deps.onCrashDetected(); return; }
+    // reported even when this scan was cancelled meanwhile (the workspace arriving at startup replaces the first scan):
+    // the flag is consumed here, so staying silent would let the next scan take the app down again
+    if (await guard.crashedLastTime()) { this.deps.onCrashDetected(); return; }
     if (signal.aborted) return;
     this.report({ phase: 'waiting', done: 0, total: 0 });
     await this.deps.whenReady?.(signal);
