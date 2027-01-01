@@ -34,7 +34,7 @@ still ranks and learns, but **downloading and running the engine is disabled**, 
 
 * **Enable Smart Completion** is the master switch. When it is off nothing runs: no listeners, no index, no timers, no model process; the memory is released.
 * **Learn my coding style**, **Rank suggestions by your habits**, **Inline (ghost text) suggestions**, **Pattern-based suggestions** and
-  **Index the project for suggestions** can be switched separately. The project index is off by default and limited by *Project index memory limit*.
+  **Index the project for suggestions** can be switched separately. The project index is off by default and limited by *Project index memory limit*. The scan starts after the project has loaded, can be stopped from the status bar, and the option turns itself off if the app stopped during a scan.
 * In **Power Save Mode** learning and indexing pause, and the model follows the policy you choose (*pause*, *stop the process*, or *allow*).
 
 Using ghost text: `Tab` accepts, `Ctrl+→` accepts one word, `Alt+]` / `Alt+[` cycle, `Esc` dismisses. When the completion list or a snippet is active,
