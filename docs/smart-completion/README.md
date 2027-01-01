@@ -61,6 +61,13 @@ needed and stops by itself after *Stop the model after being idle* (10 minutes b
 * **Model:** copy a `.gguf` file into `data\models\` (or press **Import…** to copy one in) and press **Refresh**. It appears as *Custom*; pick its prompt format
   (*Prompt format of custom models*) if it is not one of the listed families, press **Use**, then **Test connection**.
 
+## Weak PCs (the default)
+
+Out of the box the model gets little work: about 512 tokens of code (64 of them after the caret), no related declarations, single-line
+suggestions of at most 24 tokens, 10 s time limit. The server runs below normal priority on at most 2 threads and always leaves a core free.
+Values you already changed are kept. On a fast PC raise *Code sent to the model*, *Maximum suggestion length*, and switch on *Allow multi-line
+suggestions* and *Send related declarations*.
+
 ## If something does not work
 
 | You see | Meaning and what to do |
@@ -73,6 +80,8 @@ needed and stops by itself after *Stop the model after being idle* (10 minutes b
 | *the model server rejected the request (authentication)* | The model process was replaced. Press **Stop**; it starts again on the next suggestion. |
 | *The model engine cannot run on this system* | The engine needs 64-bit Windows 10 or newer. |
 | *Antivirus software may have blocked or removed the engine* | Add the program folder to the antivirus exceptions and install the engine again. |
+| *no suggestion: timeout* in the status bar | The model did not answer within *Give up after*. Less code is sent next time. If it stays, raise the limit or lower *Code sent to the model*. |
+| *model off* / *model paused* / *model loading…* in the status bar | Why there is no model suggestion right now. |
 | The first suggestion is slow, later ones are fast | The model is loading. A weak PC may need several seconds; raise *Give up after* if suggestions never appear. |
 | Ghost text never appears in a tab that was already open | Reopen the tab once after switching the feature on. |
 | *Learned style file was corrupt and has been reset* | The file was damaged (for example by a crash); a backup was tried first. Nothing else is affected. |
