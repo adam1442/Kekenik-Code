@@ -103,7 +103,7 @@ Linux, 2 cores, Node 20, synthetic C#/XAML (3:1). Before = commit `c1dbefb`; aft
 ### Tested
 `tsc --noEmit`; full `vitest run` locally (before the last small fixes; afterwards smartcomplete + registry golden: 428 passed). New: `crashGuard.test.ts`, `indexScan.test.ts`
 (flag before first read, crash → off and nothing read, replaced first scan still reports, cancel, limits, root, heap stop, typing pause, start gate, worker client with a fake worker).
-The worker entry bundles on its own with Vite (45 KB). CI: see below.
+The worker entry bundles on its own with Vite (45 KB). CI: see the end.
 
 ### Not tested / open
 * **Nothing was run on Windows, in WebView2 or on the user's laptop.** Unverified there: the worker loading under the Tauri CSP, `performance.memory` / `deviceMemory`, the status bar and notification,
@@ -117,3 +117,5 @@ The worker entry bundles on its own with Vite (45 KB). CI: see below.
 1. Turn the option on: after Roslyn is ready the status bar shows `indexing n/m`; typing stays smooth; Task Manager memory settles.
 2. Close the app normally during indexing, reopen: the option is still on.
 3. Kill the app (Task Manager) during indexing, reopen: the option is off and the notification appears.
+
+CI run 53161538801 on `63ce830` (last code commit of agent 2): success — linux (tests + production build), windows, rust tests, desktop-preview, engine smoke, fixtures.
