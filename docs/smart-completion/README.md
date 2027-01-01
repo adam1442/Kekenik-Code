@@ -34,13 +34,30 @@ still ranks and learns, but **downloading and running the engine is disabled**, 
 
 * **Enable Smart Completion** is the master switch. When it is off nothing runs: no listeners, no index, no timers, no model process; the memory is released.
 * **Learn my coding style**, **Rank suggestions by your habits**, **Inline (ghost text) suggestions**, **Pattern-based suggestions** and
-  **Index the project for suggestions** can be switched separately. The project index is off by default and limited by *Project index memory limit*.
+  **Index the project for suggestions** can be switched separately. The project index is off by default and limited by *Project index memory limit*. The scan starts after the project has loaded, can be stopped from the status bar, and the option turns itself off if the app stopped during a scan.
 * In **Power Save Mode** learning and indexing pause, and the model follows the policy you choose (*pause*, *stop the process*, or *allow*).
 
 Using ghost text: `Tab` accepts, `Ctrl+→` accepts one word, `Alt+]` / `Alt+[` cycle, `Esc` dismisses. When the completion list or a snippet is active,
 `Tab` keeps its usual meaning there.
 
 **View learned style**, **Reset** and **Export** on the page show, clear or save what was learned. Exports contain counters only.
+
+## Suggestions without a model
+
+With *Pattern-based suggestions* on, ghost text is offered only where the code itself makes the continuation clear:
+
+* fields and properties from constructor parameters (`_repo = |`), same-named assignments;
+* `new |` after a declared collection or concrete project class;
+* arguments that have the same name (and type) as the parameters (`Save(|`);
+* a line that repeats the one above with one word changed (`_height = |`, `LastNameBox.Text = |`);
+* MVVM accessors (`get => |`, `SetProperty(ref |`, `OnPropertyChanged(|`), commands, `PropertyChanged?.Invoke(this, |`;
+* guard clauses, similar method bodies, enum `switch`, mappings, `Dispose`, and short continuations seen often in the project.
+
+When it is not clear, nothing is shown. Suggestions that use names from other files need *Index the project for suggestions*.
+While the completion list is open, ghost text shows only the rest of the **selected** item; `Tab` accepts the list item, a second `Tab` the rest.
+
+**Why is nothing suggested?** Turn on *Record why suggestions are not shown*, type, and open the settings page again: it lists one short reason per source
+(no code is recorded or saved).
 
 ## Using a local model
 
@@ -61,6 +78,13 @@ needed and stops by itself after *Stop the model after being idle* (10 minutes b
 * **Model:** copy a `.gguf` file into `data\models\` (or press **Import…** to copy one in) and press **Refresh**. It appears as *Custom*; pick its prompt format
   (*Prompt format of custom models*) if it is not one of the listed families, press **Use**, then **Test connection**.
 
+## Weak PCs (the default)
+
+Out of the box the model gets little work: about 512 tokens of code (64 of them after the caret), no related declarations, single-line
+suggestions of at most 24 tokens, 10 s time limit. The server runs below normal priority on at most 2 threads and always leaves a core free.
+Values you already changed are kept. On a fast PC raise *Code sent to the model*, *Maximum suggestion length*, and switch on *Allow multi-line
+suggestions* and *Send related declarations*.
+
 ## If something does not work
 
 | You see | Meaning and what to do |
@@ -73,6 +97,8 @@ needed and stops by itself after *Stop the model after being idle* (10 minutes b
 | *the model server rejected the request (authentication)* | The model process was replaced. Press **Stop**; it starts again on the next suggestion. |
 | *The model engine cannot run on this system* | The engine needs 64-bit Windows 10 or newer. |
 | *Antivirus software may have blocked or removed the engine* | Add the program folder to the antivirus exceptions and install the engine again. |
+| *no suggestion: timeout* in the status bar | The model did not answer within *Give up after*. Less code is sent next time. If it stays, raise the limit or lower *Code sent to the model*. |
+| *model off* / *model paused* / *model loading…* in the status bar | Why there is no model suggestion right now. |
 | The first suggestion is slow, later ones are fast | The model is loading. A weak PC may need several seconds; raise *Give up after* if suggestions never appear. |
 | Ghost text never appears in a tab that was already open | Reopen the tab once after switching the feature on. |
 | *Learned style file was corrupt and has been reset* | The file was damaged (for example by a crash); a backup was tried first. Nothing else is affected. |

@@ -14,11 +14,12 @@ export class NgramSource implements SuggestionSource {
   isEnabled(): boolean { return this.enabled(); }
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncGenerator<Suggestion> {
-    if (!ctx.project || signal.aborted || !/^[)\]};,\s]*$/.test(ctx.lineAfter)) return;
+    if (!ctx.project || signal.aborted) return;
+    if (!/^[)\]};,\s]*$/.test(ctx.lineAfter)) { ctx.why?.('text-after-caret'); return; }
     const head = ctx.before.slice(0, ctx.before.length - ctx.partial.length);
     const trailing = /\s*$/.exec(head)?.[0] ?? '';
     const toks = encodeTokens(head.slice(-900), 400).slice(2); // the first tokens of a cut window may be torn
-    if (toks.length < NGRAM_ORDER) return;
+    if (toks.length < NGRAM_ORDER) { ctx.why?.('too-little-code'); return; }
     if (trailing.includes('\n')) toks.push(NL);
     // table of the current file (the index only holds the other files' n-grams: no double counting while typing)
     const local = new Map<string, Map<string, number>>();
@@ -52,16 +53,16 @@ export class NgramSource implements SuggestionSource {
         if (step === 0) { if (t.startsWith(' ') !== wantSpace && !(ctx.partial && !t.startsWith(' ') && !wantSpace)) continue; if (!t.trim().startsWith(ctx.partial)) continue; }
         if (!best || n > best[1]) best = [t, n];
       }
-      if (!best || total < MIN_SUPPORT) break;
+      if (!best || total < MIN_SUPPORT) { if (!step) ctx.why?.('too-few-examples'); break; }
       const p = best[1] / total;
-      if (p < MIN_PROB) break;
+      if (p < MIN_PROB) { if (!step) ctx.why?.('continuations-differ'); break; }
       conf = Math.min(conf, p);
       support = Math.min(support, total);
       chain.push(best[0]);
       c = [...c, best[0]];
       if (/^ ?[;{}]$/.test(best[0])) break;
     }
-    if (!chain.length) return;
+    if (!chain.length) { ctx.why?.('no-continuation'); return; }
     const text = chain.map((t, i) => (i === 0 ? t.trimStart() : t)).join('');
     if (text.trim().length < 2 || text === ctx.partial) return;
     yield { text, sourceId: this.id, pattern: 'ngram.short', confidence: Math.min(0.9, conf * Math.min(1, support / 6)) };

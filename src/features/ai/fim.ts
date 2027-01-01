@@ -71,6 +71,22 @@ export function cleanCompletion(raw: string, o: CleanOptions): string {
 }
 
 /** Splits the text around the caret into prefix / suffix windows of at most `chars` characters in total (prefix gets 3/4), cut at line starts. */
+/**
+ * Like `windowAround`, but the start of the prefix moves in blocks of a quarter of its size instead of sliding with the caret:
+ * consecutive keystrokes send the same beginning, so llama-server only reads what was typed since the last request.
+ */
+export function stableWindow(text: string, offset: number, preChars: number, sufChars: number): { prefix: string; suffix: string } {
+  const block = Math.max(1, Math.floor(preChars / 4));
+  let start = offset > preChars ? Math.ceil((offset - preChars) / block) * block : 0;
+  if (start > 0) { const nl = text.indexOf('\n', start - 1); if (nl >= 0 && nl < offset) start = nl + 1; }
+  const prefix = text.slice(start, offset);
+  // Near the top of a file a fixed suffix would be most of the prompt (and nothing after the caret can be reused).
+  const after = Math.min(sufChars, Math.max(32, Math.floor(prefix.length / 8)));
+  let suffix = text.slice(offset, offset + after);
+  if (offset + after < text.length) { const nl = suffix.lastIndexOf('\n'); if (nl > 0) suffix = suffix.slice(0, nl + 1); }
+  return { prefix, suffix };
+}
+
 export function windowAround(text: string, offset: number, chars: number): { prefix: string; suffix: string } {
   const preMax = Math.floor(chars * 0.75);
   const sufMax = chars - preMax;

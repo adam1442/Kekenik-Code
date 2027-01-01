@@ -21,6 +21,8 @@ import { hotExitMode } from './settings';
 export async function markCleanExit(clear: boolean): Promise<void> {
   if (clear) await clearJournal();
   await releaseLock();
+  // tells the crash guard of the project index that this is a normal exit (literal: recovery must not import that feature)
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('kekenik:clean-exit'));
 }
 
 /** Save / Don’t Save / Cancel for `paths`; `false` = keep the window open. `stillDirty` is checked after a save. */

@@ -52,6 +52,7 @@ pub fn build_infill_body(p: &InfillParams, template_stop: &[String]) -> Value {
         "top_p": 0.95,
         "stream": true,
         "cache_prompt": true,
+        "timings_per_token": true,
         "stop": stop,
     });
     if !p.extra.is_empty() {
@@ -65,18 +66,44 @@ pub fn build_fim_prompt(t: &FimTemplate, prefix: &str, suffix: &str) -> String {
     format!("{}{}{}{}{}", t.prefix, prefix, t.suffix, suffix, t.middle)
 }
 
+/// Repository header and related code in front of the FIM prompt, in the same layout as llama.cpp's `format_prompt_infill` (b13806).
+pub fn build_extra_prompt(t: &FimTemplate, extra: &[ExtraChunk]) -> String {
+    let mut out = String::new();
+    if let Some(repo) = &t.repo {
+        out.push_str(repo);
+        out.push_str("myproject\n");
+    }
+    for c in extra.iter().take(8) {
+        match &t.file {
+            Some(sep) => {
+                out.push_str(sep);
+                out.push_str(&c.filename);
+                out.push('\n');
+            }
+            None => out.push_str("\n\n--- snippet ---\n\n"),
+        }
+        out.push_str(&c.text);
+    }
+    if let Some(sep) = &t.file {
+        out.push_str(sep);
+        out.push_str("filename\n");
+    }
+    out
+}
+
 pub fn build_completion_body(p: &InfillParams, t: &FimTemplate) -> Value {
     let mut stop: Vec<String> = t.stop.clone();
     stop.extend(p.stop.iter().cloned());
     stop.truncate(16);
     json!({
-        "prompt": build_fim_prompt(t, &p.prefix, &p.suffix),
+        "prompt": build_extra_prompt(t, &p.extra) + &build_fim_prompt(t, &p.prefix, &p.suffix),
         "n_predict": clamp_tokens(p.max_tokens),
         "temperature": p.temperature.clamp(0.0, 1.5),
         "top_k": 40,
         "top_p": 0.95,
         "stream": true,
         "cache_prompt": true,
+        "timings_per_token": true,
         "stop": stop,
     })
 }
@@ -88,6 +115,9 @@ pub struct Piece {
     pub tokens_predicted: Option<u64>,
     pub tokens_evaluated: Option<u64>,
     pub error: Option<String>,
+    /// Uncached prompt tokens and the milliseconds spent reading them (`timings`).
+    pub prompt_n: Option<u64>,
+    pub prompt_ms: Option<u64>,
 }
 
 /// One SSE `data:` payload (or a whole non-streamed answer) -> `Piece`.
@@ -103,6 +133,8 @@ pub fn parse_piece(payload: &str) -> Option<Piece> {
         tokens_predicted: v.get("tokens_predicted").and_then(Value::as_u64),
         tokens_evaluated: v.get("tokens_evaluated").and_then(Value::as_u64),
         error: None,
+        prompt_n: v.pointer("/timings/prompt_n").and_then(Value::as_u64),
+        prompt_ms: v.pointer("/timings/prompt_ms").and_then(Value::as_f64).map(|ms| ms.round() as u64),
     })
 }
 
@@ -128,7 +160,7 @@ mod tests {
     }
 
     fn qwen() -> FimTemplate {
-        FimTemplate { prefix: "<|fim_prefix|>".into(), suffix: "<|fim_suffix|>".into(), middle: "<|fim_middle|>".into(), stop: vec!["<|endoftext|>".into()] }
+        FimTemplate { prefix: "<|fim_prefix|>".into(), suffix: "<|fim_suffix|>".into(), middle: "<|fim_middle|>".into(), stop: vec!["<|endoftext|>".into()], repo: Some("<|repo_name|>".into()), file: Some("<|file_sep|>".into()) }
     }
 
     #[test]
@@ -152,8 +184,16 @@ mod tests {
     #[test]
     fn completion_prompt_uses_the_template() {
         let b = build_completion_body(&params(), &qwen());
-        assert_eq!(b["prompt"], "<|fim_prefix|>int a = <|fim_suffix|>;<|fim_middle|>");
+        assert_eq!(b["prompt"], "<|repo_name|>myproject\n<|file_sep|>filename\n<|fim_prefix|>int a = <|fim_suffix|>;<|fim_middle|>");
         assert_eq!(b["stop"], json!(["<|endoftext|>", "\n\n"]));
+    }
+
+    #[test]
+    fn related_code_precedes_the_fim_prompt_like_infill_does() {
+        let mut p = params();
+        p.extra = vec![ExtraChunk { filename: "A.cs".into(), text: "class A;\n".into() }];
+        let b = build_completion_body(&p, &qwen());
+        assert_eq!(b["prompt"], "<|repo_name|>myproject\n<|file_sep|>A.cs\nclass A;\n<|file_sep|>filename\n<|fim_prefix|>int a = <|fim_suffix|>;<|fim_middle|>");
     }
 
     #[test]
@@ -163,6 +203,8 @@ mod tests {
         let e = parse_piece(r#"{"error":{"message":"Loading model","code":503}}"#).unwrap();
         assert_eq!(e.error.as_deref(), Some("Loading model"));
         assert!(parse_piece("[DONE]").is_none());
+        let t = parse_piece(r#"{"content":"a","timings":{"prompt_n":738,"prompt_ms":8479.84}}"#).unwrap();
+        assert_eq!((t.prompt_n, t.prompt_ms), (Some(738), Some(8480)));
     }
 
     #[test]

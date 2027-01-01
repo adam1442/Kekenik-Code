@@ -22,6 +22,38 @@ export function tauriIpc(): Ipc {
 }
 
 let seq = 0;
+/** How long a cancelled request may take to be confirmed before the next one is sent anyway. */
+export const CANCEL_CONFIRM_MS = 5000;
+
+/**
+ * One request on the wire at a time. While it runs only the newest later one is kept waiting; an older waiter is dropped.
+ */
+class LatestGate {
+  private busy = false;
+  private waiter: ((go: boolean) => void) | null = null;
+
+  acquire(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false);
+    if (!this.busy) { this.busy = true; return Promise.resolve(true); }
+    this.waiter?.(false);
+    return new Promise((resolve) => {
+      const done = (go: boolean): void => {
+        signal.removeEventListener('abort', onAbort);
+        if (this.waiter === done) this.waiter = null;
+        resolve(go);
+      };
+      const onAbort = (): void => done(false);
+      this.waiter = done;
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  release(): void {
+    const next = this.waiter;
+    if (next) next(true); else this.busy = false;
+  }
+}
+
 const newRequestId = (): string => `i${Date.now().toString(36)}${(++seq).toString(36)}`;
 
 /**
@@ -64,6 +96,7 @@ class InfillHub {
 
 export class TauriLocalBackend implements LocalBackend {
   private hub: InfillHub;
+  private gate = new LatestGate();
   private unlistens = new Set<() => void>();
   private disposed = false;
   constructor(private readonly ipc: Ipc = tauriIpc()) { this.hub = new InfillHub(ipc); }
@@ -84,32 +117,55 @@ export class TauriLocalBackend implements LocalBackend {
   test(o: StartOptions): Promise<TestResult> { return this.ipc.invoke('ai_test', { request: o }); }
 
   async *infill(o: StartOptions, params: InfillParams, signal: AbortSignal): AsyncIterable<InfillEvent> {
-    if (signal.aborted) return;
+    if (!(await this.gate.acquire(signal))) return;
     const requestId = newRequestId();
     const queue: InfillEvent[] = [];
     let wake: (() => void) | null = null;
-    const push = (e: InfillEvent): void => { queue.push(e); wake?.(); };
-    const unsub = await this.hub.subscribe(requestId, push);
+    let unsub: (() => void) | null = null;
+    let sent = false;
+    let ended = false;
+    let free: (() => void) | null = null;
+    // The consumer stops at once on abort, but the gate stays taken until the Rust job says it has ended.
+    const finish = (): void => {
+      if (free === null) return;
+      const f = free;
+      free = null;
+      f();
+    };
+    const push = (e: InfillEvent): void => {
+      if (e.kind !== 'delta') { ended = true; finish(); }
+      queue.push(e);
+      wake?.();
+    };
     const cancel = (): void => void this.ipc.invoke('ai_infill_cancel', { requestId }).catch(() => undefined);
-    const onAbort = (): void => { cancel(); push({ requestId, kind: 'cancelled' }); };
-    signal.addEventListener('abort', onAbort, { once: true });
+    const onAbort = (): void => { cancel(); wake?.(); };
     try {
+      unsub = await this.hub.subscribe(requestId, push);
       if (signal.aborted) return;
+      signal.addEventListener('abort', onAbort, { once: true });
       await this.ipc.invoke('ai_infill', { request: { requestId, ...o, params } });
+      sent = true;
       if (signal.aborted) cancel(); // the abort may have raced the start of the request
       for (;;) {
+        if (signal.aborted) { yield { requestId, kind: 'cancelled' }; return; }
         while (queue.length) {
           const e = queue.shift()!;
           yield e;
           if (e.kind !== 'delta') return;
         }
-        if (signal.aborted) return;
         await new Promise<void>((resolve) => { wake = resolve; if (queue.length || signal.aborted) resolve(); });
         wake = null;
       }
     } finally {
       signal.removeEventListener('abort', onAbort);
-      unsub();
+      if (!sent || ended) {
+        unsub?.();
+        this.gate.release();
+      } else {
+        cancel(); // the consumer may have stopped reading without aborting
+        const timer = setTimeout(() => finish(), CANCEL_CONFIRM_MS);
+        free = () => { clearTimeout(timer); unsub?.(); this.gate.release(); };
+      }
     }
   }
 

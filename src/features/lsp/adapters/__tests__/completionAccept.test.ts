@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Monaco from 'monaco-editor';
 import { stubBrowser } from '@/plugins/builtin/glsl/__tests__/editor/harness';
-import { setAcceptImpl, setRankImpl, isRankInstalled } from '@/features/smartcomplete/hook';
+import { setAcceptImpl, setRankImpl, setCandidateSink, setListSink, smartRankHook, isRankInstalled } from '@/features/smartcomplete/hook';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Monaco internals and the LSP client are faked structurally. */
 let monaco: typeof Monaco;
@@ -113,6 +113,19 @@ describe('SC-01 acceptance in real Monaco', () => {
     await acceptViaCommand();
     expect(editor.getModel()!.getValue()).toBe('second');
     expect(accepted).toEqual(['second']);
+  });
+
+  it('the list never depends on Smart Completion: its hooks are synchronous and their failures change nothing', async () => {
+    const boom = (): never => { throw new Error('smart completion broke'); };
+    setRankImpl(boom); setCandidateSink(boom); setListSink(boom);
+    try {
+      server.items = [plain('delta'), plain('epsilon')];
+      await openList();
+      expect((await provideItems()).map((s: any) => s.label)).toEqual(['delta', 'epsilon']);
+      const given = [{ label: 'a' }];
+      // not a promise: there is nothing the adapter could wait for
+      expect(smartRankHook({ id: 'm', getVersionId: () => 1, getLineContent: () => '' }, { lineNumber: 1, column: 1 }, given)).toBe(given);
+    } finally { setCandidateSink(null); setListSink(null); }
   });
 
   it('records nothing and keeps the original command while ranking is off', async () => {

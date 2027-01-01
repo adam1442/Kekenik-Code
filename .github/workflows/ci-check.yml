@@ -25,7 +25,7 @@ on:
       - 'vitest.config.*'
       - '.github/workflows/**'
   push:
-    branches: [main, master, 'feature/**', 'agent/**']
+    branches: [main, master, 'feature/**', 'agent/**', 'fix/**']
     paths:
       - 'src/**'
       - 'tests/**'

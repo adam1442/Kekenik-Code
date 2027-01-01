@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useSettings } from '@/state/settings.store';
 import { multiplierOf, type BehaviorData, type Counts } from './ghost/behavior';
 import type { GhostRuntime } from './ghost/runtime';
 
@@ -43,7 +45,21 @@ function Table({ title, list }: { title: string; list: StatRow[] }) {
 }
 
 /** Ghost-text section of the Smart Completion page: index status and what the user did with each source / pattern. */
+function Reasons({ ghost }: { ghost: GhostRuntime }) {
+  const [, refresh] = useState(0);
+  const { last, totals } = ghost.diagnostics.report();
+  return (
+    <div style={{ margin: '8px 0' }}>
+      <div className="st-title">Why nothing was suggested</div>
+      <button type="button" onClick={() => refresh((n) => n + 1)}>Refresh</button>
+      <div className="st-note">Last request: {last.length ? last.join(', ') : 'nothing recorded yet'}</div>
+      {totals.slice(0, 30).map(([reason, n]) => <div key={reason} className="st-note">{n} × {reason}</div>)}
+    </div>
+  );
+}
+
 export function GhostStats({ ghost }: { ghost: GhostRuntime | null }) {
+  const debug = useSettings((s) => s.values['smart.ghostDebug'] === true);
   if (!ghost) return <div className="st-note">Ghost text is off (or still starting), so there is nothing to show.</div>;
   const ix = ghost.index.stats();
   const { sources, patterns } = summarizeBehavior(ghost.behavior.snapshot());
@@ -56,6 +72,7 @@ export function GhostStats({ ghost }: { ghost: GhostRuntime | null }) {
       <div className="st-note">“Weight” scales a source or pattern’s confidence from 0.35 to 1.5 once it has been seen 5 times. Only counters are stored — never code.</div>
       <Table title="Sources" list={sources} />
       <Table title="Patterns" list={patterns} />
+      {debug && <Reasons ghost={ghost} />}
     </div>
   );
 }

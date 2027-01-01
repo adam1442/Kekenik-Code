@@ -22,7 +22,7 @@ function envFor(be: FakeBackend, init: Partial<LocalSettings> = {}) {
 describe('settings', () => {
   it('new keys resolve with safe defaults and tolerate garbage', () => {
     const r = resolveLocal({ 'ai.local.powerSave': 'banana', 'ai.local.customFim': '[1]', 'ai.local.debounceMs': 999999 });
-    expect(r).toMatchObject({ enabled: false, langCs: true, langXaml: false, multiline: true, powerSave: 'pause', customFim: {} });
+    expect(r).toMatchObject({ enabled: false, langCs: true, langXaml: false, multiline: false, powerSave: 'pause', customFim: {} });
     expect(r.debounceMs).toBeLessThanOrEqual(3000);
     expect(parseMap('{"a.gguf":"qwen","b":3}')).toEqual({ 'a.gguf': 'qwen' });
     expect(parseMap('nonsense')).toEqual({});

@@ -40,7 +40,11 @@ export class LocalProvider implements AiProvider {
     if (!s.model) throw new AiError('not-ready', 'No local model is selected');
     const params = { prefix: req.prefix, suffix: req.suffix, maxTokens: req.maxTokens ?? s.maxTokens, temperature: req.temperature ?? 0, stop: req.stop, extra: req.extra };
     for await (const e of this.backend.infill(startOptions(s), params, signal)) {
-      if (e.kind === 'delta') { if (e.text) yield { type: 'text', text: e.text }; continue; }
+      if (e.kind === 'delta') {
+        const timing = e.promptTokens != null && e.promptMs != null ? { promptTokens: e.promptTokens, promptMs: e.promptMs } : undefined;
+        if (e.text) yield { type: 'text', text: e.text, ...(timing ? { timing } : {}) };
+        continue;
+      }
       if (e.kind === 'done') { yield { type: 'done', stats: toStats(e) }; return; }
       if (e.kind === 'cancelled') return;
       throw new AiError('failed', e.message ?? 'The local model failed');

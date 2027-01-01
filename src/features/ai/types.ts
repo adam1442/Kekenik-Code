@@ -31,7 +31,7 @@ export interface AiStats {
 
 /** One piece of a streamed answer. `done` is always the last chunk of a successful stream. */
 export type AiChunk =
-  | { type: 'text'; text: string }
+  | { type: 'text'; text: string; /** The server's timing of reading the prompt (local model). */ timing?: { promptTokens: number; promptMs: number } }
   | { type: 'tool-call'; name: string; input: unknown; id?: string; arguments?: string }
   /** Thinking of a reasoning model; not part of the answer. */
   | { type: 'reasoning'; text: string }

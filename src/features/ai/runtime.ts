@@ -55,6 +55,8 @@ export function startAi(backend: LocalBackend = new TauriLocalBackend()): AiRunt
     router,
     roslynMembersAtCaret: (ctx) => members.at(ctx),
     settings: getLocalSettings,
+    note: (modelNote) => { if (useSmartStatus.getState().modelNote !== modelNote) useSmartStatus.setState({ modelNote }); },
+    isLoading: async () => (await local.health(new AbortController().signal)).state === 'starting',
     extra: async (ctx, signal, budgetTokens, windowStart) => (await context.build({ task: 'inlineCompletion', path: ctx.path, text: ctx.text, offset: ctx.offset, workspace: ctx.project, budgetTokens, caret: caretOf({ text: ctx.text, type: ctx.type, member: ctx.member }, windowStart) }, signal)).items,
     powerSave: () => useSettings.getState().values['system.powerSave'] === true,
     engineAllowed: () => useSmartStatus.getState().engineAllowed,
@@ -77,5 +79,6 @@ export async function stopAi(): Promise<void> {
   const rt = current;
   current = null;
   setAiExtraSources([]);
+  useSmartStatus.setState({ modelNote: null });
   if (rt) { rt.detach(); await rt.providers.disposeAll(); }
 }

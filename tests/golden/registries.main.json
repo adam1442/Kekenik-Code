@@ -6326,7 +6326,7 @@
       "type": "number",
       "default": 4096,
       "title": "Context size (tokens)",
-      "description": "How much code around the caret the model sees. Larger values need more memory and are slower.",
+      "description": "Context window of the model server (memory use). How much code is sent is set by “Code sent to the model”.",
       "category": [
         "Editor",
         "Smart Completion"
@@ -6350,7 +6350,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 113
+      "order": 115
     },
     {
       "key": "ai.local.debounceMs",
@@ -6364,7 +6364,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 111,
+      "order": 113,
       "min": 0,
       "max": 3000,
       "step": 50,
@@ -6396,7 +6396,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 104,
+      "order": 106,
       "min": 0,
       "max": 240,
       "step": 1,
@@ -6414,7 +6414,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 108
+      "order": 110
     },
     {
       "key": "ai.local.langXaml",
@@ -6428,7 +6428,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 109
+      "order": 111
     },
     {
       "key": "ai.local.maxLines",
@@ -6442,7 +6442,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 106,
+      "order": 108,
       "min": 1,
       "max": 30,
       "step": 1
@@ -6450,7 +6450,7 @@
     {
       "key": "ai.local.maxTokens",
       "type": "number",
-      "default": 48,
+      "default": 24,
       "title": "Maximum suggestion length",
       "description": "Upper bound of generated tokens per suggestion (about 3 characters each). Short suggestions are much faster.",
       "category": [
@@ -6459,7 +6459,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 105,
+      "order": 107,
       "min": 8,
       "max": 256,
       "step": 8,
@@ -6477,7 +6477,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 114
+      "order": 116
     },
     {
       "key": "ai.local.model",
@@ -6496,7 +6496,7 @@
     {
       "key": "ai.local.multiline",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "title": "Allow multi-line suggestions",
       "description": "Off = the model only completes the current line (faster, less intrusive).",
       "category": [
@@ -6505,7 +6505,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 110
+      "order": 112
     },
     {
       "key": "ai.local.powerSave",
@@ -6519,7 +6519,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 112,
+      "order": 114,
       "enum": [
         "pause",
         "stop",
@@ -6532,9 +6532,26 @@
       }
     },
     {
+      "key": "ai.local.promptTokens",
+      "type": "number",
+      "default": 512,
+      "title": "Code sent to the model (tokens)",
+      "description": "Upper bound of the code around the caret. Smaller is faster; it is reduced automatically when this PC cannot read it in time.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 104,
+      "min": 192,
+      "max": 8192,
+      "step": 64
+    },
+    {
       "key": "ai.local.relatedCode",
       "type": "boolean",
-      "default": true,
+      "default": false,
       "title": "Send related declarations",
       "description": "Adds short outlines (declarations only, no bodies) of project types mentioned near the caret, so the model can call them correctly. They stay on this PC. Uses a part of the context size; switch off for the fastest answers on a weak PC.",
       "category": [
@@ -6543,14 +6560,31 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 107
+      "order": 109
+    },
+    {
+      "key": "ai.local.suffixTokens",
+      "type": "number",
+      "default": 64,
+      "title": "Code after the caret (tokens)",
+      "description": "Part of the code sent to the model that comes from after the caret.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Local model (offline)",
+      "order": 105,
+      "min": 0,
+      "max": 2048,
+      "step": 16
     },
     {
       "key": "ai.local.threads",
       "type": "number",
       "default": 0,
       "title": "CPU threads",
-      "description": "0 = automatic (half of the logical cores). Fewer threads keep the PC responsive while typing.",
+      "description": "0 = automatic (at most 2, one core stays free for the editor). Fewer threads keep the PC responsive while typing.",
       "category": [
         "Editor",
         "Smart Completion"
@@ -6565,7 +6599,7 @@
     {
       "key": "ai.local.timeoutMs",
       "type": "number",
-      "default": 6000,
+      "default": 10000,
       "title": "Give up after",
       "description": "A model that has not answered in this time is skipped for that keystroke (it keeps loading in the background).",
       "category": [
@@ -6574,7 +6608,7 @@
       ],
       "scope": "app",
       "group": "Local model (offline)",
-      "order": 115,
+      "order": 117,
       "min": 500,
       "max": 30000,
       "step": 500,
@@ -12957,6 +12991,20 @@
       "order": 0
     },
     {
+      "key": "smart.ghostDebug",
+      "type": "boolean",
+      "default": false,
+      "title": "Record why suggestions are not shown",
+      "description": "For troubleshooting: counts a short reason per suggestion source (never code, in memory only) and lists them on this page.",
+      "category": [
+        "Editor",
+        "Smart Completion"
+      ],
+      "scope": "app",
+      "group": "Features",
+      "order": 7
+    },
+    {
       "key": "smart.ghostDelayMs",
       "type": "number",
       "default": 180,
@@ -13000,7 +13048,7 @@
       ],
       "scope": "app",
       "group": "Features",
-      "order": 8,
+      "order": 9,
       "min": 16,
       "max": 1024,
       "step": 16,
@@ -13025,14 +13073,14 @@
       "type": "boolean",
       "default": false,
       "title": "Index the project for suggestions",
-      "description": "Scans the C# and XAML files of the workspace in the background (idle time, paused in Power Save) so suggestions can learn from other files. Off: only the file you are editing is analysed. Off by default on weak machines.",
+      "description": "Scans the C# and XAML files of the workspace in the background (after the project has loaded, paused while typing and in Power Save) so suggestions can learn from other files. It turns itself off if the app stopped during a scan. Off: only the file you are editing is analysed. Off by default on weak machines.",
       "category": [
         "Editor",
         "Smart Completion"
       ],
       "scope": "app",
       "group": "Features",
-      "order": 7
+      "order": 8
     },
     {
       "key": "smart.ranking",

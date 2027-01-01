@@ -9,7 +9,7 @@ import { TaskRouter } from '../router';
 import type { InfillEvent } from '../providers/local/backend';
 import { FakeBackend } from './fakes';
 
-const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, ...o });
+const settings = (o: Partial<LocalSettings> = {}): LocalSettings => ({ ...LOCAL_DEFAULTS, enabled: true, model: 'a.gguf', timeoutMs: 2000, debounceMs: 0, maxTokens: 48, multiline: true, relatedCode: true, promptTokens: 3000, ...o });
 const answer = (raw: string, step = 3): InfillEvent[] => {
   const out: InfillEvent[] = [];
   for (let i = 0; i < raw.length; i += step) out.push({ requestId: 'r', kind: 'delta', text: raw.slice(i, i + step) });
@@ -91,7 +91,7 @@ describe('settings honoured by the source', () => {
     expect(be.requests).toHaveLength(1); // only the first
   });
   it('the orchestrator budget includes the debounce', () => {
-    expect(make(new FakeBackend(), settings({ timeoutMs: 2000, debounceMs: 300 })).budgetMs).toBe(2300);
+    expect(make(new FakeBackend(), settings({ timeoutMs: 2000, debounceMs: 300 })).budgetMs).toBe(2550);
   });
   it('power save: pause / stop stop asking, allow keeps working', () => {
     const be = new FakeBackend();

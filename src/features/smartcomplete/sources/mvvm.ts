@@ -24,7 +24,9 @@ export class MvvmSource implements SuggestionSource {
   isEnabled(): boolean { return this.enabled(); }
 
   async *provide(ctx: CompletionContext, signal: AbortSignal): AsyncGenerator<Suggestion> {
-    if (!ctx.atStatementStart || !ctx.project || !ctx.type || signal.aborted) return;
+    if (!ctx.project || !ctx.type || signal.aborted) { ctx.why?.('not-in-a-type'); return; }
+    if (ctx.member) yield* this.midLine(ctx);
+    if (!ctx.atStatementStart) { ctx.why?.('not-at-statement-start'); return; }
     if (ctx.member) {
       if (ctx.member.kind === 'ctor' && ctx.member.depth === 0) yield* this.commandInit(ctx);
       return;
@@ -121,16 +123,58 @@ export class MvvmSource implements SuggestionSource {
     }
   }
 
+  // ── inside a line: accessor bodies, change notification, `XCommand = new |` ──
+  private *midLine(ctx: CompletionContext): Generator<Suggestion> {
+    const head = ctx.lineBefore.slice(0, ctx.lineBefore.length - ctx.partial.length);
+    const after = ctx.lineAfter.trim();
+    if (after !== '' && !/^\)?;?$/.test(after)) return;
+    const end = (call: boolean): string => (after ? '' : call ? ');' : ';');
+    const say = (text: string, pattern: string, confidence: number): Suggestion => ({ text, sourceId: this.id, pattern, confidence });
+    const m = ctx.member!;
+
+    const command = /^\s*(\w+Command)\s*=\s*new\s+$/.exec(head);
+    if (command && m.kind === 'ctor') {
+      for (const s of this.commandInit(ctx, command[1])) { yield { ...s, text: s.text.slice(s.text.indexOf('new ') + 4, after ? -1 : undefined) }; return; }
+      return;
+    }
+    if (/\bPropertyChanged\?\.Invoke\(\s*this\s*,\s*$/.test(head)) {
+      const name = m.params.find((p) => p.type.replace('?', '') === 'string');
+      if (name) yield say(`new PropertyChangedEventArgs(${name.name})${after.startsWith(')') ? '' : ');'}`, 'mvvm.changedArgs', 0.9);
+      return;
+    }
+    // the property this accessor belongs to, and the field behind it
+    const opened: string[] = [];
+    for (const line of ctx.before.slice(-1500).split('\n').reverse()) {
+      const p = /^\s*public\s+(?:(?:virtual|override|new|required)\s+)*[\w.<>?\[\], ]+?\s+([A-Z]\w*)\s*(?:\{.*)?$/.exec(line);
+      if (p) { opened.push(p[1]); break; }
+    }
+    const property = opened[0];
+    if (!property || m.params.length || !/\b(?:get|set)\b/.test(ctx.before.slice(ctx.before.lastIndexOf(property)))) return;
+    const field = ownerMembers(ctx).members.find((x) => x.kind === 'field' && !x.isStatic && propertyNameFromField(x.name) === property);
+    if (field) {
+      const last = ctx.before.slice(ctx.before.lastIndexOf(property));
+      const inGet = /\bget\b(?![\s\S]*\bset\b)/.test(last);
+      if (/\bget\s*=>\s*$/.test(head) || (inGet && /\breturn\s+$/.test(head))) { yield say(field.name + end(false), 'mvvm.accessorGet', 0.92); return; }
+      if (!inGet && /\b(?:SetProperty|RaiseAndSetIfChanged|SetField|Set)\(\s*ref\s+$/.test(head)) { yield say(`${field.name}, value${after ? '' : ');'}`, 'mvvm.accessorSet', 0.92); return; }
+      if (!inGet && new RegExp(`^\\s*${escapeRe(field.name)}\\s*=\\s*$`).test(head)) { yield say(`value${end(false)}`, 'mvvm.accessorSet', 0.9); return; }
+    }
+    // `OnPropertyChanged(|)` — only while the class does not rely on [CallerMemberName] (`OnPropertyChanged()`)
+    const raise = /\b((?:On|Raise|Notify)PropertyChanged)\(\s*$/.exec(head);
+    if (raise && /\bset\b/.test(ctx.before.slice(ctx.before.lastIndexOf(property))) && !new RegExp(`\\b${raise[1]}\\(\\s*\\)\\s*;`).test(ctx.type!.body.replace(ctx.lineBefore + ctx.lineAfter, ''))) yield say(`nameof(${property})${after ? '' : ');'}`, 'mvvm.nameof', 0.85);
+  }
+
   // ── `SaveCommand = new RelayCommand(Save, CanSave);` in the constructor ──
-  private *commandInit(ctx: CompletionContext): Generator<Suggestion> {
+  private *commandInit(ctx: CompletionContext, only?: string): Generator<Suggestion> {
     const { info } = ownerMembers(ctx);
-    const pat = ctx.project?.commandPattern();
-    if (!info || !pat || !ctx.member) return;
+    // a library command class (`RelayCommand`) has no declaration in the project: this file's own `= new XCommand(` names it
+    const used = /=\s*new\s+((?!Async)\w*Command)\s*\(/.exec(ctx.text)?.[1];
+    const pat = ctx.project?.commandPattern() ?? (used ? { type: used, generic: false, asyncType: /=\s*new\s+(Async\w*Command)\s*\(/.exec(ctx.text)?.[1] ?? null } : null);
+    if (!info || !pat || !ctx.member) { ctx.why?.('no-command-class-known'); return; }
     const body = ctx.text.slice(ctx.member.bodyOpen, ctx.member.bodyClose);
     const lines: string[] = [];
     for (const c of info.members) {
       if (c.kind !== 'property' || !/Command$/.test(c.name) || c.source !== 'declared' || c.canWrite && !/\{\s*get;\s*\}/.test(ctx.type?.body ?? '')) continue;
-      if (new RegExp(`\\b${escapeRe(c.name)}\\s*=`).test(body)) continue;
+      if (only ? c.name !== only : new RegExp(`\\b${escapeRe(c.name)}\\s*=`).test(body)) continue;
       const base = c.name.replace(/Command$/, '');
       const m = info.members.find((x) => x.kind === 'method' && (x.name === base || x.name === `${base}Async`));
       if (!m) continue;
