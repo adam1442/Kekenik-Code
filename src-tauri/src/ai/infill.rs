@@ -66,12 +66,9 @@ pub fn build_fim_prompt(t: &FimTemplate, prefix: &str, suffix: &str) -> String {
     format!("{}{}{}{}{}", t.prefix, prefix, t.suffix, suffix, t.middle)
 }
 
-/// Related code in front of the FIM prompt, in the same layout as llama.cpp's `format_prompt_infill` (b13806).
+/// Repository header and related code in front of the FIM prompt, in the same layout as llama.cpp's `format_prompt_infill` (b13806).
 pub fn build_extra_prompt(t: &FimTemplate, extra: &[ExtraChunk]) -> String {
     let mut out = String::new();
-    if extra.is_empty() {
-        return out;
-    }
     if let Some(repo) = &t.repo {
         out.push_str(repo);
         out.push_str("myproject\n");
@@ -187,7 +184,7 @@ mod tests {
     #[test]
     fn completion_prompt_uses_the_template() {
         let b = build_completion_body(&params(), &qwen());
-        assert_eq!(b["prompt"], "<|fim_prefix|>int a = <|fim_suffix|>;<|fim_middle|>");
+        assert_eq!(b["prompt"], "<|repo_name|>myproject\n<|file_sep|>filename\n<|fim_prefix|>int a = <|fim_suffix|>;<|fim_middle|>");
         assert_eq!(b["stop"], json!(["<|endoftext|>", "\n\n"]));
     }
 
