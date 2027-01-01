@@ -26,7 +26,7 @@ The two-consecutive-prompts comparison is a unit test on the built request (`src
 * `-t 1` vs `-t 2` (`-b 64`): 91 vs 170 tok/s reading, 14 vs 23 tok/s generating.
 * Typing with `/completion`: 505 tokens cached, 6–7 read, ~0.37 s per request (8 generated tokens).
 * A cancelled request keeps what it had read (192 tokens cached on retry after 2 s).
-* `/completion` with our template answers the same as `/infill`, with and without related code (before the repo header was added for the plain case).
+* `/completion` with our template answers the same as `/infill`, with and without related code (checked with 8 tokens on one snippet; the repo header for the plain case was added afterwards, as `/infill` has it).
 
 ### Done
 * Rust: `auto_threads` = `logical/2 - 1` clamped to 1..2; `BELOW_NORMAL_PRIORITY_CLASS`; `--poll 0`; `--cache-reuse 32`; `-b/-ub 64` only when the model has a
@@ -41,7 +41,9 @@ The two-consecutive-prompts comparison is a unit test on the built request (`src
 
 ### Tested
 `tsc --noEmit` and the full `vitest run` locally; new `perf.test.ts` (>80 % common prefix, single flight, budget, status notes); Rust tests for arguments,
-priority flags, threads for 1/2/4/6/8/64 logical cores, prompt layout — **run only in CI** (see the run of the last commit).
+priority flags, threads for 1/2/4/6/8/64 logical cores, prompt layout — run only in CI.
+
+CI run 53156174030 on `77b72d1` (last code commit): success (linux, rust tests, windows, desktop-preview, engine smoke).
 
 ### Not tested / open
 * **Nothing was run on Windows 10 or on the user's laptop**: priority, thread count, editor/Roslyn responsiveness and whether ghost text now appears are unverified.
