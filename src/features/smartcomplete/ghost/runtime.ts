@@ -3,6 +3,10 @@ import { getDoc, listDocs } from '@/features/editor/service/documents';
 import type { SmartEngine, EngineSources, Unsub } from '../engine';
 import { decodeBytes } from '@/features/editor/io/encoding';
 import { IndexBuilder, MAX_FILE_BYTES } from '../index/builder';
+import { CrashGuard } from '../index/crashGuard';
+import { heapGuard, scanLimits } from '../index/limits';
+import { WorkerParser, type FileParser } from '../index/parserClient';
+import { ProjectScan } from '../index/scan';
 import { ProjectIndex } from '../index/projectIndex';
 import type { SmartSettings } from '../settings';
 import type { SmartStorage } from '../storage';
@@ -39,7 +43,18 @@ export interface RuntimeDeps {
   onCandidates(sink: ((labels: string[]) => void) | null): void;
   /** Extra sources (layer 2: model-backed). */
   extraSources?(): SuggestionSource[];
+  /** Resolves when the project and the language server are ready (default: at once). */
+  whenReady?(signal: AbortSignal): Promise<void>;
+  /** The previous project scan crashed the app: switch the option off and tell the user. */
+  onIndexCrash?(): void;
+  /** Test seams. */
+  parser?: FileParser;
+  guard?: CrashGuard;
 }
+
+/** Open / saved files above this size are parsed in the worker: parsing them here would stall typing. */
+const ASYNC_PARSE_CHARS = 30_000;
+const TYPING_PAUSE_MS = 1500;
 
 /**
  * Everything ghost text needs while `smart.ghostText` is on. `stop()` frees the index, cache, candidates and the behaviour data
@@ -50,7 +65,11 @@ export class GhostRuntime {
   readonly candidates = new RoslynCandidates();
   readonly behavior: BehaviorStats;
   readonly orchestrator: GhostOrchestrator;
-  private builder: IndexBuilder | null = null;
+  private builder: ProjectScan | null = null;
+  private readonly parser: FileParser;
+  private readonly guard: CrashGuard;
+  private typedAt = 0;
+  private parsing = new Set<string>();
   private subs: Unsub[] = [];
   private provider: M.IDisposable | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -66,6 +85,8 @@ export class GhostRuntime {
 
   private constructor(private readonly deps: RuntimeDeps, behavior: BehaviorStats) {
     this.behavior = behavior;
+    this.parser = deps.parser ?? new WorkerParser();
+    this.guard = deps.guard ?? new CrashGuard(deps.storage);
     this.mode = deps.settings().projectIndex ? 'project' : 'file';
     this.index = this.newIndex();
     const s = (): SmartSettings => deps.settings();
@@ -131,21 +152,15 @@ export class GhostRuntime {
       else this.index.setMaxBytes(wantBytes);
     }
     if (this.mode === 'project' && !this.builder) {
-      const { fs, sources } = this.deps;
-      this.builder = new IndexBuilder(this.index, {
-        root: () => sources.currentRoot(),
-        readDir: (p) => fs.readDir(p),
-        // the same decoding as when the file is opened in the editor (BOM, UTF-16 with / without BOM, UTF-8, legacy Windows-1256 fallback);
-        // the byte limit applies before decoding, the character limit (builder) after it
-        readText: async (p) => { const bytes = await fs.readBytes(p); return bytes.length > MAX_FILE_BYTES ? '' : decodeBytes(bytes).text; },
-        powerSave: () => this.deps.powerSave(),
-      });
+      const { sources } = this.deps;
+      this.builder = this.newScan();
       this.builder.start();
+      useSmartStatus.setState({ cancelIndex: () => this.cancelIndexing() });
       this.subs.push(
         sources.onDocSaved((e) => {
           if (this.mode !== 'project' || this.deps.powerSave()) return; // Power Save: no background analysis
           try {
-            if (/\.cs$/i.test(e.path)) this.index.setCs(e.path, e.getText());
+            if (/\.cs$/i.test(e.path)) this.indexText(e.path, e.getText());
             else if (/\.xaml$/i.test(e.path)) this.index.setXaml(e.path, e.getText()); // view ↔ view-model links follow edits
           } catch { /* index trouble must not surface */ }
         }),
@@ -153,6 +168,51 @@ export class GhostRuntime {
       );
     }
     this.orchestrator.invalidate();
+  }
+
+  private newScan(): ProjectScan {
+    const { fs, sources } = this.deps;
+    const index = this.index;
+    return new ProjectScan({
+      guard: this.guard,
+      whenReady: this.deps.whenReady?.bind(this.deps),
+      onStatus: (status) => useSmartStatus.setState({ index: status }),
+      onIdle: () => this.parser.release(),
+      onCrashDetected: () => this.deps.onIndexCrash?.(),
+      createBuilder: (events) => new IndexBuilder(index, {
+        root: () => sources.currentRoot(),
+        readDir: (p) => fs.readDir(p),
+        // the same decoding as when the file is opened in the editor (BOM, UTF-16 with / without BOM, UTF-8, legacy Windows-1256 fallback);
+        // the byte limit applies before decoding, the character limit (builder) after it
+        readText: async (p) => { const bytes = await fs.readBytes(p); return bytes.length > MAX_FILE_BYTES ? '' : decodeBytes(bytes).text; },
+        parse: (path, text) => this.parser.parse(path, text),
+        limits: scanLimits(),
+        memoryExceeded: heapGuard(this.deps.settings().indexMemoryMb * 3 * MB),
+        busy: () => Date.now() - this.typedAt < TYPING_PAUSE_MS,
+        powerSave: () => this.deps.powerSave(),
+        ...events,
+      }),
+    });
+  }
+
+  /** Stops the running scan (status bar menu); what is already indexed stays usable. */
+  cancelIndexing(): void {
+    if (!this.builder) return;
+    this.builder.stop();
+    this.index.markReady();
+    useSmartStatus.setState({ index: { phase: 'stopped', done: 0, total: 0, note: 'indexing was stopped' } });
+  }
+
+  /** (Re)indexes one open or saved file; big ones go through the worker and arrive a moment later. */
+  private indexText(path: string, text: string, stamp?: string, opts: { ngram?: boolean } = {}): void {
+    if (text.length <= ASYNC_PARSE_CHARS) { this.index.setCs(path, text, stamp, opts); return; }
+    if (this.parsing.has(path)) { this.lastIndexed.delete(path); return; } // sent again with the next request
+    const index = this.index;
+    this.parsing.add(path);
+    this.parser.parse(path, text, { stamp, ngram: opts.ngram })
+      .then((parsed) => { if (index === this.index && !this.stopped) index.apply(parsed, opts); })
+      .catch(() => undefined)
+      .finally(() => this.parsing.delete(path));
   }
 
   /** Frees every index structure and starts an empty index in the current mode (workspace switch, raised limit after a capped scan). */
@@ -168,6 +228,7 @@ export class GhostRuntime {
     this.builder?.stop();
     this.builder = null;
     for (const u of this.subs.splice(0)) u();
+    useSmartStatus.setState({ index: null, cancelIndex: null });
   }
 
   private pathOf(model: M.editor.ITextModel): string {
@@ -189,6 +250,7 @@ export class GhostRuntime {
 
   private contextFor(model: M.editor.ITextModel, pos: M.Position, trigger: 'auto' | 'explicit'): CompletionContext | null {
     if (this.stopped || model.getValueLength() > MAX_CHARS) return null;
+    this.typedAt = Date.now();
     const LF = this.deps.monaco.editor.EndOfLinePreference.LF;
     const text = model.getValue(LF);
     const offset = model.getValueInRange({ startLineNumber: 1, startColumn: 1, endLineNumber: pos.lineNumber, endColumn: pos.column }, LF).length;
@@ -204,8 +266,8 @@ export class GhostRuntime {
     const skip = text.length > 120_000 && this.index.has(path) && nowMs - (this.lastIndexedAt.get(path) ?? 0) < 3000;
     // a file the index no longer holds (evicted when another file became the single indexed one) is indexed again even if its version is unchanged
     if ((this.lastIndexed.get(path) !== stamp || !this.index.has(path)) && !skip) {
-      try { this.index.setCs(path, text, stamp, { ngram: false }); } catch { /* index trouble must not stop completion */ }
       this.lastIndexed.set(path, stamp);
+      try { this.indexText(path, text, stamp, { ngram: false }); } catch { /* index trouble must not stop completion */ }
       this.lastIndexedAt.set(path, nowMs);
       if (this.lastIndexed.size > 50) this.lastIndexed.delete(this.lastIndexed.keys().next().value as string);
     }
@@ -252,6 +314,7 @@ export class GhostRuntime {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     this.orchestrator.dispose();
+    this.parser.dispose();
     try { await this.flush(); } catch { /* ignore */ }
     this.index.dispose();
     this.candidates.clear();

@@ -2,6 +2,10 @@ import type * as M from 'monaco-editor';
 import { platformReady } from '@/app/services';
 import { docEvents, getDocState, listDocs, type Doc } from '@/features/editor/service/documents';
 import { onMonacoLoaded } from '@/features/editor/monaco/loader';
+import { useLanguageServerStatus } from '@/features/lsp/stores/statusStore';
+import { resetSetting } from '@/features/settings/api';
+import { notify } from '@/state/notifications.store';
+import { flushPersistence } from '@/state/persist';
 import { join } from '@/platform/path';
 import { useSettings } from '@/state/settings.store';
 import { useWorkspace } from '@/state/workspace.store';
@@ -12,6 +16,7 @@ import type { RankContext } from './ranking';
 import { getSmartSettings, onSmartChanged, type SmartSettings } from './settings';
 import { useSmartStatus } from './statusStore';
 import { SmartStorage } from './storage';
+import { waitForProject } from './index/startGate';
 import type { StyleValues } from './style/model';
 import { fromEditorConfig, type ResolvedStyle } from './style/resolve';
 import { aiExtraSources } from '@/features/ai/hook';
@@ -127,6 +132,15 @@ function applyGhost(s: SmartSettings): void {
         // a superseded runtime (switched off / on while it was starting) must neither install nor wipe the sink of the current one
         onCandidates: (sink) => { if (gen === ghostGen) setCandidateSink(sink); },
         extraSources: aiExtraSources,
+        whenReady: (signal) => waitForProject({ root: env.sources.currentRoot, serverState: () => useLanguageServerStatus.getState().state }, signal),
+        onIndexCrash: () => {
+          resetSetting('smart.projectIndex'); // default: off (app and workspace scope)
+          flushPersistence();
+          notify({
+            kind: 'warning', timeoutMs: 0, title: 'Project indexing was turned off',
+            message: 'The app stopped while the project was being indexed for suggestions, so “Index the project for suggestions” is now off. You can switch it on again in Settings ▸ Editor ▸ Smart Completion.',
+          });
+        },
       });
       if (gen !== ghostGen) { stopGhost(g); return; }
       ghost = g;

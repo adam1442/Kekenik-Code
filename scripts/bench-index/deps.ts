@@ -17,6 +17,6 @@ export function benchDeps(): { deps: Partial<BuilderDeps>; close(): Promise<void
   const heap = () => ({ usedJSHeapSize: process.memoryUsage().heapUsed, jsHeapSizeLimit: 2 ** 32 });
   return {
     deps: { parse: (p, t) => parser.parse(p, t), limits, memoryExceeded: heapGuard(192 * 1024 * 1024, heap) },
-    close: async () => { if (parser.broken) throw new Error('worker broke'); parser.release(); },
+    close: async () => { if (parser.broken) throw new Error('worker broke'); parser.dispose(); },
   };
 }

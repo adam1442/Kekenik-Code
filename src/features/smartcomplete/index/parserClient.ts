@@ -9,8 +9,9 @@ export interface WorkerLike {
 }
 export interface FileParser {
   parse(path: string, text: string, opts?: ParseOptions): Promise<Parsed>;
-  /** Terminates the worker (frees its heap). The next `parse` starts a new one. */
+  /** Terminates the worker once it is idle (frees its heap). The next `parse` starts a new one. */
   release(): void;
+  dispose(): void;
 }
 
 /** Without a worker only small files are parsed (on the UI thread): a big one would freeze typing. */
@@ -23,6 +24,7 @@ export class WorkerParser implements FileParser {
   private worker: WorkerLike | null = null;
   private pending = new Map<number, { resolve(p: Parsed): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
   private seq = 0;
+  private releaseWhenIdle = false;
   /** The worker script could not be started: use the inline fallback from now on. */
   broken = false;
   constructor(private readonly spawn: () => WorkerLike = spawnDefault) {}
@@ -55,6 +57,7 @@ export class WorkerParser implements FileParser {
         clearTimeout(p.timer);
         if (data.result) p.resolve(data.result);
         else p.reject(new Error(data.error ?? 'parse failed'));
+        if (this.releaseWhenIdle && !this.pending.size) this.release();
       };
       w.onerror = () => { this.broken = true; this.fail(new Error('index worker failed')); };
       this.worker = w;
@@ -70,5 +73,11 @@ export class WorkerParser implements FileParser {
     this.pending.clear();
   }
 
-  release(): void { this.fail(new Error('released')); }
+  release(): void {
+    // a request in flight (the open file) is allowed to finish first
+    this.releaseWhenIdle = this.pending.size > 0;
+    if (!this.releaseWhenIdle) this.fail(new Error('released'));
+  }
+  /** Terminates at once. */
+  dispose(): void { this.releaseWhenIdle = false; this.fail(new Error('disposed')); }
 }
